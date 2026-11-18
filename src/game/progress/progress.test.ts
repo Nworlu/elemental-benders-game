@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { MatchStats } from "./challenges";
 import { CHALLENGES } from "./challenges";
 import { awardMatch, emptyProgress, masteryOf, matchXp, mergeProgress, parseProgress, playerLevel, playerXpFor, PLAYER_MAX_LEVEL } from "./progress";
-import { badgeFor, equippedOf, newlyUnlocked, posesFor, titlesFor } from "./unlocks";
+import { LOOK_UNLOCKS, badgeFor, equippedOf, lookLock, newlyUnlocked, posesFor, titlesFor } from "./unlocks";
+import { FINISHES, GEAR } from "../custom/customCharacter";
 
 const match = (o: Partial<MatchStats> = {}): MatchStats => ({
   fighterId: "kael", element: "fire", custom: false, arena: "ring", difficulty: "medium", online: false, result: "win",
@@ -91,6 +92,14 @@ describe("unlocks", () => {
     expect(equippedOf(p, "kael", "fire")).toEqual({ title: null, pose: "stance" });
     const q = { ...p, done: ["impossible"], xp: playerXpFor(18) };
     expect(equippedOf(q, "kael", "fire")).toEqual({ title: "Unbeatable", pose: "flourish" });
+  });
+  it("unlocks only real gear and finishes, and leaves what was there before free", () => {
+    for (const u of LOOK_UNLOCKS) {
+      if (u.kind === "gear") expect((GEAR[u.slot] as readonly string[]).includes(u.value), u.name).toBe(true);
+      else expect(FINISHES.includes(u.value), u.name).toBe(true);
+    }
+    for (const g of ["none", "headband", "bandana", "bracers", "wraps", "sash"]) expect(lookLock("gear", g, g === "sash" ? "waist" : g === "headband" || g === "bandana" ? "head" : "arms"), g).toBeNull();
+    expect(lookLock("finish", "matte")).toBeNull();
   });
   it("lists what a match newly unlocked", () => {
     const { next } = awardMatch(emptyProgress(), match());

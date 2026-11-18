@@ -11,6 +11,7 @@ import type { Element } from "../core/abilities";
 import type { Progress } from "./progress";
 import { masteryOf, playerLevel } from "./progress";
 import { VICTORY_POSES } from "./poses";
+import type { Finish, Gear } from "../custom/customCharacter";
 
 export type UnlockAt = { level: number } | { mastery: number } | { challenge: string };
 
@@ -33,6 +34,31 @@ export const TITLES: readonly TitleDef[] = [
 ];
 
 export const titleById = (id: string) => TITLES.find((t) => t.id === id);
+
+// --- the creator's looks: gear pieces and finishes, by player level -------------------
+
+type GearSlot = keyof Gear;
+export type LookUnlock =
+  | { kind: "gear"; slot: GearSlot; value: string; name: string; at: { level: number } }
+  | { kind: "finish"; value: Finish; name: string; at: { level: number } };
+
+/** What the player's level adds to the creator (everything else in it is free). */
+export const LOOK_UNLOCKS: readonly LookUnlock[] = [
+  { kind: "finish", value: "silk", name: "Silk finish", at: { level: 2 } },
+  { kind: "gear", slot: "arms", value: "armbands", name: "Armbands", at: { level: 3 } },
+  { kind: "finish", value: "metallic", name: "Metallic finish", at: { level: 4 } },
+  { kind: "gear", slot: "head", value: "circlet", name: "Circlet", at: { level: 5 } },
+  { kind: "gear", slot: "arms", value: "gauntlets", name: "Gauntlets", at: { level: 7 } },
+  { kind: "finish", value: "glow", name: "Glow finish", at: { level: 8 } },
+  { kind: "gear", slot: "waist", value: "tassets", name: "Tassets", at: { level: 10 } },
+  { kind: "gear", slot: "shoulders", value: "guards", name: "Shoulder guards", at: { level: 13 } },
+];
+
+/** The level a gear piece or finish needs, or null if it is free. */
+export function lookLock(kind: "gear" | "finish", value: string, slot?: GearSlot): { level: number } | null {
+  const u = LOOK_UNLOCKS.find((x) => x.kind === kind && x.value === value && (x.kind === "finish" || x.slot === slot));
+  return u ? u.at : null;
+}
 
 /** Has this player (and, for mastery, this fighter) reached it? */
 export function reached(p: Progress, fighterId: string, at: UnlockAt): boolean {
@@ -79,5 +105,6 @@ export function newlyUnlocked(before: Progress, after: Progress, fighterId: stri
   const out: string[] = [];
   for (const t of TITLES) if (!reached(before, fighterId, t.at) && reached(after, fighterId, t.at)) out.push(`Title: ${t.name(element)}`);
   for (const v of VICTORY_POSES) if (v.at && !reached(before, fighterId, v.at) && reached(after, fighterId, v.at)) out.push(`Victory pose: ${v.name}`);
+  for (const u of LOOK_UNLOCKS) if (!reached(before, fighterId, u.at) && reached(after, fighterId, u.at)) out.push(`${u.kind === "gear" ? "Gear" : "Look"}: ${u.name}`);
   return out;
 }

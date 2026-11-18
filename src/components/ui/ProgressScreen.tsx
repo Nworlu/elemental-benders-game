@@ -12,7 +12,7 @@ import { VICTORY_POSES } from "@/game/progress/poses";
 import { masteryOf, playerLevel } from "@/game/progress/progress";
 import type { LevelInfo, Progress } from "@/game/progress/progress";
 import { progressActions, useProgress } from "@/game/progress/progressStore";
-import { TITLES, badgeFor, equippedOf, howToUnlock, reached } from "@/game/progress/unlocks";
+import { LOOK_UNLOCKS, TITLES, badgeFor, equippedOf, howToUnlock, reached } from "@/game/progress/unlocks";
 import type { Badge, UnlockAt } from "@/game/progress/unlocks";
 
 const BADGE_COLOUR: Record<Badge, string> = { bronze: "#c98a52", silver: "#cfd6de", gold: "#f1d89a" };
@@ -52,8 +52,18 @@ export function ProgressScreen() {
             </div>
           </div>
           <Bar info={lv} className="mt-4" />
+          {/* What the level opens up, in order: poses (below, per fighter) and the creator's gear and finishes. */}
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {[...LOOK_UNLOCKS.map((u) => ({ name: u.name, at: u.at.level })), ...VICTORY_POSES.flatMap((v) => (v.at && "level" in v.at ? [{ name: `${v.name} pose`, at: v.at.level }] : []))]
+              .sort((a, b) => a.at - b.at)
+              .map((u) => (
+                <span key={u.name} className={`border px-2 py-0.5 text-[11px] ${lv.level >= u.at ? "border-[#e3c27a]/50 text-[#f1d89a]" : "border-white/10 text-white/35"}`}>
+                  {lv.level >= u.at ? "" : `${u.at} · `}{u.name}
+                </span>
+              ))}
+          </div>
           <p className="mt-3 text-xs leading-relaxed text-white/50">
-            Your level unlocks victory poses for every fighter. Fighting as a fighter raises its mastery, which earns it titles and a badge.
+            Your level unlocks victory poses for every fighter, and new gear and finishes in the creator. Fighting as a fighter raises its mastery, which earns it titles and a badge.
             Nothing here makes anyone stronger: it is all for show.
             {account.status === "guest" && " Kept in this browser; sign in to keep it in your account."}
           </p>

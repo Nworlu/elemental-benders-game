@@ -86,6 +86,20 @@ describe("a custom fighter", () => {
 describe("checking a fighter from a save or another player", () => {
   const roundTrip = (c: unknown) => parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
 
+  it("still reads a fighter saved before finishes and the shoulder slot (matte, no shoulder gear)", () => {
+    const c = fresh();
+    const old = { ...c, look: { ...c.look, gear: { head: c.look.gear.head, arms: c.look.gear.arms, waist: c.look.gear.waist } } } as Record<string, unknown>;
+    delete (old.look as Record<string, unknown>).finish;
+    const r = roundTrip(old);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.look.finish).toBe("matte");
+    expect(r.value.look.gear.shoulders).toBe("none");
+  });
+  it("refuses a finish the game does not have", () => {
+    expect(roundTrip({ ...fresh(), look: { ...fresh().look, finish: "plasma" } }).ok).toBe(false);
+  });
+
   it("accepts a good one and rebuilds it from known fields only", () => {
     const c = { ...fresh(), extra: "<script>", look: { ...fresh().look, sneaky: 1 } };
     const r = roundTrip(c);

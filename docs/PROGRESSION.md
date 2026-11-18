@@ -8,7 +8,7 @@ had before progression stays free.
 
 | | Earned by | Top | Unlocks |
 |---|---|---|---|
-| **Player level** | every fight, with any fighter | 30 | victory poses (every fighter); in the creator, new colours, gear and moves |
+| **Player level** | every fight, with any fighter | 30 | victory poses (every fighter); in the creator, new gear (armbands, circlet, gauntlets, tassets, shoulder guards) and finishes (silk, metallic, glow) |
 | **Mastery** | fighting as that fighter | 10 | that fighter's titles (named after its element: *Flame Initiate* … *Flame Grandmaster*) and its badge (bronze at 3, silver at 6, gold at 10) |
 
 Experience comes from fights (versus the CPU and online) and from challenges.
@@ -35,6 +35,12 @@ title anyone can wear.
 - `progressStore.ts`: keeps it. Signed in: Firestore `users/<uid>/progress/main` (see `firestore.rules`). A guest: this browser; signing in merges it into the account (the larger of each count, so nothing is lost).
 - Screens: the results panel after a match (`components/ui/MatchRewards.tsx`) and **Progress** on the main menu (`ProgressScreen.tsx`), where each fighter's title and victory pose are chosen.
 - Online, each player's title and pose travel in the hello message (`net/net.ts`) and are checked on arrival.
+
+Any colour was already free in the creator (its colour picker), so the look
+unlocks are things it could not do: gear pieces, and finishes that change the
+material (silk makes the cloth glossy; metallic and glow work on the belt,
+shoes and gear, in the recolour shader in `custom/applyLook.ts`). A fighter
+keeps what it wears even if its player is signed out; only picking is locked.
 
 ## Adding an unlock
 

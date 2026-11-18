@@ -18,12 +18,23 @@ import type { CustomSpecials, ShotFinisher } from "./specials";
 export const BODY_IDS = ["lean-m", "strong-m", "lean-f", "strong-f"] as const;
 export type BodyId = (typeof BODY_IDS)[number];
 
+// (the pieces after the first ones, and the shoulder slot, are unlocked by the player's level: progress/unlocks.ts)
 export const GEAR = {
-  head: ["none", "headband", "bandana"],
-  arms: ["none", "bracers", "wraps"],
-  waist: ["none", "sash"],
+  head: ["none", "headband", "bandana", "circlet"],
+  shoulders: ["none", "guards"],
+  arms: ["none", "bracers", "wraps", "armbands", "gauntlets"],
+  waist: ["none", "sash", "tassets"],
 } as const;
 export type Gear = { [K in keyof typeof GEAR]: (typeof GEAR)[K][number] };
+
+/**
+ * How the clothes and gear are finished: matte (as made), silk (a sheen on the
+ * top and trousers), metallic (the belt, shoes and gear as polished metal), or
+ * glow (the belt, shoes and gear lit in their colour). All but matte are
+ * unlocked by the player's level.
+ */
+export const FINISHES = ["matte", "silk", "metallic", "glow"] as const;
+export type Finish = (typeof FINISHES)[number];
 
 /** Colours are "#rrggbb". */
 export type Look = {
@@ -36,6 +47,7 @@ export type Look = {
   /** Belt, shoes, and the gear. */
   trim: string;
   gear: Gear;
+  finish: Finish;
 };
 
 // --- moves and stats ----------------------------------------------------------------
@@ -263,7 +275,8 @@ export const DEFAULT_LOOK: Look = {
   outfit: "#f1ede4",
   trousers: "#5b6470",
   trim: "#2a2522",
-  gear: { head: "none", arms: "wraps", waist: "none" },
+  gear: { head: "none", shoulders: "none", arms: "wraps", waist: "none" },
+  finish: "matte",
 };
 
 /** A fresh fighter of an element: a style of its own (see generateStyle), standard stats. */
@@ -370,9 +383,12 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
     if (!(GEAR[slot] as readonly string[]).includes(v)) errors.push(`unknown ${slot} gear`);
     gear[slot] = v;
   }
+  // (a fighter saved before finishes existed is matte)
+  const finish = (str(l.finish) || "matte") as Finish;
+  if (!FINISHES.includes(finish)) errors.push("unknown finish");
   const look: Look = {
     body, skin: hex(l.skin, "skin"), hair: hex(l.hair, "hair"), outfit: hex(l.outfit, "outfit"),
-    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear,
+    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear, finish,
   };
 
   const chains: CustomCharacter["chains"] = {};

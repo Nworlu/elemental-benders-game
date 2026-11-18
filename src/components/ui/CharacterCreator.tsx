@@ -19,6 +19,11 @@ import { buildKit } from "@/game/data/kitStore";
 import { bodyModel } from "@/game/custom/bodies";
 import type { Kit } from "@/game/core/kit";
 import type { ComboDemo } from "./FighterPreview";
+import { FINISHES } from "@/game/custom/customCharacter";
+import type { Finish } from "@/game/custom/customCharacter";
+import { playerLevel } from "@/game/progress/progress";
+import { useProgress } from "@/game/progress/progressStore";
+import { lookLock } from "@/game/progress/unlocks";
 
 type Tab = "look" | "element" | "combos" | "specials" | "stats";
 
@@ -230,7 +235,20 @@ export function CharacterCreator() {
 
 // --- look -------------------------------------------------------------------------
 
+const GEAR_LABEL: Record<string, string> = { head: "Head", shoulders: "Shoulders", arms: "Arms", waist: "Waist" };
+const GEAR_NAME: Record<string, string> = { guards: "Shoulder guards" };
+const FINISH_LABEL: Record<Finish, string> = { matte: "Matte", silk: "Silk", metallic: "Metallic", glow: "Glow" };
+const FINISH_HINT: Record<Finish, string> = {
+  matte: "As made.",
+  silk: "A sheen on the top and trousers.",
+  metallic: "The belt, shoes and gear as polished metal.",
+  glow: "The belt, shoes and gear lit in their colour.",
+};
+
 function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) => void }) {
+  // New gear and finishes come with the player's level (progress/unlocks.ts); what was here before is free.
+  const level = playerLevel(useProgress().progress).level;
+  const lockOf = (at: { level: number } | null) => (at && level < at.level ? `Level ${at.level}` : undefined);
   return (
     <div className="flex flex-col gap-6">
       <Section title="Body">
@@ -255,12 +273,22 @@ function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) 
         <Swatches title="Trousers" value={look.trousers} options={CLOTH_COLOURS} onChange={(trousers) => onChange({ trousers })} />
       </div>
       <Swatches title="Belt, shoes and gear" value={look.trim} options={CLOTH_COLOURS} onChange={(trim) => onChange({ trim })} />
+      <Section title="Finish">
+        <div className="flex flex-wrap gap-2">
+          {FINISHES.map((f) => (
+            <Choice key={f} on={(look.finish ?? "matte") === f} locked={lockOf(lookLock("finish", f))} onClick={() => onChange({ finish: f })}>
+              {FINISH_LABEL[f]}
+            </Choice>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[11px] text-white/45">{FINISH_HINT[look.finish ?? "matte"]}</p>
+      </Section>
       {(Object.keys(GEAR) as (keyof typeof GEAR)[]).map((slot) => (
-        <Section key={slot} title={slot === "head" ? "Head" : slot === "arms" ? "Arms" : "Waist"}>
+        <Section key={slot} title={GEAR_LABEL[slot]}>
           <div className="flex flex-wrap gap-2">
             {GEAR[slot].map((g) => (
-              <Choice key={g} on={look.gear[slot] === g} onClick={() => onChange({ gear: { ...look.gear, [slot]: g } })}>
-                {g === "none" ? "None" : g[0].toUpperCase() + g.slice(1)}
+              <Choice key={g} on={look.gear[slot] === g} locked={lockOf(lookLock("gear", g, slot))} onClick={() => onChange({ gear: { ...look.gear, [slot]: g } })}>
+                {g === "none" ? "None" : (GEAR_NAME[g] ?? g[0].toUpperCase() + g.slice(1))}
               </Choice>
             ))}
           </div>
@@ -597,14 +625,20 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+/** `locked`: what unlocks it (it shows greyed with that, and cannot be picked). */
+function Choice({ on, onClick, children, locked }: { on: boolean; onClick: () => void; children: React.ReactNode; locked?: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : "border-white/12 text-white/75 hover:border-white/40"}`}
+      disabled={!!locked}
+      title={locked ? `Unlocked at ${locked}` : undefined}
+      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${
+        on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : locked ? "cursor-default border-white/5 text-white/30" : "border-white/12 text-white/75 hover:border-white/40"
+      }`}
     >
       {children}
+      {locked && <span className="ml-1.5 text-[10px] text-white/35">🔒 {locked}</span>}
     </button>
   );
 }
