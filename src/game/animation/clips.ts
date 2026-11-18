@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 export type ClipName =
   | "idle" | "walk" | "run" | "jump" | "fall" | "land" | "roll" | "fightIdle" | "hit" | "parry"
-  | "koBack" | "koDying" | "knockedDown" | "gettingUp" | "stunned" | "fly";
+  | "koBack" | "koDying" | "knockedDown" | "gettingUp" | "stunned" | "fly" | "airFlip" | "brake";
 
 export const CLIP_FILES: Record<ClipName, string> = {
   idle: "/animations/kael/idle.fbx",
@@ -22,13 +22,21 @@ export const CLIP_FILES: Record<ClipName, string> = {
   gettingUp: "/animations/common/getting-up.fbx", // back on the feet at 1.6 s
   stunned: "/animations/common/stunned.fbx", // reeling (its first half second; it then collapses)
   fly: "/animations/aera/flying.fbx", // flying level, head first (levitation at speed)
+  airFlip: "/animations/common/air-flip.fbx", // a front flip: the double jump (take-off 0.5 s, upside down 0.9 s, feet under her 1.45 s)
+  brake: "/animations/common/brake-push.fbx", // both hands overhead (1.0 s), then driven down at the ground (1.38 s): slowing a fall
 };
+
+/** The double jump's flip: where in the clip it plays from and to, and how fast. */
+export const AIR_FLIP = { from: 0.45, to: 1.45, speed: 1.45 } as const;
+/** Slowing a fall: the push down plays from the hands overhead, then holds with the palms driven at the ground. */
+export const BRAKE_PUSH = { from: 1.0, hold: 1.38, speed: 1.6 } as const;
 
 const HIPS = "mixamorigHips";
 
 // Clips where the physics body owns the height: the clip's own hip rise is
 // clamped away so it does not stack on top of the physics jump.
-const PHYSICS_HEIGHT: ReadonlySet<ClipName> = new Set(["jump", "fall", "land"]);
+// (the double jump's flip too: it turns over around her hips while the physics carries her up)
+const PHYSICS_HEIGHT: ReadonlySet<ClipName> = new Set(["jump", "fall", "land", "airFlip"]);
 
 /**
  * When the jump clip pushes off and reaches its apex (seconds into the

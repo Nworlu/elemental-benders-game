@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PARRY, startParry } from "../combat/combatState";
+import { PARRY, SPECIAL_HOLD, startParry } from "../combat/combatState";
 import { resolveKit } from "../core/kit";
 import { CHARACTERS } from "../data/characters";
 import { STYLES } from "../data/styles";
@@ -116,5 +116,75 @@ describe("blocking", () => {
     hitFighter(v, 30, fromFront, { melee: true });
     expect(v.combat.guardMode).toBe("none");
     expect(v.combat.hitUntil).toBeGreaterThan(performance.now() + 900);
+  });
+});
+
+describe("caught in a special", () => {
+  const fromFront = { x: 0, y: 0, z: -1 };
+  /** An attacker in the middle of its special (E). */
+  const specialAttacker = () => {
+    const a = make("a");
+    a.combat.actionId = kit.slots.special!.id;
+    bindFighter(a);
+    return a;
+  };
+  /** Clear the moment of safety after a hit, so the next one in the test can land. */
+  const nextHit = (v: ReturnType<typeof make>) => { v.combat.invulnerableUntil = 0; };
+
+  it("holds whoever it lands on, reeling, for as long as it runs", () => {
+    const v = make("v");
+    specialAttacker();
+    const now = performance.now();
+    expect(hitFighter(v, 10, fromFront, { melee: true })).toBe(true);
+    expect(v.combat.heldBy).toBe("a");
+    expect(v.combat.hitUntil).toBeGreaterThanOrEqual(now + SPECIAL_HOLD.AFTER_HIT_MS - 5);
+  });
+
+  it("once caught, the guard does nothing: every hit lands in full", () => {
+    const v = make("v");
+    specialAttacker();
+    hitFighter(v, 10, fromFront, { melee: true });
+    nextHit(v);
+    v.combat.guardMode = "guard"; // too late
+    hitFighter(v, 10, fromFront, { melee: true });
+    expect(v.health.current).toBe(v.health.max - 20);
+  });
+
+  it("once caught, a parry does nothing", () => {
+    const v = make("v");
+    const a = specialAttacker();
+    hitFighter(v, 10, fromFront, { melee: true });
+    nextHit(v);
+    v.combat.parryUntil = performance.now() + 200;
+    expect(hitFighter(v, 10, fromFront, { melee: true })).toBe(true);
+    expect(a.combat.hitUntil).toBe(0); // the attacker is not stunned
+  });
+
+  it("can still be blocked before it connects", () => {
+    const v = make("v");
+    specialAttacker();
+    v.combat.guardMode = "guard";
+    hitFighter(v, 10, fromFront, { melee: true });
+    expect(v.combat.heldBy).toBeNull();
+  });
+
+  it("a tornado or a wave that outlives its move holds too, and ordinary hits never do", () => {
+    const v = make("v");
+    bindFighter(make("a")); // not in a special any more
+    hitFighter(v, 5, fromFront, { melee: true });
+    expect(v.combat.heldBy).toBeNull();
+    nextHit(v);
+    hitFighter(v, 5, fromFront, { special: true, lift: 7 });
+    expect(v.combat.heldBy).toBe("a");
+  });
+
+  it("its hits never end in a knockdown part-way through: it plays out in full", () => {
+    const v = make("v");
+    specialAttacker();
+    for (let i = 0; i < 12; i++) {
+      nextHit(v);
+      hitFighter(v, 1, fromFront, { melee: true });
+    }
+    expect(v.combat.knockedDownAt).toBeLessThan(0);
   });
 });

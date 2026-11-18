@@ -77,9 +77,16 @@ export type StyleDef = {
   stance?: string;
   /** Footwork while facing a locked-on opponent: clips for advancing, retreating and sidestepping, and the pace (m/s). */
   footwork?: Footwork;
+  /** The style's own body clips in place of the shared ones (an acrobat's kip-up instead of standing up slowly). */
+  clips?: StyleClips;
 };
 
 export type Footwork = { readonly forward: string; readonly back: string; readonly side: string; readonly speed: number };
+
+/** A clip under /public, where to start it (seconds) and how fast to play it. */
+export type ClipOverride = { readonly file: string; readonly start?: number; readonly speed?: number };
+/** Body clips a style can replace: the falling pose, the landing, and getting up off the floor. */
+export type StyleClips = Partial<Record<"fall" | "land" | "gettingUp", ClipOverride>>;
 
 /** Multipliers a character applies to the whole kit. */
 export type Tweaks = { damage?: number; speed?: number; range?: number; cooldown?: number };
@@ -115,6 +122,8 @@ export type Kit = {
   stance?: string;
   /** Footwork while locked on to an opponent, if the style has its own. */
   footwork?: Footwork;
+  /** The style's own body clips, if any. */
+  clips?: StyleClips;
   slots: Slots;
   traits: Traits;
   /** Every move in the kit, by id. */
@@ -227,6 +236,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     model: character.model,
     stance: style.stance,
     footwork: style.footwork,
+    clips: style.clips,
     abilities,
   };
 }

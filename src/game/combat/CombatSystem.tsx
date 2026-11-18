@@ -14,9 +14,9 @@ import { isReady, startCooldown } from "../core/cooldowns";
 import { distance, spheresOverlap, sweepSphereHit } from "../core/hits";
 import { input } from "../input/input";
 import { playerBody } from "../player/playerBody";
-import { bindFighter, fighterByBody, getFighter, opponentOf } from "../fighters/fighter";
+import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from "../fighters/fighter";
 import { playerState } from "../player/playerState";
-import { GUARD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
+import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
@@ -852,6 +852,23 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     const kit = getKit();
 
+    // Caught in a special: held (reeling, no guard, no dodge, no escape) for as
+    // long as it runs and a moment past its last hit.
+    if (combat.heldBy) {
+      const by = getFighter(combat.heldBy);
+      const holding = !!by && !by.combat.down && !combat.down && (inSpecial(by) || now < combat.heldUntil) && now - combat.heldSince < SPECIAL_HOLD.MAX_MS;
+      if (holding) {
+        combat.hitUntil = Math.max(combat.hitUntil, now + 60);
+        combat.lockUntil = Math.max(combat.lockUntil, now + 60);
+        combat.guardMode = "none";
+        combat.parryUntil = 0;
+        s.dashPressedAt = -1e9;
+        s.parryPressedAt = -1e9;
+      } else {
+        combat.heldBy = null;
+      }
+    }
+
     // Combat lock: while attacking, and for the combo window after, direction
     // keys only choose the combo; they never walk him.
     if (combat.actionId || input.attackHeld || input.heavyHeld) combat.lockUntil = now + COMBO_WINDOW_MS;
@@ -862,7 +879,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     if (input.ultQueued) {
       input.ultQueued = false;
-      const free = !combat.actionId && now >= combat.rollUntil;
+      const free = !combat.actionId && now >= combat.rollUntil && !combat.heldBy;
       if (ult && free && !combat.specialActive && combat.special >= ult.maxCharge) {
         const p0 = rb.translation();
         startSpecial(now, p0.x, p0.y, p0.z);
@@ -894,7 +911,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     // The evade (C). A press is remembered briefly, so pressing it while a move
     // finishes or just before it is ready still works.
     if (input.dashQueued) { s.dashPressedAt = now; input.dashQueued = false; }
-    if (now - s.dashPressedAt < 400 && now >= combat.dashUntil) {
+    if (now - s.dashPressedAt < 400 && now >= combat.dashUntil && !combat.heldBy) {
       if (evade && isReady(combat.cooldowns, evade.id, now) && drawWater(evade, now)) {
         s.dashPressedAt = -1e9;
         evadeDirection(evade, _evadeDir);
@@ -928,7 +945,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     const current = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     if (current) {
       const e = now - combat.actionStartedAt;
-      if (e >= totalMs(current) + combat.actionExtraMs) {
+      // (a dive is not over until it reaches the ground, however high it started)
+      if (e >= totalMs(current) + combat.actionExtraMs && !combat.slamming) {
         combat.actionId = null;
         combat.phase = "idle";
         const nextInSpecial = s.queue.shift();
@@ -945,29 +963,46 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     // --- ground slam: right click in the air dives down with the air finisher ---
     const airChain = kit.slots.air;
-    if (
-      airChain && airChain.length && !playerState.grounded && !combat.slamming && !combat.down &&
-      queued(s.heavyPressedAt, now) && now >= combat.hitUntil && (!combat.actionId || combat.actionId.startsWith("air") || airChain.some((a) => a.id === combat.actionId))
-    ) {
+    const finisher = airChain && airChain.length ? airChain[airChain.length - 1] : undefined;
+    /** Height of the feet over the ground below. */
+    const heightAboveGround = () => {
       const p = rb.translation();
       const below = world.castRay(new rapier.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, undefined, undefined, rb);
-      const height = (below ? below.timeOfImpact : 60) - (PLAYER.halfHeight + PLAYER.radius);
-      if (height > 0.6) {
+      return (below ? below.timeOfImpact : 60) - (PLAYER.halfHeight + PLAYER.radius);
+    };
+    const beginDive = () => {
+      s.fired = true; // it strikes when it lands, not in the air
+      combat.slamming = true;
+      combat.slamFromY = rb.translation().y;
+      combat.flightOn = false;
+      combat.boostUntil = 0;
+      combat.dashUntil = 0;
+    };
+    if (
+      finisher && !playerState.grounded && !combat.slamming && !combat.down &&
+      queued(s.heavyPressedAt, now) && now >= combat.hitUntil && (!combat.actionId || combat.actionId.startsWith("air") || airChain!.some((a) => a.id === combat.actionId))
+    ) {
+      if (heightAboveGround() > 0.6) {
         s.heavyPressedAt = -1e9;
-        const finisher = airChain[airChain.length - 1];
         startAction(finisher, now);
-        s.fired = true; // it strikes when it lands, not in the air
-        combat.slamming = true;
-        combat.slamFromY = p.y;
-        combat.flightOn = false;
-        combat.boostUntil = 0;
-        combat.dashUntil = 0;
+        beginDive();
       }
+    }
+    // An air combo that reaches a finisher drawn as a whole-body dive (a flip down
+    // into a landing, hips held by the physics) dives the same way.
+    if (
+      finisher && finisher.anim?.hips === "clamp" && combat.actionId === finisher.id && !combat.slamming && !s.fired &&
+      !playerState.grounded && now - combat.actionStartedAt < 50 && heightAboveGround() > 0.6
+    ) {
+      beginDive();
     }
     if (combat.slamming && playerState.grounded && now - combat.actionStartedAt > 60) {
       const p = rb.translation();
       combat.slamming = false;
       combat.slamLandedAt = now;
+      // The rest of the move (the impact and the landing) plays out from here, however long the fall took.
+      const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+      if (cur) combat.actionExtraMs = Math.max(0, now - combat.actionStartedAt - cur.windupMs);
       slamImpact(now, p.x, p.y, p.z, Math.max(0, combat.slamFromY - p.y));
     }
 
@@ -1119,7 +1154,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (!t.isAlive()) continue;
         const c = t.center();
         if (Math.hypot(c.x - tw.x, c.z - tw.z) > TORNADO_RADIUS + t.radius || c.y > tw.groundY + 4) continue;
-        if (t.onHit(tw.damage, c, { x: c.x - tw.x + tw.dx, y: 1, z: c.z - tw.z + tw.dz }, { heavy: false, push: 3, lift: 7 }) === false) continue;
+        if (t.onHit(tw.damage, c, { x: c.x - tw.x + tw.dx, y: 1, z: c.z - tw.z + tw.dz }, { heavy: false, push: 3, lift: 7, special: true }) === false) continue;
         gainSpecial(tw.damage);
         emitHit({ point: c, damage: tw.damage, element: "air", heavy: false });
         burst(now, c.x, c.y, c.z, false);
@@ -1142,7 +1177,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const lat = (c.x - fx) * -w.dz + (c.z - fz) * w.dx;
         if (Math.abs(along) > 0.9 + t.radius || Math.abs(lat) > w.width / 2 + t.radius) continue;
         w.hit.add(t.id);
-        if (t.onHit(w.damage, c, { x: w.dx, y: 0, z: w.dz }, { heavy: true }) === false) continue;
+        if (t.onHit(w.damage, c, { x: w.dx, y: 0, z: w.dz }, { heavy: true, special: true }) === false) continue;
         gainSpecial(w.damage);
         emitHit({ point: c, damage: w.damage, element: "water", heavy: true });
         burst(now, c.x, c.y, c.z, true);

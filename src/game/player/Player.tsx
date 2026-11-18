@@ -99,6 +99,8 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     const vel = rb.linvel();
     let vy = vel.y;
+    // Caught in a special: no jumping, flying or slowing a fall out of it.
+    if (combat.heldBy) input.jumpQueued = false;
     if (input.jumpQueued && grounded && vy < 0.5) {
       vy = JUMP_SPEED;
     } else if (input.jumpQueued && !grounded && kit.traits.flight && combat.fuel > FLIGHT.minFuelToStart && (!kit.traits.doubleJump || m.airJumped)) {
@@ -107,15 +109,19 @@ export function Player({ fighterId }: { fighterId: string }) {
       // An air bender jumps again off a burst of wind under her feet.
       m.airJumped = true;
       m.airJumpAt = performance.now();
+      playerState.airJumpAt = m.airJumpAt;
       vy = JUMP_SPEED * 1.15;
       const p0 = rb.translation();
       const feet = p0.y - (PLAYER.halfHeight + PLAYER.radius);
       spawnShockwave(performance.now(), p0.x, feet, p0.z, 1.6, 300);
       gustFx(performance.now(), p0.x, feet, p0.z, 0, 0, 0.5);
     }
-    if (grounded) m.airJumped = false;
+    if (grounded) {
+      m.airJumped = false;
+      playerState.airJumpAt = -1e9; // (landing ends the flip)
+    }
     // Holding Space on from the double jump carries her straight into flight on the wind.
-    if (!grounded && kit.traits.flight && kit.traits.doubleJump && m.airJumped && !combat.flightOn && k.has("Space") &&
+    if (!grounded && kit.traits.flight && kit.traits.doubleJump && m.airJumped && !combat.flightOn && k.has("Space") && !combat.heldBy &&
         performance.now() - m.airJumpAt > 260 && combat.fuel > FLIGHT.minFuelToStart && !combat.down) {
       combat.flightOn = true;
     }
@@ -125,7 +131,8 @@ export function Player({ fighterId }: { fighterId: string }) {
     // by PlayerModel.)
     const brakes = kit.traits.glide || kit.element === "fire";
     let braking = false;
-    if (!grounded && brakes && k.has("Space") && vy < -2 && !combat.flightOn && !combat.slamming && !combat.down && !combat.actionId) {
+    // (once braking, it holds while Space does: the slowed fall itself must not switch it off)
+    if (!grounded && brakes && k.has("Space") && (vy < -2 || (playerState.braking && vy < 0)) && !combat.flightOn && !combat.slamming && !combat.down && !combat.actionId && !combat.heldBy) {
       vy = kit.element === "air" ? -2 : -3;
       braking = true;
     }

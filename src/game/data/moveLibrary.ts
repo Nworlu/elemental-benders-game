@@ -5,6 +5,7 @@
 // Each cut is (start, strike, end) in seconds, measured from the clip.
 
 import type { AnimCut } from "../core/abilities";
+import type { StyleClips } from "../core/kit";
 
 const A = (f: string) => `/animations/aera/${f}.fbx`;
 const cut = (file: string, start: number, peak: number, end: number, hips?: "clamp" | "pin"): AnimCut => ({ file, start, peak, end, ...(hips ? { hips } : {}) });
@@ -45,8 +46,25 @@ export const CAPOEIRA = {
   // Acrobatics.
   au: cut(A("au"), 0.8, 1.5, 2.4), // a cartwheel, travelling to her left
   backflip: cut("/animations/lian/backflip.fbx", 0.3, 1.1, 1.9, "clamp"), // crouch, take-off 0.65 s, upside down 1.1 s, landing 1.35 s
-  flipKick: cut("/animations/kael/moves/flip-kick.fbx", 0.45, 1.0, 1.75, "clamp"), // a somersault with a kick at the top
+  flipKick: cut(A("flip-kick"), 0.45, 1.0, 1.75, "clamp"), // a somersault: take-off 0.55 s, a kick at the top (1.0 s), feet down 1.5 s
+  cartwheel: cut(A("cartwheel"), 0.8, 1.5, 2.4), // a cartwheel travelling forward (3 m), the legs over the top at 1.5 s
+  // Spinning, jumping kicks.
+  insideCrescent: cut(A("inside-crescent-kick"), 0.55, 1.4, 2.3), // a crouch, then a jumping spin, the right leg sweeping in at the top
+  butterflyTwirl: cut(A("butterfly-twirl"), 0.6, 1.45, 2.3), // a spin into a butterfly twist, body flat in the air, legs scissoring (2.5 m forward)
+  aerialEvade: cut(A("aerial-evade"), 0.9, 2.05, 2.85), // a spin away, then an aerial (no hands) carrying her 2.4 m to her right
+  // Dives from the air (whole-body, the physics carries the height).
+  stylishFlip: cut(A("stylish-flip"), 0.35, 1.35, 2.1, "clamp"), // a flip down out of the air into a crouched three-point landing (1.35 s)
 } as const;
+
+/**
+ * An acrobat's body: loose legs in a fall, a soft crouched landing, and a
+ * kip-up off her back instead of standing up slowly after a knockdown.
+ */
+export const ACROBAT_CLIPS: StyleClips = {
+  fall: { file: A("falling-idle") },
+  land: { file: A("falling-to-landing"), start: 0.25, speed: 1.3 }, // feet down 0.3 s, crouched 0.5 s, standing 0.8 s
+  gettingUp: { file: A("kip-up"), start: 0.15, speed: 1.35 }, // legs over 0.6 s, the kick up 0.8 s, on her feet 1.6 s
+};
 
 /** Footwork in the ginga, the swaying capoeira base: advancing, retreating, and swaying in place (for sidesteps). */
 export const GINGA_FOOTWORK = { forward: A("ginga-forward"), back: A("ginga-backward"), side: A("ginga"), speed: 2.2 } as const;

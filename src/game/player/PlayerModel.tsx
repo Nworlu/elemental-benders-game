@@ -5,7 +5,7 @@ import { useFrame, useLoader } from "@react-three/fiber";
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { CLIP_FILES, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
+import { AIR_FLIP, BRAKE_PUSH, CLIP_FILES, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
@@ -13,7 +13,7 @@ import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
-import type { Kit } from "../core/kit";
+import type { Kit, StyleClips } from "../core/kit";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
@@ -31,6 +31,7 @@ const SPRINT_TIMESCALE = 1.45; // and at sprintSpeed
 const LAND_MIN_SECONDS = 0.12; // landing time before running off
 const LAND_MAX_SECONDS = 0.55; // landing time when standing still
 const LAND_TIMESCALE = 1.5; // the landing clip is slow; play it quicker
+const DIVE_HOLD = 0.12; // a dive holds this far (seconds of clip) before its impact until it reaches the ground
 
 // Time the physics jump takes to reach its apex: v / g.
 const RISE_SECONDS = JUMP_SPEED / -GRAVITY;
@@ -74,7 +75,10 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   // (a style with its own stance, like Aera's ginga, uses it instead of the shared fighting stance)
   // (and a style with footwork, like Aera's ginga, loads its three footwork clips after the shared ones)
   const footFiles = kit.footwork ? [kit.footwork.forward, kit.footwork.back, kit.footwork.side] : [];
-  const fbx = useLoader(FBXLoader, [...CLIP_NAMES.map((n) => (n === "fightIdle" && kit.stance ? kit.stance : CLIP_FILES[n])), ...footFiles]);
+  // (and a style's own body clips, like Aera's kip-up, replace the shared ones)
+  const clipFile = (n: ClipName) =>
+    n === "fightIdle" && kit.stance ? kit.stance : (kit.clips?.[n as keyof StyleClips]?.file ?? CLIP_FILES[n]);
+  const fbx = useLoader(FBXLoader, [...CLIP_NAMES.map(clipFile), ...footFiles]);
 
   // The moves of the active kit (a character, a style): whatever has an
   // animation gets a clip. Swapping the kit rebuilds them.
@@ -137,6 +141,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     clips.idleLower = splitClip(clips.idle, (b) => LOWER_BONE.test(b), "idleLower");
     // In the air the legs hang loose (the falling pose), not planted as if on the ground.
     clips.fallLower = splitClip(clips.fall, (b) => LOWER_BONE.test(b), "fallLower");
+    // Slowing a fall: the arms and body push the air down while the legs hang in the falling pose.
+    clips.brakeUpper = splitClip(clips.brake, (b) => !LOWER_BONE.test(b), "brakeUpper");
     clips.runLower = splitClip(clips.run, (b) => LOWER_BONE.test(b), "runLower");
     clips.walkLower = splitClip(clips.walk, (b) => LOWER_BONE.test(b), "walkLower");
 
@@ -194,6 +200,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   /** When the last ring of wind went out under an air bender braking her fall. */
   const brakeRing = useRef(0);
   const extra = useRef<THREE.AnimationAction | null>(null); // the lower-body layer of an air strike
+  /** The dive whose landing has been played (its action seq), so the jump to the impact happens once. */
+  const diveLanded = useRef(-1);
 
   const moveIds = useMemo(() => new Set(moves.map((m) => m.id)), [moves]);
 
@@ -202,7 +210,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
     for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
     for (const name of Object.keys(clips) as ActionKey[]) {
-      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
         a[name]!.setLoop(THREE.LoopOnce, 1);
         a[name]!.clampWhenFinished = true;
       }
@@ -238,15 +246,15 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
    * the air, stepping legs when the move lunges, planted legs otherwise. The
    * upper layer only restarts for a new move; the lower layer can change at once.
    */
-  function playLayered(id: string, timeScale: number, seq: number, lowerKey: LowerKey, lowerScale: number) {
-    const upper = actions.current[`${id}:upper`];
+  function playLayered(key: ActionKey, timeScale: number, seq: number, lowerKey: LowerKey, lowerScale: number, startAt = 0) {
+    const upper = actions.current[key];
     const lower = actions.current[lowerKey];
     if (!upper || !lower) return;
-    const key = `${id}:upper`;
     upper.timeScale = timeScale;
     if (current.current !== key || currentSeq.current !== seq) {
       const prev = current.current ? actions.current[current.current] : null;
       upper.reset().fadeIn(ATTACK_FADE).play();
+      upper.time = startAt;
       if (prev && prev !== upper) prev.fadeOut(ATTACK_FADE);
       current.current = key;
       currentSeq.current = seq;
@@ -280,8 +288,10 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     } else if (tNow < combat.knockedDownAt + KNOCKDOWN_MS) {
       // Knocked down by a long combo: onto the floor, then back up.
       const t = tNow - combat.knockedDownAt;
+      // (on her back by then; an acrobat kips up off it instead of standing up slowly)
+      const up = kit.clips?.gettingUp;
       if (t < 1100) play("knockedDown", 1.15, 0, 0.08, Math.floor(combat.knockedDownAt));
-      else play("gettingUp", 1.55, 0.25, 0.15, Math.floor(combat.knockedDownAt) + 1);
+      else play("gettingUp", up?.speed ?? 1.55, up?.start ?? 0.25, 0.15, Math.floor(combat.knockedDownAt) + 1);
     } else if (tNow < combat.hitUntil && tNow - combat.stunnedAt < 1600) {
       // Stunned (parried, or the guard broken): reeling, slowed down, held before it would collapse.
       play("stunned", 0.55, 0, 0.08, Math.floor(combat.stunnedAt));
@@ -310,6 +320,25 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       } else {
         play("fall", 1, 0, ATTACK_FADE, combat.actionSeq); // no pose of its own: a falling pose
       }
+    } else if (ability?.anim && ability.anim.hips === "clamp" && (combat.slamming || combat.slamLandedAt >= combat.actionStartedAt)) {
+      // A dive (a flip down into a landing): it turns over on the way down and
+      // holds just before its feet touch until the ground comes; then the impact
+      // and the landing play out over the rest of the move.
+      const cutAnim = ability.anim;
+      const act = actions.current[ability.id];
+      const impact = cutAnim.peak - cutAnim.start;
+      if (combat.slamming) {
+        play(ability.id, cutTimeScale(ability), 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
+        if (act && act.time > impact - DIVE_HOLD) act.time = impact - DIVE_HOLD;
+      } else if (act) {
+        if (diveLanded.current !== combat.actionSeq) {
+          diveLanded.current = combat.actionSeq;
+          act.time = Math.max(act.time, impact - 0.04);
+        }
+        const rest = Math.max(0.05, (ability.activeMs + ability.recoveryMs) / 1000);
+        act.timeScale = (cutAnim.end - cutAnim.peak) / rest;
+        clipTail.current = combat.slamLandedAt + rest * 1000;
+      }
     } else if (ability?.anim) {
       // Two speeds: the wind-up is fitted so the strike lands exactly when the hit
       // does; the follow-through (strike to the end of the cut) is stretched over
@@ -324,14 +353,15 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= 3 || (ability.stepSide ?? 0) >= 3);
       // (a move with its own leap plays whole: its legs are part of it, like the fold of a jump smash)
       // (a dive slam built as a full-body jump attack, hips clamped, plays whole; any other hand strike in the air is layered)
-      if (isHandStrike(ability) && !s.grounded && !(ability.kind === "melee" && ability.leap) && !(combat.slamming && ability.anim.hips === "clamp")) {
-        playLayered(ability.id, ts, combat.actionSeq, "fallLower", 1); // airborne: the strike on the upper body, the legs hanging loose
+      // (and a move drawn whole-body in the air, hips held by the physics, like a flip, plays whole)
+      if (isHandStrike(ability) && !s.grounded && !(ability.kind === "melee" && ability.leap) && ability.anim.hips !== "clamp") {
+        playLayered(`${ability.id}:upper`, ts, combat.actionSeq, "fallLower", 1); // airborne: the strike on the upper body, the legs hanging loose
       } else if (isHandStrike(ability) && stepping) {
         // A lunge: the legs step while the strike plays. Running steps for a
         // lunge forward or a slip sideways, walking backward for a retreat.
         const back = ability.kind === "melee" && ability.stepSpeed < 0;
         const moving = combat.phase === "windup";
-        playLayered(ability.id, ts, combat.actionSeq, !moving ? "idleLower" : back ? "walkLower" : "runLower", back ? -1.3 : 0.95);
+        playLayered(`${ability.id}:upper`, ts, combat.actionSeq, !moving ? "idleLower" : back ? "walkLower" : "runLower", back ? -1.3 : 0.95);
       } else {
         // Drawn moving one way; mirrored when she moves the other way.
         const id = ability.mirrorWhen && combat.strafeSign === ability.mirrorWhen ? `${ability.id}:mirror` : ability.id;
@@ -346,8 +376,23 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     } else if (combat.flightOn) {
       // Upright and calm, legs straight over the jets (the lean is in Player.tsx).
       play("idle");
+    } else if (s.braking && !s.grounded) {
+      // Slowing a fall: both hands thrown up, then driven down at the ground and
+      // held there, pumping a little as they push the air (or the fire) down; the
+      // legs hang in the falling pose.
+      playLayered("brakeUpper", BRAKE_PUSH.speed, -1, "fallLower", 1, BRAKE_PUSH.from);
+      const up = actions.current.brakeUpper;
+      if (up && up.time > BRAKE_PUSH.hold) up.time = BRAKE_PUSH.hold - 0.05 * (0.5 + 0.5 * Math.sin(now * 7));
     } else if (!s.grounded) {
-      if (s.vy > 0.5) {
+      const sinceAirJump = performance.now() - s.airJumpAt;
+      if (s.airJumpAt > 0) {
+        // The double jump: a front flip off the burst of wind, then the falling pose.
+        if (sinceAirJump < ((AIR_FLIP.to - AIR_FLIP.from) / AIR_FLIP.speed) * 1000) {
+          play("airFlip", AIR_FLIP.speed, AIR_FLIP.from, 0.06, Math.floor(s.airJumpAt));
+        } else {
+          play("fall", 1, 0, 0.25);
+        }
+      } else if (s.vy > 0.5) {
         // Start at the push-off and fit the clip's rise to the physics rise.
         const rise = Math.max(0.1, jumpWindow.apex - jumpWindow.start);
         play("jump", Math.min(3, Math.max(0.8, rise / RISE_SECONDS)), jumpWindow.start);
@@ -355,7 +400,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         play("fall");
       }
     } else if (justLanded) {
-      play("land", LAND_TIMESCALE);
+      const land = kit.clips?.land;
+      play("land", land?.speed ?? LAND_TIMESCALE, land?.start ?? 0);
     } else if (
       current.current === "land" &&
       now - landedAt.current < (s.moving ? LAND_MIN_SECONDS : LAND_MAX_SECONDS)
