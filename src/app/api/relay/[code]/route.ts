@@ -8,7 +8,11 @@
 //        join a room whose host is there.
 //   POST /api/relay/<code>  { side, msgs: [...] }   messages for the other side.
 //
-// Rooms live in this server's memory and vanish when both sides leave.
+// Rooms live in this server's memory and vanish when both sides leave. So the
+// relay only works on one always-on server (the dev server, or a game server
+// of our own): on Vercel each request can land on a different short-lived copy
+// of the server that knows nothing of the room, so it says it is not there
+// (503) and the players connect directly instead (net.ts).
 
 type Side = "host" | "guest";
 type Room = { streams: Partial<Record<Side, ReadableStreamDefaultController<Uint8Array>>> };
@@ -29,7 +33,12 @@ function push(c: ReadableStreamDefaultController<Uint8Array> | undefined, data: 
 const other = (s: Side): Side => (s === "host" ? "guest" : "host");
 const validCode = (code: string) => /^[A-Z2-9]{5}$/.test(code);
 
+/** Whether this server can keep rooms: not on serverless hosting. */
+const relayAvailable = () => !process.env.VERCEL && process.env.RELAY !== "off";
+const unavailable = () => new Response("relay unavailable here", { status: 503 });
+
 export async function GET(request: Request, { params }: { params: Promise<{ code: string }> }) {
+  if (!relayAvailable()) return unavailable();
   const { code } = await params;
   const side = new URL(request.url).searchParams.get("side") as Side | null;
   if (!validCode(code) || (side !== "host" && side !== "guest")) return new Response("bad request", { status: 400 });
@@ -87,6 +96,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ code: string }> }) {
+  if (!relayAvailable()) return unavailable();
   const { code } = await params;
   const room = rooms.get(code);
   if (!room) return new Response("no such room", { status: 404 });

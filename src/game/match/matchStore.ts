@@ -101,6 +101,13 @@ let fightMs = 0;
 let unlockAll: (() => void)[] = [];
 /** Who took the round or match just decided (for telling the other player). */
 let lastWinner: Side | null = null;
+/** Online: the other player has loaded the arena and both fighters (they said "ready"). */
+let remoteReady = false;
+
+/** The other player is loaded (NetSync, on their "ready"). */
+export function setRemoteReady(): void {
+  remoteReady = true;
+}
 
 function clearFighters(): void {
   for (const u of unlockAll) u();
@@ -176,6 +183,7 @@ export const matchActions = {
     const them = createFighter({ id: "cpu", human: false, remote: true, kit: b.kit, spawn: theirPos, spawnYaw: faceYaw(theirPos, myPos), health: FIGHTER_HEALTH, startMeter: 0 });
     unlockAll = [addFighter(me), addFighter(them)];
     setKit(a.kit);
+    remoteReady = false;
     set({
       screen: "versus", online: { role }, matchKey: state.matchKey + 1, fighterIds: [me.id, them.id],
       setup: { ...state.setup, p1: mine, cpu: theirs, arena: arenaId }, wins: { p1: 0, cpu: 0 }, result: null,
@@ -305,6 +313,12 @@ export function tickMatch(dtSec: number): void {
   if (!state.online && !state.locked && state.phase !== "over") return;
   const { p1, cpu } = fightersBySide();
   if (!p1 || !cpu || !p1.body.current || !cpu.body.current) return; // still loading
+  // Online, the first round waits for the other player to load too, so both start together.
+  if (state.online && !remoteReady) {
+    if (state.banner && !state.banner.sub) set({ banner: { ...state.banner, sub: "Waiting for the other player to load…" } });
+    return;
+  }
+  if (state.online && state.phase === "intro" && state.banner?.sub) set({ banner: { ...state.banner, sub: undefined } });
   const dt = Math.min(dtSec, 0.1) * 1000;
   phaseMs += dt;
 

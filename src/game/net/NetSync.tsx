@@ -14,12 +14,15 @@ import { useFrame } from "@react-three/fiber";
 import { allFighters, humanFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import { humanInput, setPressListener } from "../input/input";
-import { applyHostSnapshot, getMatch, hostSnapshot, matchActions, subscribeMatch } from "../match/matchStore";
-import { onNetMessage, send } from "./net";
+import { applyHostSnapshot, getMatch, hostSnapshot, matchActions, setRemoteReady, subscribeMatch } from "../match/matchStore";
+import { getNet, onNetMessage, send } from "./net";
 import type { MatchSnapshot, PressKind, RemoteState } from "./net";
 import type { ArenaId } from "../world/arenas";
 
-const SEND_EVERY_MS = 50;
+/** How often this player's fighter is sent: 30 times a second straight to the other player, 20 through a relay. */
+const SEND_EVERY_MS = { direct: 33, relay: 50 } as const;
+/** Saying "ready" again now and then until the round starts, in case it was missed. */
+const READY_EVERY_MS = 1000;
 /** Further off than this and the other fighter is put straight where it is. */
 const SNAP_DISTANCE = 3;
 
@@ -44,6 +47,7 @@ function applyPress(f: Fighter, k: PressKind): void {
 export function NetSync() {
   const latest = useRef<{ s: RemoteState; at: number } | null>(null);
   const lastSent = useRef(0);
+  const lastReady = useRef(-1e9);
 
   // Messages from the other player.
   useEffect(() => {
@@ -53,6 +57,7 @@ export function NetSync() {
         const f = remoteFighter();
         if (f) applyPress(f, m.k);
       } else if (m.t === "match") applyHostSnapshot(m.m);
+      else if (m.t === "ready") setRemoteReady();
       else if (m.t === "start") {
         if (getMatch().online?.role === "guest") void matchActions.startOnline("guest", m.arena as ArenaId, m.guestCharacter, m.hostCharacter);
       } else if (m.t === "bye") matchActions.opponentLeft();
@@ -91,9 +96,16 @@ export function NetSync() {
     const me = humanFighter();
     const them = remoteFighter();
 
+    // Loaded (both fighters are in the scene): say so until the first round is under way.
+    if (me?.body.current && them?.body.current && getMatch().round === 1 && getMatch().phase === "intro" && now - lastReady.current > READY_EVERY_MS) {
+      lastReady.current = now;
+      send({ t: "ready" });
+    }
+
     // Send this player's fighter.
     const rb = me?.body.current;
-    if (me && rb && now - lastSent.current >= SEND_EVERY_MS) {
+    const net = getNet();
+    if (me && rb && now - lastSent.current >= SEND_EVERY_MS[net.link ?? "relay"]) {
       lastSent.current = now;
       const p = rb.translation(), v = rb.linvel();
       send({
@@ -129,8 +141,9 @@ export function NetSync() {
       them.combat.hitUntil = now + 1e9;
       them.combat.invulnerableUntil = now + 1e9;
     }
-    // Where it really is now: where it was when sent, carried on by its speed (at most a quarter second).
-    const age = Math.min(0.25, (now - got.at) / 1000);
+    // Where it really is now: where it was when sent (half the round trip ago, plus the time since it
+    // arrived), carried on by its speed; at most a third of a second ahead, so a stop does not overshoot.
+    const age = Math.min(0.33, (now - got.at) / 1000 + (net.ping ?? 0) / 2000);
     const tx = s.p[0] + s.v[0] * age, ty = s.p[1] + s.v[1] * age, tz = s.p[2] + s.v[2] * age;
     const c = trb.translation();
     const dx = tx - c.x, dy = ty - c.y, dz = tz - c.z;
