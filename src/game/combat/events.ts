@@ -32,3 +32,9 @@ export const shake = { trauma: 0 };
 export function addShake(amount: number): void {
   shake.trauma = Math.min(1, shake.trauma + amount);
 }
+
+/** A camera punch: a quick zoom in on a big blow, 0..1 (see ThirdPersonCamera). */
+export const punch = { amount: 0 };
+export function addPunch(amount: number): void {
+  punch.amount = Math.min(1, Math.max(punch.amount, amount));
+}

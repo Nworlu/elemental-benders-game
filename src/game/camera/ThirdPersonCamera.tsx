@@ -4,7 +4,9 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
-import { shake } from "../combat/events";
+import { punch, shake } from "../combat/events";
+import { getMatch } from "../match/matchStore";
+import { allFighters } from "../fighters/fighter";
 import { humanInput as input } from "../input/input";
 import { humanFighter } from "../fighters/fighter";
 import { getTarget, targetsFor } from "../combat/targets";
@@ -14,6 +16,28 @@ const _target = new THREE.Vector3();
 const _offset = new THREE.Vector3();
 const _smoothed = new THREE.Vector3();
 let initialised = false;
+
+/**
+ * Framing a fight (versus and online; not with lock-on, which does its own): while the mouse is
+ * left alone, the camera turns just enough to keep the opponent within FRAME_ANGLE of the
+ * middle of the screen, pulls back as the two separate, and looks a little their way.
+ */
+const FRAME = {
+  /** How long after the mouse last turned it the camera starts framing (ms). */
+  idleMs: 900,
+  /** The opponent may drift this far from the middle (radians) before the camera follows. */
+  angle: 0.45,
+  /** How quickly it turns to keep them in (per second). */
+  turn: 2.4,
+  /** Pulled back by up to this share of its distance as they separate (from `near` to `far` metres apart). */
+  pullBack: 0.35,
+  near: 4,
+  far: 16,
+  /** The look-at point moves this share of the way toward the opponent. */
+  lean: 0.12,
+};
+let framing = 0;
+let baseFov = 0;
 
 /** How far away a target can be locked on to, and where the lock lets go. */
 const LOCK_RANGE = 35;
@@ -72,6 +96,26 @@ export function ThirdPersonCamera() {
     updateLockOn(me.id, p.x, p.z, delta);
     _target.set(p.x, p.y + CAMERA.targetHeight - 0.5, p.z);
 
+    // A fight: keep the opponent in frame (see FRAME).
+    const foe = getMatch().screen === "versus" ? allFighters().find((f) => f !== me)?.body.current : null;
+    let apart = 0;
+    if (foe) {
+      const q = foe.translation();
+      const dx = q.x - p.x, dz = q.z - p.z;
+      apart = Math.hypot(dx, dz);
+      if (!input.lockTarget && performance.now() - input.lastLookAt > FRAME.idleMs && apart > 1.5 && apart < 40) {
+        const want = Math.atan2(-dx, -dz); // the yaw that looks straight at them
+        const diff = Math.atan2(Math.sin(want - input.yaw), Math.cos(want - input.yaw));
+        if (Math.abs(diff) > FRAME.angle) input.yaw += (diff - Math.sign(diff) * FRAME.angle) * Math.min(1, FRAME.turn * delta);
+      }
+      const lean = FRAME.lean * Math.min(1, apart / FRAME.far);
+      _target.x += dx * lean;
+      _target.z += dz * lean;
+    }
+    const wantFraming = foe ? Math.min(1, Math.max(0, (apart - FRAME.near) / (FRAME.far - FRAME.near))) : 0;
+    framing += (wantFraming - framing) * Math.min(1, 3 * delta);
+    const reachOut = CAMERA.distance * (1 + FRAME.pullBack * framing);
+
     // Offset behind the player, set by yaw and pitch.
     const cp = Math.cos(input.pitch);
     _offset.set(
@@ -87,7 +131,7 @@ export function ThirdPersonCamera() {
     );
     const hit = world.castRay(
       ray,
-      CAMERA.distance + CAMERA.wallPadding,
+      reachOut + CAMERA.wallPadding,
       true,
       undefined,
       undefined,
@@ -96,7 +140,7 @@ export function ThirdPersonCamera() {
     );
     const dist = hit
       ? Math.max(0.6, hit.timeOfImpact - CAMERA.wallPadding)
-      : CAMERA.distance;
+      : reachOut;
 
     const desired = _offset.multiplyScalar(dist).add(_target);
 
@@ -119,6 +163,16 @@ export function ThirdPersonCamera() {
       camera.rotation.z += (Math.random() - 0.5) * 0.05 * k;
       shake.trauma = Math.max(0, shake.trauma - delta * 2);
     }
+
+    // Camera punch: a quick zoom in on a big blow, easing back out.
+    const cam = camera as THREE.PerspectiveCamera;
+    if (!baseFov) baseFov = cam.fov;
+    const fov = baseFov * (1 - 0.07 * punch.amount);
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+    punch.amount = Math.max(0, punch.amount - delta * 4);
   });
 
   return null;

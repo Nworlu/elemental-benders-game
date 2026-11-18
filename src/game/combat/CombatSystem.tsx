@@ -23,8 +23,10 @@ import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawn
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets } from "./targets";
+import { bufferScale } from "../inputBuffer";
 import type { Target } from "./targets";
 
+// (every buffer below is scaled by the player's input buffer setting: Short, Normal or Long, see inputBuffer.ts)
 const BUFFER_MS = 280; // a press made slightly early is remembered this long
 /** How much of a combo step's recovery plays before the next press can cut in. */
 const CANCEL_SHARE = 0.35;
@@ -38,7 +40,8 @@ const SLIDE_WATER_PER_S = 0.16;
  * instead of losing presses made during a long recovery.
  */
 function queued(pressedAt: number, now: number): boolean {
-  return now - pressedAt < BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200);
+  const k = bufferScale();
+  return now - pressedAt < BUFFER_MS * k || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200 * k);
 }
 /**
  * The specials (Q shots, E special, R ultimate) pressed during a combo wait for
@@ -47,7 +50,8 @@ function queued(pressedAt: number, now: number): boolean {
  */
 const SPECIAL_BUFFER_MS = 700;
 function specialQueued(pressedAt: number, now: number): boolean {
-  return now - pressedAt < SPECIAL_BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1500);
+  const k = bufferScale();
+  return now - pressedAt < SPECIAL_BUFFER_MS * k || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1500 * k);
 }
 const AIM_RANGE = 80; // metres the aim ray looks ahead
 const MIN_AIM_DISTANCE = 3; // closer than this and the aim ray hit something behind or beside us

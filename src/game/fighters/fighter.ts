@@ -12,11 +12,11 @@ import type { RapierRigidBody } from "@react-three/rapier";
 import type { Kit } from "../core/kit";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
-import { GUARD, PARRY, bindCombat, createCombat, gainSpecialFor, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
+import { GUARD, HITSTOP, PARRY, bindCombat, createCombat, gainSpecialFor, holdForHitstop, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
 import type { CombatState } from "../combat/combatState";
 import { bindFx, createFighterFx } from "../combat/effectsState";
 import type { FighterFx } from "../combat/effectsState";
-import { addShake, bindDamageScale, emitHit } from "../combat/events";
+import { addPunch, addShake, bindDamageScale, emitHit } from "../combat/events";
 import { parryFx, spawnProjectile } from "../combat/effectsState";
 import { bindAttacker } from "../combat/targets";
 import type { HitInfo } from "../combat/targets";
@@ -221,6 +221,9 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     c.guard = Math.max(0, c.guard - damage * GUARD.WEAR * (c.guardMode === "element" ? 0.6 : 1));
     c.blockedAt = now;
     if (f.human) noteBlock();
+    // A short pause on the block too, for both (a strike only: a shot's thrower is elsewhere by now).
+    holdForHitstop(c, now, HITSTOP.blocked, true);
+    if (by && info.melee) holdForHitstop(by.combat, now, HITSTOP.blocked, false);
     // A little push back from the blow.
     c.knockDirX = from.x / len; c.knockDirZ = from.z / len; c.knockSpeed = heavy ? 4 : 2.5; c.knockUntil = now + 110;
     const p = f.body.current?.translation();
@@ -245,6 +248,14 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   }
 
   if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0, special)) return false;
+  // Hit pause: both hold still a moment, longer the harder the blow (the striker only for a strike it is
+  // still throwing; a shot or a wave lands while its thrower does something else).
+  const knockedDown = f.combat.knockedDownAt === now;
+  const stop = knockedDown ? HITSTOP.knockdown : special ? HITSTOP.special : heavy ? HITSTOP.heavy : HITSTOP.light;
+  holdForHitstop(f.combat, now, stop, true);
+  if (by && info.melee) holdForHitstop(by.combat, now, stop, false);
+  // The camera answers a big blow the player gives or takes.
+  if ((f.human || by?.human) && (heavy || knockedDown)) addPunch(knockedDown ? 1 : 0.55);
   if (special) {
     if (!held) {
       const p = f.body.current?.translation();
