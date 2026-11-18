@@ -14,7 +14,7 @@ Kael character.
 | --- | --- |
 | 1 --- Project Foundation | Built and played in the browser. Awaiting the developer's go-ahead to merge into `main`. |
 | 2 --- Character and Animation | Kael is loaded and animated (idle, run and sprint, jump, fall, land). Awaiting the developer's check. |
-| 3 --- Combat Foundation | Not started. |
+| 3 --- Combat Foundation | In progress, uncommitted: Kael's full fire kit (directional combo chains, tiger chain ending in the Great Circle, air chain, rapid flame shots with a homing great flame, Rising Phoenix, Ember Jet and Jet Strike, fire flight, Ashen Tempest ultimate, landing roll), flame-particle effects, training dummies, kit-driven HUD, 50 unit tests. **The kit system is connected**: combat, the model's animation loading, the HUD and the player all read the active kit (`core/kit.ts`, `data/`); characters can be loaded from JSON at runtime (see FIGHTING_STYLES.md). Needs the developer's play-test. |
 
 **Next steps:**
 
@@ -41,23 +41,41 @@ Open `http://localhost:3000` (or 3001 if 3000 is taken), click to play.
 
 ```text
 src/app/                 Next.js layout and page (page renders <GameLoader />)
-src/components/ui/       ClickToPlay overlay
+src/components/ui/       TitleScreen, CharacterSelect, MatchHud, PauseOverlay, CombatHud, Controls
 src/game/
   GameLoader.tsx         client-only loader (dynamic import, ssr: false)
-  GameCanvas.tsx         <Canvas>, lights, <Physics>, scene composition
-  input/input.ts         key and mouse state in a plain object (no React state)
-  player/Player.tsx      Rapier capsule body, movement, ground ray, jump
-  player/PlayerModel.tsx loads Kael and the clips, picks the clip to play
-  player/playerConfig.ts speeds, jump height, gravity, camera numbers
-  player/playerState.ts  values Player writes each frame for the animation
-  camera/ThirdPersonCamera.tsx  follow camera with wall pull-in
-  animation/clips.ts     clip list and the small per-clip adjustments
-  world/                 Ground, TestCourse
-public/models/kael/kael.fbx           the character (Mixamo skeleton)
-public/animations/kael/*.fbx          six Mixamo clips on the same skeleton
-public/images/                        concept art for Kael, Aera, Toren, Lian
+  GameCanvas.tsx         the screens, and the arena <Canvas> (lights, <Physics>, fighters)
+  match/                 matchStore (screens, setup, rounds, timer, K.O.), difficulty, roster
+  fighters/fighter.ts    a Fighter (kit, combat, input, body, health) and bindFighter()
+  fighters/CpuBrain.tsx  the CPU: drives its fighter's input like a player would
+  fighters/FighterRig.tsx  one fighter in the scene: Player + CombatSystem (+ brain, ground ring)
+  combat/                CombatSystem, effects (fire/water/earth), targets, hit events
+  input/input.ts         humanInput (keyboard and mouse) and per-fighter input objects
+  player/Player.tsx      Rapier capsule body, movement, knockback, the K.O. fall
+  player/PlayerModel.tsx loads the fighter's model and clips, picks the clip to play
+  camera/ThirdPersonCamera.tsx  follows the human fighter
+  world/arenas.ts        the arenas: sky, fog, light, spawns, water sources
+  world/                 Arena (Convergence Ring), FrozenLake, CliffTemple, EmberCaldera, arenaKit
+public/models/<name>/*.fbx            the characters (Mixamo skeleton)
+public/portraits/*.jpg                select-screen portraits, cropped from public/images
 assets-src/                           source assets (git-ignored)
 ```
+
+### Two fighters, one set of combat code
+
+The combat, movement and animation code reads module-level "current fighter"
+bindings: `combat`, `playerState`, `input`, `playerBody`, `getKit()`, and the
+look and owner in effectsState. Every per-fighter frame (Player, PlayerModel,
+CombatSystem) starts with `bindFighter(f)`, which points them all at that
+fighter's own objects. Rules that follow from this:
+
+-   Code outside a fighter's frame (HUD, camera, effects drawing) must use a
+    fighter explicitly (`humanFighter()`, `allFighters()`), never the bindings.
+-   Particles and projectiles store their element (`elem`) and owner when
+    spawned. Each CombatSystem moves only its own projectiles and waves.
+-   `allTargets()` skips the current fighter's own target. `onHit` returns
+    false for a dodge (invulnerable), and callers then show no damage.
+-   A CPU fighter never reads the camera; `aimPoint` aims at its opponent.
 
 ## Decisions and traps
 

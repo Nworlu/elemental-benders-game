@@ -1,0 +1,84 @@
+"use client";
+
+import { useState } from "react";
+import { allFighters } from "@/game/fighters/fighter";
+import { matchActions, useMatch } from "@/game/match/matchStore";
+import { Controls } from "./Controls";
+import { MoveList } from "./MoveList";
+
+type Tab = "moves" | "foe" | "controls";
+
+const lock = () => matchActions.play();
+
+/**
+ * Shown while the pointer is free: before the first click ("click to fight")
+ * and after Esc (paused). The fight holds still underneath.
+ */
+export function PauseOverlay() {
+  const { locked, screen, phase, round, banner, online } = useMatch();
+  const [tab, setTab] = useState<Tab>("moves");
+  if (locked) return null;
+  if (screen === "versus" && phase === "over") return null; // the result screen has its own buttons
+  const starting = screen === "versus" ? round === 1 && phase === "intro" : false;
+  // Online the fight goes on behind this menu: the other player is still playing.
+  const title = starting ? "Ready?" : online ? "Menu · the fight goes on" : screen === "training" && !banner ? "Training" : "Paused";
+  const fighters = allFighters();
+  const me = fighters.find((f) => f.human);
+  const foe = fighters.find((f) => !f.human);
+  const tabs: [Tab, string][] = [["moves", "Your moves"], ...(foe ? [["foe", online ? "Opponent's moves" : "CPU's moves"] as [Tab, string]] : []), ["controls", "Controls"]];
+
+  return (
+    <div className="absolute inset-0 grid place-items-center bg-black/55 text-white backdrop-blur-[2px]">
+      <div className="fade-up flex max-h-[92vh] w-[min(94vw,760px)] flex-col items-center gap-5 overflow-y-auto py-4 text-center">
+        <h2 className="font-display text-5xl tracking-wide">{title}</h2>
+        <button
+          type="button"
+          onClick={lock}
+          className="border border-[#e3c27a] bg-[#e3c27a] px-12 py-3 font-display text-lg tracking-widest text-[#14110a] hover:bg-[#f1d89a]"
+        >
+          {starting ? "Click to fight" : "Resume"}
+        </button>
+        <div className="flex flex-wrap justify-center gap-3">
+          {screen === "versus" && !starting && !online && (
+            <SmallButton
+              onClick={() => {
+                matchActions.rematch();
+                lock();
+              }}
+              label="Restart match"
+            />
+          )}
+          <SmallButton onClick={() => (online ? matchActions.goOnline() : matchActions.goSelect(screen === "training" ? "training" : "versus"))} label={online ? "Leave match" : "Change fighters"} />
+          <SmallButton onClick={() => matchActions.goTitle()} label="Main menu" />
+        </div>
+        <div className="w-full rounded-sm border border-white/10 bg-black/40 text-left">
+          <div className="flex border-b border-white/10">
+            {tabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`px-4 py-2.5 text-[11px] tracking-[0.2em] uppercase ${tab === id ? "border-b-2 border-[#e3c27a] text-white" : "text-white/50 hover:text-white"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="p-5">
+            {tab === "controls" && <Controls />}
+            {tab === "moves" && me && <MoveList kit={me.kit} />}
+            {tab === "foe" && foe && <MoveList kit={foe.kit} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SmallButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="border border-white/25 px-5 py-2.5 text-xs tracking-[0.25em] uppercase hover:border-white/70">
+      {label}
+    </button>
+  );
+}

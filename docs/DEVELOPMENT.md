@@ -85,36 +85,36 @@ any time with `git status`.
 
 Branches:
 
--   `main` only receives completed milestones.
--   Each milestone has its own branch, created from `main`
-    (`milestone-1`, `milestone-2`, ...), and a pull request into `main`.
-    The pull request stays open while the milestone is in progress and
-    is merged when the milestone's acceptance check passes.
--   If a milestone starts before the previous one is in `main` (its
-    acceptance check is still pending), branch it from the previous
-    milestone branch and point its pull request at that branch. Once the
-    previous milestone merges into `main`, retarget the pull request to
-    `main`. Milestone 3 started this way from `milestone-2`.
--   Each phase of work inside a milestone has its own branch, created
-    from the milestone branch and named after its backlog task (for
-    example `m1/m1-05-game-canvas`). When the phase's check passes, it
-    is merged back into the milestone branch with `git merge --no-ff`.
-    Tasks that change no files (such as M1-03) do not need a branch.
+-   `main` is **production**. It only receives work that has been
+    checked on `staging` and works.
+-   `staging` is **staging**: where finished work comes together and is
+    tested before it goes to production.
+-   All work happens on its **own branch**, created from `staging` and
+    named after what it does (for example `feature/air-bending`,
+    `fix/footwork-hitch`). Never commit straight to `staging` or `main`.
 
-Git cannot hold a branch named `milestone-1` and another named
-`milestone-1/...` at the same time, so phase branches use the short
-`m1/` prefix.
+The flow, every time:
 
-One phase, start to finish:
+1.  Branch from `staging`, do the work, commit.
+2.  Merge the branch into `staging` (a pull request into `staging`, or
+    `git merge --no-ff`), and test there.
+3.  When `staging` works and is free of problems, merge `staging` into
+    `main`.
 
 ``` bash
-git checkout milestone-1
-git checkout -b m1/m1-05-game-canvas
+git checkout staging && git pull
+git checkout -b feature/my-change
 # make and test the change, then commit
-git checkout milestone-1
-git merge --no-ff m1/m1-05-game-canvas
-git push origin milestone-1 m1/m1-05-game-canvas
+git push -u origin feature/my-change
+# merge into staging (pull request, or:)
+git checkout staging && git merge --no-ff feature/my-change && git push
+# once staging is checked and clean:
+git checkout main && git merge --no-ff staging && git push
 ```
+
+Before this rule, work went through milestone branches (`milestone-1`,
+...); `milestone-1` holds milestones 1 to 3 and was merged into
+`staging` to start it.
 
 Commits and pull requests carry only the developer's name: no AI
 co-author lines and no "generated with" footers.

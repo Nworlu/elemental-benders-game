@@ -1,0 +1,19 @@
+{
+  "id": "ren",
+  "name": "Ren",
+  "element": "fire",
+  "style": "northern-shaolin",
+  "slotFrom": {
+    "light": "northern-shaolin.heavy",
+    "heavy": "northern-shaolin.light"
+  },
+  "moveOverrides": {
+    "fire_palm": { "damage": 26 }
+  },
+  "ultimateOverrides": {
+    "chargePerDamage": 1.2,
+    "explosionRadius": 7
+  },
+  "tweaks": { "speed": 1.15, "damage": 0.9 },
+  "traits": { "flight": false }
+}

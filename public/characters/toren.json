@@ -1,0 +1,8 @@
+{
+  "id": "toren",
+  "name": "Toren",
+  "element": "earth",
+  "style": "hung-gar",
+  "model": "/models/toren/toren.fbx",
+  "traits": { "flight": false }
+}

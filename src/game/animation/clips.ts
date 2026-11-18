@@ -1,6 +1,8 @@
 import * as THREE from "three";
 
-export type ClipName = "idle" | "walk" | "run" | "jump" | "fall" | "land";
+export type ClipName =
+  | "idle" | "walk" | "run" | "jump" | "fall" | "land" | "roll" | "fightIdle" | "hit" | "parry"
+  | "koBack" | "koDying" | "knockedDown" | "gettingUp" | "stunned" | "fly";
 
 export const CLIP_FILES: Record<ClipName, string> = {
   idle: "/animations/kael/idle.fbx",
@@ -9,6 +11,17 @@ export const CLIP_FILES: Record<ClipName, string> = {
   jump: "/animations/kael/jump.fbx",
   fall: "/animations/kael/fall.fbx",
   land: "/animations/kael/land.fbx",
+  roll: "/animations/kael/roll.fbx", // falling into a roll and standing back up
+  fightIdle: "/animations/kael/fight_idle.fbx", // the stance he takes while fighting
+  hit: "/animations/kael/hit.fbx", // a hit reaction
+  parry: "/animations/lian/block.fbx", // the guard raised for a parry (same skeleton: every fighter uses it)
+  // Knockouts, knockdowns and stuns (Mixamo clips every fighter shares).
+  koBack: "/animations/common/ko-falling-back.fbx", // thrown back off the feet, flat on the back in 1 s
+  koDying: "/animations/common/ko-dying.fbx", // a slower collapse, down at about 2.3 s
+  knockedDown: "/animations/common/knocked-down.fbx", // on the floor at 1.2 s
+  gettingUp: "/animations/common/getting-up.fbx", // back on the feet at 1.6 s
+  stunned: "/animations/common/stunned.fbx", // reeling (its first half second; it then collapses)
+  fly: "/animations/aera/flying.fbx", // flying level, head first (levitation at speed)
 };
 
 const HIPS = "mixamorigHips";
@@ -34,13 +47,18 @@ export const jumpWindow = { start: 0, apex: 0.4 };
  *   - for jump/fall/land, clamp the hips to the standing height so the
  *     physics jump is the only thing that lifts the body.
  *
- * `standingHipsY` is the hips height of the idle clip's first frame.
+ * `standingHipsY` is the hips height of the idle clip's first frame, in the
+ * character's units. `scale` converts the clip's hip positions to the
+ * character's skeleton (its size over the clip's, see skeletonHeight): a clip
+ * made on a rig in other units, or of another size, then stands at the right
+ * height instead of sinking into the floor or floating above it.
  */
 export function prepareClip(
   character: THREE.Object3D,
   loaded: THREE.Group,
   name: ClipName,
   standingHipsY: number,
+  scale = 1,
 ): THREE.AnimationClip {
   const source = loaded.animations[0];
   if (!source) throw new Error(`${name}: FBX has no animation`);
@@ -66,11 +84,12 @@ export function prepareClip(
         jumpWindow.apex = Math.max(times[apex], times[low] + 0.1);
       }
 
+      const x0 = v[0] * scale, z0 = v[2] * scale;
       for (let i = 0; i < times.length; i++) {
-        const y = v[i * 3 + 1];
+        const y = v[i * 3 + 1] * scale;
         v[i * 3 + 1] = PHYSICS_HEIGHT.has(name) ? Math.min(y, standingHipsY) : y;
-        v[i * 3] = v[0];
-        v[i * 3 + 2] = v[2];
+        v[i * 3] = x0;
+        v[i * 3 + 2] = z0;
       }
       tracks.push(t);
     }
@@ -82,4 +101,9 @@ export function prepareClip(
 export function firstFrameHipsY(loaded: THREE.Group): number {
   const track = loaded.animations[0]?.tracks.find((t) => t.name === `${HIPS}.position`);
   return track ? track.values[1] : 0;
+}
+
+/** Which knockout a fighter plays (one or the other, so they vary), and when it hits the floor (ms). */
+export function knockoutClip(downAt: number): { name: "koBack" | "koDying"; floorMs: number } {
+  return Math.floor(downAt) % 2 === 0 ? { name: "koBack", floorMs: 950 } : { name: "koDying", floorMs: 2250 };
 }
