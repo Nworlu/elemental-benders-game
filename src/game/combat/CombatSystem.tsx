@@ -18,6 +18,7 @@ import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from ".
 import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
+import { ICE_WALL, iceWallColliders, iceWalls, spawnIceWall } from "./effectsState";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
@@ -203,6 +204,12 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const point = { x: (center.x + tc.x) / 2, y: (center.y + tc.y) / 2, z: (center.z + tc.z) / 2 };
         const heavy = a.damage >= 12;
         hitAny = true;
+        // A wall of ice between them takes the blow.
+        if (iceWallBetween(p, tc)) {
+          shatter(now, point.x, point.y, point.z, false);
+          emitHit({ point, damage: 0, element: "water", heavy: false, label: "Ice blocks it" });
+          continue;
+        }
         if (t.onHit(a.damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true }) === false) continue; // dodged or parried
         gainSpecial(a.damage);
         emitHit({ point, damage: a.damage, element: a.element, heavy });
@@ -233,6 +240,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           const cx = p.x + dir.x * 1.8 - dir.z * side * 1.1, cz = p.z + dir.z * 1.8 + dir.x * side * 1.1;
           spawnIceShell(now, cx, feet + 1.05, cz, 0.75, 2200);
         }
+        // ...and it is a real wall: solid for as long as the ice stands.
+        spawnIceWall(now, p.x + dir.x * 1.8, feet + ICE_WALL.halfHeight, p.z + dir.z * 1.8, Math.atan2(dir.x, dir.z), 2200);
         addShake(0.3);
       }
       if (a.fx === "calldown") calldown(a, now, p.x, p.z, dir);
@@ -415,6 +424,16 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     gainSpecial(a.damage);
     emitHit({ point: c, damage: a.damage, element: a.element, heavy: true });
     burst(now, c.x, c.y, c.z, true);
+  }
+
+  /** Whether a wall of ice stands between two points (a blow from one to the other is stopped by it). */
+  function iceWallBetween(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean {
+    if (!iceWalls.some((w) => w.alive)) return false;
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return false;
+    const hit = world.castRay(new rapier.Ray(from, { x: dx / len, y: dy / len, z: dz / len }), len, true, undefined, undefined, undefined, playerBody.current ?? undefined);
+    return !!hit && iceWallColliders.has(hit.collider.handle);
   }
 
   function nearestTarget(x: number, z: number, range: number): Target | null {
@@ -774,7 +793,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
               continue; // dodged: it flies on through
             }
           }
-          burst(now, hx, hy, hz, false);
+          if (iceWallColliders.has(hit.collider.handle)) shatter(now, hx, hy, hz, pr.radius > 0.6); // stopped by a wall of ice
+          else burst(now, hx, hy, hz, false);
           pr.alive = false;
           continue;
         }
