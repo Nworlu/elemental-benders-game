@@ -12,7 +12,7 @@ import type { Fighter } from "../fighters/fighter";
 import { clearPresses, humanInput, setEscapeHandler, setInputActive } from "../input/input";
 import { arenaById, faceYaw } from "../world/arenas";
 import type { ArenaId } from "../world/arenas";
-import { leaveRoom } from "../net/net";
+import { getNet, leaveRoom } from "../net/net";
 import type { MatchSnapshot } from "../net/net";
 import { DIFFICULTIES } from "./difficulty";
 import type { Difficulty } from "./difficulty";
@@ -20,9 +20,14 @@ import type { CustomCharacter } from "../custom/customCharacter";
 import { setTrialFighter } from "../custom/customRegistry";
 import { preloadKits } from "../animation/assets";
 import { loadArenaCode } from "../arenaCode";
+import { finishMatchStats, noteRoundEnd, startMatchStats, startRoundStats } from "../progress/matchStats";
+import { getProgress, progressActions } from "../progress/progressStore";
+import { poseById } from "../progress/poses";
+import { equippedOf } from "../progress/unlocks";
+import { isCustomId } from "../custom/customCharacter";
 import type { Kit } from "../core/kit";
 
-export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account";
+export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account" | "progress";
 export type Phase = "intro" | "fight" | "ko" | "over";
 export type Side = "p1" | "cpu";
 
@@ -135,6 +140,22 @@ function fightersBySide(): { p1?: Fighter; cpu?: Fighter } {
   return { p1: list.find((f) => f.human), cpu: list.find((f) => !f.human) };
 }
 
+/** The player's share of the fighter's health left (0 to 1), for the round record. */
+function myHealth(): number {
+  const me = fightersBySide().p1;
+  return me ? me.health.current / me.health.max : 0;
+}
+
+/** The match is over: the player's experience and challenges (see progress/). */
+function finishMatch(result: "win" | "lose" | "draw"): void {
+  const me = fightersBySide().p1;
+  const stats = me && finishMatchStats({
+    fighterId: state.setup.p1, element: me.kit.element, custom: isCustomId(state.setup.p1), arena: state.setup.arena,
+    difficulty: state.online ? undefined : state.setup.difficulty, online: !!state.online, result,
+  });
+  if (stats) progressActions.award(stats);
+}
+
 /**
  * Load the fighters' models and clips while the loading screen shows, so the
  * fight opens with both of them there (not popping in after the round has
@@ -142,8 +163,13 @@ function fightersBySide(): { p1?: Fighter; cpu?: Fighter } {
  */
 async function loadFighters(kits: Kit[], back: Screen): Promise<boolean> {
   try {
+    // The victory poses too: the player's own (kits[0]), and online the other player's.
+    const poses = [
+      poseById(equippedOf(getProgress().progress, kits[0].characterId, kits[0].element).pose),
+      ...(back === "online" ? [poseById(getNet().remoteWear.pose)] : []),
+    ].flatMap((p) => (p.anim ? [p.anim.file] : []));
     // (the fight's own code too, if the select screen has not fetched it already)
-    await Promise.all([preloadKits(kits, (done, total) => set({ loadProgress: { done, total } })), loadArenaCode()]);
+    await Promise.all([preloadKits(kits, (done, total) => set({ loadProgress: { done, total } }), poses), loadArenaCode()]);
     set({ loadProgress: null });
     return true;
   } catch (e) {
@@ -153,6 +179,12 @@ async function loadFighters(kits: Kit[], back: Screen): Promise<boolean> {
 }
 
 function startRound(round: number): void {
+  // (a match's first round starts the player's record of it, for progression; training has no rounds)
+  if (round === 1) {
+    startMatchStats(state.screen === "versus");
+    progressActions.clearReward();
+  }
+  startRoundStats();
   for (const f of allFighters()) resetFighter(f);
   clearEffects();
   clearPresses(humanInput);
@@ -172,6 +204,11 @@ export const matchActions = {
     lockInputs(false);
     if (document.pointerLockElement) document.exitPointerLock();
     set({ screen: "title", locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
+  },
+
+  /** The progress screen: levels, mastery, challenges, and what each fighter wears. */
+  goProgress(): void {
+    set({ screen: "progress", error: null });
   },
 
   goSelect(intent?: "versus" | "training"): void {
@@ -419,6 +456,7 @@ export function tickMatch(dtSec: number): void {
         const wins = { ...state.wins };
         if (winner) wins[winner]++;
         lastWinner = winner;
+        noteRoundEnd(winner, state.round, myHealth());
         lockInputs(true);
         phaseMs = 0;
         const text = left === 0 && !p1Down && !cpuDown ? "Time" : p1Down && cpuDown ? "Double K.O." : "K.O.";
@@ -436,6 +474,7 @@ export function tickMatch(dtSec: number): void {
           lastWinner = result === "win" ? "p1" : result === "lose" ? "cpu" : null;
           if (document.pointerLockElement) document.exitPointerLock();
           setInputActive(false);
+          finishMatch(result);
           set({
             locked: false,
             phase: "over",
@@ -490,6 +529,7 @@ export function applyHostSnapshot(m: MatchSnapshot): void {
   }
   if (m.phase === "ko" && state.phase !== "ko") {
     lockInputs(true);
+    noteRoundEnd(mine ? "p1" : theirs ? "cpu" : null, state.round, myHealth());
     set({
       phase: "ko", wins,
       banner: { text: m.text ?? "K.O.", sub: mine ? "Round to you" : theirs ? "Round to your opponent" : "No winner", tone: mine ? "win" : theirs ? "lose" : "neutral" },
@@ -500,6 +540,7 @@ export function applyHostSnapshot(m: MatchSnapshot): void {
     const result = mine ? "win" : theirs ? "lose" : "draw";
     if (document.pointerLockElement) document.exitPointerLock();
     setInputActive(false);
+    finishMatch(result);
     set({ locked: false, phase: "over", wins, result, banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" } });
   }
 }

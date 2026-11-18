@@ -73,12 +73,12 @@ export function kitFiles(kit: Kit): { model: string; clips: string[]; moves: str
 }
 
 /**
- * Load every file these kits need, before the fight shows them. `onProgress`
+ * Load every file these kits need (and any `extra` files, such as a victory pose), before the fight shows them. `onProgress`
  * hears how many files are done of how many. Resolves when all are loaded
  * (or when one fails: the fight then shows the error the usual way).
  */
-export async function preloadKits(kits: readonly Kit[], onProgress?: (done: number, total: number) => void): Promise<void> {
-  const all = [...new Set(kits.flatMap((k) => { const f = kitFiles(k); return [f.model, ...f.clips, ...f.moves]; }))];
+export async function preloadKits(kits: readonly Kit[], onProgress?: (done: number, total: number) => void, extra: readonly string[] = []): Promise<void> {
+  const all = [...new Set([...kits.flatMap((k) => { const f = kitFiles(k); return [f.model, ...f.clips, ...f.moves]; }), ...extra])];
   let done = 0;
   onProgress?.(0, all.length);
   await Promise.all(all.map((u) => loadFbx(u).then(() => onProgress?.(++done, all.length))));

@@ -86,6 +86,20 @@ describe("a custom fighter", () => {
 describe("checking a fighter from a save or another player", () => {
   const roundTrip = (c: unknown) => parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
 
+  it("still reads a fighter saved before finishes and the shoulder slot (matte, no shoulder gear)", () => {
+    const c = fresh();
+    const old = { ...c, look: { ...c.look, gear: { head: c.look.gear.head, arms: c.look.gear.arms, waist: c.look.gear.waist } } } as Record<string, unknown>;
+    delete (old.look as Record<string, unknown>).finish;
+    const r = roundTrip(old);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.look.finish).toBe("matte");
+    expect(r.value.look.gear.shoulders).toBe("none");
+  });
+  it("refuses a finish the game does not have", () => {
+    expect(roundTrip({ ...fresh(), look: { ...fresh().look, finish: "plasma" } }).ok).toBe(false);
+  });
+
   it("accepts a good one and rebuilds it from known fields only", () => {
     const c = { ...fresh(), extra: "<script>", look: { ...fresh().look, sneaky: 1 } };
     const r = roundTrip(c);
@@ -200,6 +214,40 @@ describe("generated names", () => {
         const r = parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
         expect(r.ok ? [] : r.errors, `${c.specialName} / ${c.ultimate.name} / ${c.shots.name}`).toEqual([]);
       }
+    }
+  });
+});
+
+describe("moves and specials the player's level unlocks", () => {
+  it("never hands one to a new fighter", async () => {
+    const { isUnlockableMove } = await import("../data/libraryMoves");
+    const { SPECIALS } = await import("./specials");
+    for (const element of ["fire", "water", "earth", "air"] as const) {
+      const style = STYLES[{ fire: "northern-shaolin", water: "tai-chi", earth: "hung-gar", air: "baguazhang" }[element]];
+      for (let i = 0; i < 60; i++) {
+        const c = newCustom(element, style, STYLES);
+        const used = Object.values(c.chains).flat();
+        expect(used.filter((id) => isUnlockableMove(id!)), c.id).toEqual([]);
+        expect(SPECIALS[element].find((s) => s.id === c.special)?.at, c.id).toBeUndefined();
+      }
+    }
+  });
+  it("still checks out a fighter that uses them", async () => {
+    const { SPECIALS } = await import("./specials");
+    const c = newCustom("earth", STYLES["hung-gar"], STYLES);
+    const alt = SPECIALS.earth.find((s) => s.at)!;
+    const withThem = { ...c, chains: { ...c.chains, light: ["lib_down_chop@earth", "lib_spear_hand@earth", "lib_rising_cross@earth"] }, special: alt.id };
+    const r = parseCustom(JSON.parse(JSON.stringify(withThem)), STYLES);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(validateKit(kitOf(r.value))).toEqual([]);
+  });
+  it("cuts each from a clip that is there", async () => {
+    const { UNLOCKABLE_MOVES } = await import("../data/libraryMoves");
+    const { existsSync } = await import("node:fs");
+    const path = await import("node:path");
+    for (const { move } of UNLOCKABLE_MOVES) {
+      expect(existsSync(path.resolve(import.meta.dirname, "../../../public", `.${move.anim!.file}`)), move.id).toBe(true);
+      expect(move.anim!.start < move.anim!.peak && move.anim!.peak < move.anim!.end, move.id).toBe(true);
     }
   });
 });

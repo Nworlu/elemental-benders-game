@@ -23,6 +23,17 @@ service cloud.firestore {
         && request.resource.data.look is map && request.resource.data.chains is map && request.resource.data.stats is map;
     }
 
+    // users/<uid>/progress/main: the player's levels, mastery, challenges and what each fighter wears.
+    match /users/{uid}/progress/{docId} {
+      allow read: if signedInAs(uid);
+      allow create, update: if signedInAs(uid)
+        && docId == 'main'
+        && request.resource.data.keys().hasOnly(['v', 'xp', 'fighters', 'challenges', 'done', 'arenasWon', 'elementsWon', 'equipped', 'updatedAt'])
+        && request.resource.data.xp is int && request.resource.data.xp >= 0
+        && request.resource.data.fighters is map && request.resource.data.challenges is map
+        && request.resource.data.done is list && request.resource.data.equipped is map;
+    }
+
     // Everything else is closed.
     match /{document=**} {
       allow read, write: if false;

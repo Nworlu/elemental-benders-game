@@ -42,7 +42,7 @@ export const CASTS = {
 
 /** A library move given to a fighter of an element, under an id of its own. */
 export function libraryMove(id: string, element: MeleeAbility["element"], as: string, name?: string): MeleeAbility {
-  const m = LIBRARY_MOVES.find((x) => x.id === id);
+  const m = LIBRARY_MOVES.find((x) => x.id === id) ?? UNLOCKABLE_MOVES.find((x) => x.move.id === id)?.move;
   if (!m) throw new Error(`no library move "${id}"`);
   return { ...m, id: as, element, ...(name ? { name } : {}) };
 }
@@ -68,3 +68,27 @@ export const LIBRARY_MOVES: readonly MeleeAbility[] = [
   lib("lib_low_kick", "Low Kick", 9, 2.0, 0.85, 280, 280, FF_LOW_KICK, limb("LeftFoot", 0.45)),
   lib("lib_rear_kick", "Rear Kick", 10, 2.2, 0.9, 260, 320, FF_REAR_KICK, limb("RightFoot", 0.5)),
 ];
+
+// Moves the player's level unlocks for the creator (progress/unlocks.ts): strikes cut
+// from the long practice recordings that no other move uses. A new fighter is never
+// given one (custom/customCharacter.ts, generateStyle); the player adds them.
+const C = (f: string) => `/animations/combat/${f}.fbx`;
+const SB = C("shadowboxing"), KF = C("knifefight"), BX = C("boxing");
+
+export const UNLOCKABLE_MOVES: readonly { move: MeleeAbility; level: number }[] = [
+  // (each strike's direction measured from the clip: low and hooking, high and over, rising, sweeping across, chopping down, thrusting)
+  { level: 4, move: lib("lib_body_hook", "Body Hook", 10, 1.6, 0.85, 280, 300, cut(SB, 11.25, 11.54, 12.0), limb("RightHand", 0.45), { stepSpeed: 1.3 }) },
+  { level: 6, move: lib("lib_overhand", "Overhand", 11, 1.8, 0.85, 300, 320, cut(SB, 8.08, 8.38, 8.72), limb("LeftHand", 0.5)) },
+  { level: 9, move: lib("lib_uppercut", "Rising Uppercut", 12, 1.6, 0.85, 290, 340, cut(SB, 8.58, 8.83, 9.3), limb("RightHand", 0.5)) },
+  { level: 11, move: lib("lib_knife_sweep", "Sweeping Knife-Hand", 11, 2.0, 1.0, 300, 300, cut(KF, 17.5, 17.79, 18.0), limb("RightHand", 0.55)) },
+  { level: 14, move: lib("lib_down_chop", "Downward Chop", 12, 1.8, 0.9, 260, 340, cut(KF, 17.85, 18.0, 18.5), limb("RightHand", 0.55)) },
+  { level: 17, move: lib("lib_spear_hand", "Spear Hand", 11, 2.3, 0.75, 260, 300, cut(KF, 20.18, 20.46, 20.95), limb("RightHand", 0.45), { stepSpeed: 1.8 }) },
+  { level: 20, move: lib("lib_left_hook", "Boxer's Left Hook", 10, 1.8, 0.9, 260, 280, cut(BX, 12.85, 13.12, 13.45), limb("LeftHand", 0.5)) },
+  { level: 23, move: lib("lib_rising_cross", "Rising Cross", 12, 1.9, 0.85, 280, 320, cut(BX, 13.55, 13.83, 14.3), limb("RightHand", 0.5), { stepSpeed: 1.4 }) },
+];
+
+export const UNLOCKABLE_MOVE_IDS: ReadonlySet<string> = new Set(UNLOCKABLE_MOVES.map((u) => u.move.id));
+
+/** Is this one of them? (A move given to another element carries its element after an @: "lib_down_chop@earth".) */
+export const isUnlockableMove = (id: string) => UNLOCKABLE_MOVE_IDS.has(id.split("@")[0]);
+

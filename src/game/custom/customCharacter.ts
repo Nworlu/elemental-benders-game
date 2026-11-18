@@ -9,7 +9,7 @@
 
 import type { Element, MeleeAbility } from "../core/abilities";
 import type { CharacterDef, Slots, StyleDef } from "../core/kit";
-import { LIBRARY_MOVES } from "../data/libraryMoves";
+import { LIBRARY_MOVES, UNLOCKABLE_MOVES, isUnlockableMove } from "../data/libraryMoves";
 import { RUSH_STYLES, SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, ULTIMATE_FORMS, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
 import type { CustomSpecials, ShotFinisher } from "./specials";
 
@@ -18,12 +18,23 @@ import type { CustomSpecials, ShotFinisher } from "./specials";
 export const BODY_IDS = ["lean-m", "strong-m", "lean-f", "strong-f"] as const;
 export type BodyId = (typeof BODY_IDS)[number];
 
+// (the pieces after the first ones, and the shoulder slot, are unlocked by the player's level: progress/unlocks.ts)
 export const GEAR = {
-  head: ["none", "headband", "bandana"],
-  arms: ["none", "bracers", "wraps"],
-  waist: ["none", "sash"],
+  head: ["none", "headband", "bandana", "circlet"],
+  shoulders: ["none", "guards"],
+  arms: ["none", "bracers", "wraps", "armbands", "gauntlets"],
+  waist: ["none", "sash", "tassets"],
 } as const;
 export type Gear = { [K in keyof typeof GEAR]: (typeof GEAR)[K][number] };
+
+/**
+ * How the clothes and gear are finished: matte (as made), silk (a sheen on the
+ * top and trousers), metallic (the belt, shoes and gear as polished metal), or
+ * glow (the belt, shoes and gear lit in their colour). All but matte are
+ * unlocked by the player's level.
+ */
+export const FINISHES = ["matte", "silk", "metallic", "glow"] as const;
+export type Finish = (typeof FINISHES)[number];
 
 /** Colours are "#rrggbb". */
 export type Look = {
@@ -36,6 +47,7 @@ export type Look = {
   /** Belt, shoes, and the gear. */
   trim: string;
   gear: Gear;
+  finish: Finish;
 };
 
 // --- moves and stats ----------------------------------------------------------------
@@ -153,8 +165,11 @@ export function customPool(element: Element, styles: Readonly<Record<string, Sty
   const own = all.filter((s) => s.element === element);
   const seen = new Set<string>();
   const out: MeleeAbility[] = [];
-  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string)
-  for (const s of [...own, ...all.filter((x) => x.element !== element), { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef]) {
+  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string;
+  // then the moves the player's level unlocks, there so a fighter using one checks out, offered only once unlocked)
+  const library = { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef;
+  const unlockable = { slots: { light: UNLOCKABLE_MOVES.map((u) => u.move) } } as unknown as StyleDef;
+  for (const s of [...own, ...all.filter((x) => x.element !== element), library, unlockable]) {
     for (const m of movePool(s)) {
       const r = recast(m, element);
       if (!seen.has(r.id)) {
@@ -219,7 +234,8 @@ export function generateStyle(
   const rnd = seeded(`${id}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const ownIds = new Set(movePool(style).map((m) => m.id));
-  const pool = customPool(element, styles);
+  // (never a move the player has to unlock: they add those themselves)
+  const pool = customPool(element, styles).filter((m) => !isUnlockableMove(m.id));
   const chains: CustomCharacter["chains"] = {};
   const comboNames: CustomCharacter["comboNames"] = {};
   const usedStarts = new Set<string>();
@@ -263,7 +279,8 @@ export const DEFAULT_LOOK: Look = {
   outfit: "#f1ede4",
   trousers: "#5b6470",
   trim: "#2a2522",
-  gear: { head: "none", arms: "wraps", waist: "none" },
+  gear: { head: "none", shoulders: "none", arms: "wraps", waist: "none" },
+  finish: "matte",
 };
 
 /** A fresh fighter of an element: a style of its own (see generateStyle), standard stats. */
@@ -370,9 +387,12 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
     if (!(GEAR[slot] as readonly string[]).includes(v)) errors.push(`unknown ${slot} gear`);
     gear[slot] = v;
   }
+  // (a fighter saved before finishes existed is matte)
+  const finish = (str(l.finish) || "matte") as Finish;
+  if (!FINISHES.includes(finish)) errors.push("unknown finish");
   const look: Look = {
     body, skin: hex(l.skin, "skin"), hair: hex(l.hair, "hair"), outfit: hex(l.outfit, "outfit"),
-    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear,
+    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear, finish,
   };
 
   const chains: CustomCharacter["chains"] = {};

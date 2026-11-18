@@ -7,7 +7,7 @@
 import type { Element, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef, Ultimate } from "../core/kit";
 import { recast } from "./customCharacter";
-import { CAST_MOVES, LIBRARY_MOVES } from "../data/libraryMoves";
+import { CAST_MOVES, LIBRARY_MOVES, UNLOCKABLE_MOVES } from "../data/libraryMoves";
 
 // --- E: the technique ---------------------------------------------------------------
 
@@ -24,7 +24,12 @@ export type SpecialDef = {
   hero?: boolean;
   /** Last words for the names a fighter's own version of it is given ("Cinder" + "Bloom"). */
   endings: readonly string[];
+  /** Unlocked by the player's level (progress/unlocks.ts); a new fighter is never given one. */
+  at?: { level: number };
 };
+
+/** The player level that unlocks the alternate specials (one per element, on the unlockable moves). */
+export const ALT_SPECIAL_LEVEL = 12;
 
 /** Every special technique is a big, slow move with a long cooldown. */
 const SPECIAL = { cooldownMs: 4500, activeMs: 120, stepSpeed: 0 } as const;
@@ -35,6 +40,7 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_flame_nova", name: "Flame Nova", base: "air_whirlwind", what: "Both arms sweep round and fire bursts out all around you.", endings: ["Bloom", "Corona", "Nova", "Halo"], patch: { fx: "explosion", damage: 22 } },
     { id: "sp_dragon_flame", name: "Dragon Flame", base: "air_twin_gale", what: "Both palms drive a great fireball that hunts the target.", endings: ["Comet", "Dragon", "Fang", "Wyrm"], patch: { damage: 22, launch: { speed: 20, radius: 0.95, lifetimeMs: 1700, homing: true } } },
     { id: "sp_skyfire", name: "Skyfire", base: "lib_cast_2h", endings: ["Sunfall", "Judgement", "Pyre", "Brand"], what: "Both hands raised, then brought down: a pillar of fire falls on them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_searing_chop", name: "Searing Chop", base: "lib_down_chop", at: { level: ALT_SPECIAL_LEVEL }, endings: ["Brand", "Cleaver", "Scorch", "Verdict"], what: "A chop driven down hard: fire bursts out all around you.", patch: { fx: "explosion", damage: 21 } },
     { id: "sp_fire_lance", name: "Fire Lance", base: "lib_cast_1h", endings: ["Lance", "Javelin", "Bolt", "Needle"], what: "One hand thrown forward: a lance of flame, fast and true, that hunts the target.", patch: { damage: 20, launch: { speed: 34, radius: 0.5, lifetimeMs: 1300, homing: true } } },
   ],
   water: [
@@ -43,6 +49,7 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_glacier_wall", name: "Glacier Wall", base: "water_ice_wall", what: "A wall of ice bursts up in front of you, blocking and freezing.", endings: ["Bulwark", "Rampart", "Glacier", "Barrier"], patch: { damage: 14 } },
     { id: "sp_frozen_nova", name: "Frozen Nova", base: "water_tidal_ring", what: "Water crashes in all around you and freezes into a ring of ice.", endings: ["Bloom", "Crown", "Halo", "Winter"], patch: { fx: "explosion", damage: 18 } },
     { id: "sp_frost_lance", name: "Frost Lance", base: "water_great_tide", what: "A spear of ice that hunts the target and freezes it solid.", endings: ["Lance", "Spear", "Needle", "Fang"], patch: { fx: undefined, damage: 20, freezeMs: 1800, launch: { speed: 30, radius: 0.55, lifetimeMs: 1500, homing: true, ice: true } } },
+    { id: "sp_tide_splitter", name: "Tide Splitter", base: "lib_knife_sweep", at: { level: ALT_SPECIAL_LEVEL }, endings: ["Splitter", "Crest", "Current", "Undertow"], what: "A sweeping knife-hand sends a wave rolling over everything ahead.", patch: { fx: "wave", damage: 18 } },
     { id: "sp_geyser", name: "Geyser", base: "lib_cast_2h", endings: ["Geyser", "Spring", "Upwell", "Fount"], what: "Both hands raised, then brought down: a freezing geyser bursts up under them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
   ],
   earth: [
@@ -52,6 +59,7 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_stone_ring", name: "Ring of Stone", base: "earth_mountain_slam", what: "Both fists slam down and a ring of stone pillars bursts up around you.", endings: ["Henge", "Circle", "Crown", "Bastion"], patch: { fx: "explosion", damage: 20 } },
     { id: "sp_boulder_heave", name: "Boulder Heave", base: "earth_rock_toss", what: "A boulder torn from the ground and hurled at the target.", endings: ["Comet", "Hammer", "Monolith", "Fist"], patch: { damage: 22, launch: { speed: 20, radius: 1.0, lifetimeMs: 1500, homing: true } } },
     { id: "sp_stone_spire", name: "Stone Spire", base: "lib_cast_2h", endings: ["Spire", "Obelisk", "Fang", "Pillar"], what: "Both hands raised, then brought down: a spire of stone tears up under them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_fault_line", name: "Fault Line", base: "lib_down_chop", at: { level: ALT_SPECIAL_LEVEL }, endings: ["Fault", "Rift", "Fissure", "Seam"], what: "A chop to the ground splits it: stone spikes race toward the target.", patch: { fx: "spikes", damage: 19 } },
     { id: "sp_rock_spear", name: "Rock Spear", base: "lib_cast_1h", endings: ["Spear", "Shard", "Javelin", "Spike"], what: "One hand thrown forward: a spear of stone, fast and true, that hunts the target.", patch: { damage: 20, launch: { speed: 32, radius: 0.55, lifetimeMs: 1300, homing: true } } },
   ],
   air: [
@@ -60,6 +68,7 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_hurricane_burst", name: "Hurricane Burst", base: "air_hurricane", what: "Four spins in the air, then a shockwave out all round.", endings: ["Cyclone", "Gyre", "Wheel", "Typhoon"], patch: { fx: "shockwave", damage: 20 } },
     { id: "sp_gale_cannon", name: "Gale Cannon", base: "air_twin_gale", what: "Both palms fire a ball of compressed air that hunts the target.", endings: ["Cannon", "Lance", "Bolt", "Arrow"], patch: { fx: undefined, damage: 20, launch: { speed: 28, radius: 0.8, lifetimeMs: 1400, homing: true } } },
     { id: "sp_twister", name: "Twister", base: "lib_cast_2h", endings: ["Twister", "Funnel", "Whirl", "Spout"], what: "Both hands raised, then brought down: a tornado spins up at their feet and throws them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_cutting_wind", name: "Cutting Wind", base: "lib_knife_sweep", at: { level: ALT_SPECIAL_LEVEL }, endings: ["Edge", "Blade", "Scythe", "Razor"], what: "A sweeping knife-hand throws a thin blade of wind, very fast, that hunts the target.", patch: { fx: undefined, damage: 19, launch: { speed: 38, radius: 0.55, lifetimeMs: 1200, homing: true } } },
     { id: "sp_downburst", name: "Downburst", base: "lib_ground_slam", endings: ["Downburst", "Crash", "Hammer", "Pressure"], what: "Both hands driven at the ground: the air bursts out all around you.", patch: { fx: "explosion", damage: 18 } },
   ],
 };
@@ -73,7 +82,7 @@ function allMoves(styles: Readonly<Record<string, StyleDef>>): Map<string, Melee
     if (sl.special) out.set(sl.special.id, sl.special);
     if (sl.followup) out.set(sl.followup.id, sl.followup);
   }
-  for (const m of [...LIBRARY_MOVES, ...CAST_MOVES]) out.set(m.id, m);
+  for (const m of [...LIBRARY_MOVES, ...CAST_MOVES, ...UNLOCKABLE_MOVES.map((u) => u.move)]) out.set(m.id, m);
   return out;
 }
 
@@ -183,7 +192,8 @@ function seeded(text: string): () => number {
 export function generateSpecials(id: string, element: Element, moves: readonly MeleeAbility[], reroll = 0): CustomSpecials {
   const rnd = seeded(`${id}#specials#${element}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
-  const own = SPECIALS[element].filter((s) => !s.hero);
+  // (not the hero's own, and not one the player has to unlock: they pick those themselves)
+  const own = SPECIALS[element].filter((s) => !s.hero && !s.at);
   // The ultimate's flurry: strong moves of its own, building up.
   const strong = [...new Set(moves)].filter((m) => !m.leap && !m.launch).sort((a, b) => b.damage - a.damage).slice(0, 8);
   const count = Math.min(strong.length, ULTIMATE_FLURRY.min + Math.floor(rnd() * (ULTIMATE_FLURRY.max - ULTIMATE_FLURRY.min + 1)));

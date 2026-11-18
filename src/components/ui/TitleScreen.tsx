@@ -7,12 +7,15 @@ import { FEATURES } from "@/game/features";
 import { matchActions } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
 import { Controls } from "./Controls";
+import { playerLevel } from "@/game/progress/progress";
+import { useProgress } from "@/game/progress/progressStore";
 
 /** The first screen: the four fighters, the title, and where to go. */
 export function TitleScreen() {
   const [showControls, setShowControls] = useState(false);
   const account = useAccount();
   const mine = useMyFighters();
+  const { progress } = useProgress();
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] text-white">
       {/* The four benders, side by side, each washed in their element's colour. */}
@@ -60,6 +63,7 @@ export function TitleScreen() {
           <MenuButton onClick={() => matchActions.goOnline()} label="Play Online" hint="Fight a friend with a room code" />
           <MenuButton onClick={() => matchActions.goSelect("training")} label="Training" hint="Practise your moves on straw dummies" />
           {FEATURES.customFighters && <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />}
+          <MenuButton onClick={() => matchActions.goProgress()} label="Progress" hint={`Level ${playerLevel(progress).level} · mastery, titles, challenges`} />
           <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
         </nav>
 
