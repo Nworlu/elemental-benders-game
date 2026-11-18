@@ -19,6 +19,8 @@ export const northernShaolin: StyleDef = {
   art: "Northern Shaolin kung fu",
   element: "fire",
   summary: "Long, fast and linear. Kicks, lunges, flame arcs and relentless pressure.",
+  // What each combo is called in the move list.
+  comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
   slots: {
     light: withCuts(FIRE_COMBO), // Jab, Cross, Front Kick, Roundhouse
     heavy: withCuts(TIGER_COMBO), // Hook, Hook, Haymaker, Great Circle
