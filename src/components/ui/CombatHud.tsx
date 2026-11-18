@@ -36,7 +36,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     };
     chain("LMB", kit.slots.light, "Combo");
     chain("RMB", kit.slots.heavy, "Heavy");
-    chain("Q", kit.slots.shot, SHOT_LABEL[kit.element]);
+    chain("Q", kit.slots.shot, (kit.comboNames.shot && kit.characterId.startsWith("c-") ? kit.comboNames.shot : SHOT_LABEL[kit.element]));
     const sp = kit.slots.special;
     if (sp) out.push({ key: "E", name: sp.name, id: sp.id, cooldownMs: sp.cooldownMs });
     const ev = kit.slots.evade;

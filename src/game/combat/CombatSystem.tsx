@@ -246,7 +246,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, big ? 17 : 22, big ? 0.55 : Math.max(0.26, a.radius * 0.38), big ? 1100 : 850, a.damage * 0.7, big, { freezeMs: a.freezeMs });
       }
       // Ashen Tempest finisher: a fire explosion that hits everything around him.
-      if (a.fx === "explosion") explosion(now, p.x, p.y, p.z, dir);
+      if (a.fx === "explosion") {
+        // (the ultimate's finisher uses the ultimate's blast; any other move with one, a nova, its own)
+        const ultimatePart = !!getKit().slots.ultimate?.flurry.some((f) => f.id === a.id);
+        explosion(now, p.x, p.y, p.z, dir, ultimatePart ? undefined : { radius: 4.5, damage: a.damage });
+      }
       // A pillar move throws a column of fire in front of him even on a miss.
       if (a.fx === "pillar" && !earthLook) {
         pillarFx(now, p.x + dir.x * 1.8, p.y - 0.6, p.z + dir.z * 1.8);
@@ -449,10 +453,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   }
 
   /** The Ashen Tempest finale: a ring of fire thrown outward, a pillar at the centre, and big damage. */
-  function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }) {
+  /** A great blast: the ultimate's finish, or (with `own`) a special's nova, at its own size and damage. */
+  function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }, own?: { radius: number; damage: number }) {
     const u = getKit().slots.ultimate;
-    const radius = u?.explosionRadius ?? 6;
-    const baseDamage = u?.explosionDamage ?? 40;
+    const radius = own?.radius ?? u?.explosionRadius ?? 6;
+    const baseDamage = own?.damage ?? u?.explosionDamage ?? 40;
     for (const t of allTargets()) {
       if (!t.isAlive()) continue;
       const c = t.center();

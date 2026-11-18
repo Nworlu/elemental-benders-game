@@ -15,7 +15,7 @@ const lock = () => matchActions.play();
  * and after Esc (paused). The fight holds still underneath.
  */
 export function PauseOverlay() {
-  const { locked, screen, phase, round, banner, online } = useMatch();
+  const { locked, screen, phase, round, banner, online, trying } = useMatch();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
   if (screen === "versus" && phase === "over") return null; // the result screen has its own buttons
@@ -48,8 +48,14 @@ export function PauseOverlay() {
               label="Restart match"
             />
           )}
-          <SmallButton onClick={() => (online ? matchActions.goOnline() : matchActions.goSelect(screen === "training" ? "training" : "versus"))} label={online ? "Leave match" : "Change fighters"} />
-          <SmallButton onClick={() => matchActions.goTitle()} label="Main menu" />
+          {trying ? (
+            <SmallButton onClick={() => matchActions.backToCreator()} label="Back to the creator" />
+          ) : (
+            <>
+              <SmallButton onClick={() => (online ? matchActions.goOnline() : matchActions.goSelect(screen === "training" ? "training" : "versus"))} label={online ? "Leave match" : "Change fighters"} />
+              <SmallButton onClick={() => matchActions.goTitle()} label="Main menu" />
+            </>
+          )}
         </div>
         <div className="w-full rounded-sm border border-white/10 bg-black/40 text-left">
           <div className="flex border-b border-white/10">

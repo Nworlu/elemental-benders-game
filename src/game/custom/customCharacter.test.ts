@@ -134,3 +134,42 @@ describe("the bodies", () => {
     }
   });
 });
+
+describe("a custom fighter's specials", () => {
+  it("are its own: a technique its hero does not use, under a name of its own, and its own ultimate and volley", () => {
+    const names = new Set<string>();
+    for (const style of Object.values(STYLES)) {
+      for (let i = 0; i < 10; i++) {
+        const c = newCustom(style.element, style, STYLES, 1000);
+        expect(c.special, style.id).not.toBe(style.slots.special!.id);
+        const kit = kitOf(c);
+        expect(validateKit(kit)).toEqual([]);
+        expect(kit.slots.special!.name).toBe(c.specialName);
+        expect(kit.slots.ultimate!.name).toBe(c.ultimate.name);
+        expect(kit.slots.ultimate!.flurry.length).toBe(c.ultimate.flurry.length + 1); // its moves, then the element's finishing blast
+        expect(kit.slots.shot!.length).toBe(c.shots.small + 1);
+        expect(kit.comboNames.shot).toBe(c.shots.name);
+        names.add(c.specialName);
+      }
+    }
+    expect(names.size).toBeGreaterThan(25); // 40 fighters: names of their own, hardly ever shared
+  });
+
+  it("are filled in for a fighter saved before specials existed, and refused when tampered with", () => {
+    const c = JSON.parse(JSON.stringify(fresh()));
+    delete c.special; delete c.specialName; delete c.ultimate; delete c.shots;
+    const r = parseCustom(c, STYLES);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.specialName).toBeTruthy();
+    for (const patch of [
+      (x: Record<string, unknown>) => { x.special = "fire_rising_phoenix"; }, // another element's
+      (x: Record<string, unknown>) => { x.specialName = "<b>"; },
+      (x: Record<string, unknown>) => { x.ultimate = { name: "Fine", flurry: ["nope", "nope", "nope"] }; },
+      (x: Record<string, unknown>) => { x.shots = { name: "Fine", small: 9, finisher: "homing" }; },
+    ]) {
+      const y = JSON.parse(JSON.stringify(fresh()));
+      patch(y);
+      expect(parseCustom(y, STYLES).ok).toBe(false);
+    }
+  });
+});

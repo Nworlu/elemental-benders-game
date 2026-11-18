@@ -16,6 +16,8 @@ import { leaveRoom } from "../net/net";
 import type { MatchSnapshot } from "../net/net";
 import { DIFFICULTIES } from "./difficulty";
 import type { Difficulty } from "./difficulty";
+import type { CustomCharacter } from "../custom/customCharacter";
+import { setTrialFighter } from "../custom/customRegistry";
 
 export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account";
 export type Phase = "intro" | "fight" | "ko" | "over";
@@ -48,6 +50,10 @@ export type MatchState = {
   /** The creator: the fighter being edited (its id), or null for a new one; and the screen to go back to. */
   editing: string | null;
   returnTo: "title" | "select";
+  /** The creator's unsaved fighter, kept while it is tried out in training (and for going back to it). */
+  creatorDraft: CustomCharacter | null;
+  /** Training with that fighter, from the creator. */
+  trying: boolean;
 };
 
 export const ROUND_SECONDS = 99;
@@ -74,6 +80,8 @@ let state: MatchState = {
   error: null,
   editing: null,
   returnTo: "title",
+  creatorDraft: null,
+  trying: false,
 };
 
 const listeners = new Set<() => void>();
@@ -101,6 +109,8 @@ let fightMs = 0;
 let unlockAll: (() => void)[] = [];
 /** Who took the round or match just decided (for telling the other player). */
 let lastWinner: Side | null = null;
+/** The player's pick before trying a fighter from the creator (put back when leaving the creator unsaved). */
+let pickBeforeTrying: string | null = null;
 /** Online: the other player has loaded the arena and both fighters (they said "ready"). */
 let remoteReady = false;
 
@@ -194,12 +204,33 @@ export const matchActions = {
   /** The fighter creator: a new fighter, or one of the player's to change. */
   goCreator(editing: string | null = null): void {
     const returnTo = state.screen === "select" ? "select" : "title";
-    set({ screen: "creator", editing, returnTo, error: null });
+    set({ screen: "creator", editing, returnTo, error: null, creatorDraft: null, trying: false });
+  },
+
+  /** Try the creator's fighter (saved or not) in training, to see its moves and specials for real. */
+  tryFighter(draft: CustomCharacter): void {
+    if (!state.trying) pickBeforeTrying = state.setup.p1;
+    setTrialFighter(draft);
+    set({ creatorDraft: draft, trying: true, setup: { ...state.setup, p1: draft.id } });
+    void matchActions.startTraining();
+  },
+
+  /** From trying a fighter, back to the creator with it as it was. */
+  backToCreator(): void {
+    clearFighters();
+    setInputActive(false);
+    setEscapeHandler(null);
+    lockInputs(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    set({ screen: "creator", trying: false, locked: false, fighterIds: [], banner: null });
   },
 
   /** Back from the creator; a fighter just saved becomes the player's pick. */
   leaveCreator(saved?: string): void {
-    set({ screen: state.returnTo, editing: null, ...(saved ? { setup: { ...state.setup, p1: saved } } : {}) });
+    setTrialFighter(null);
+    const p1 = saved ?? pickBeforeTrying ?? state.setup.p1;
+    pickBeforeTrying = null;
+    set({ screen: state.returnTo, editing: null, creatorDraft: null, trying: false, setup: { ...state.setup, p1 } });
   },
 
   /** Signing in, creating an account, or the signed-in player's details. */
