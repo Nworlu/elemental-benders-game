@@ -1,22 +1,36 @@
 # Online play
 
-Two players, one hosting a room with a 5-letter code, the other joining with it.
+Two players, one hosting a room with a 5-letter code, the other joining with it. **Both must
+be signed in** (the room lives in the game's database, and only signed-in players may use it).
 
 ## How the two connect
 
-1. **Directly, browser to browser (WebRTC).** The fastest way: nothing sits between the
-   two players, so the delay is only the distance between their homes (typically 20–80 ms
-   in the same country). PeerJS's free public server only introduces the two browsers;
-   STUN servers (Google's and Cloudflare's, see `src/app/api/ice/route.ts`) help them find
-   a way through their home routers. This works for most home networks.
-2. **Through a TURN server**, for networks that do not allow a direct connection (strict
-   routers, some mobile and office networks). Optional: see below.
-3. **Through this game's own server relay** (`/api/relay`), only where the game runs on one
-   always-on server (`next dev` on your computer, for players on the same Wi-Fi). It keeps
-   rooms in memory, so it cannot work on Vercel, where each request may reach a different
-   short-lived copy of the server; there it answers 503 and is skipped.
+1. **The hand-off, through the game's own database.** The host makes `rooms/<code>` in
+   Firestore; the guest claims it. Each writes only its half of the WebRTC hand-off (the
+   host's offer, the guest's answer) and its connection candidates (`hostIce`, `guestIce`).
+   `firestore.rules` lets only the host and the guest who claimed a room use it, and nobody
+   can list rooms: only someone with the code finds one. The host deletes the room on leaving.
+   (Rooms also carry `expiresAt`; with billing on, `firestore.indexes.json` makes Firestore
+   delete stale ones by itself: `firebase deploy --only firestore:indexes`. Without it a room
+   left behind by a crash just stays, unused; its code is never handed out again.)
+2. **Then directly, browser to browser (WebRTC).** Nothing sits between the two players, so
+   the delay is only the distance between their homes. STUN servers (Google's and
+   Cloudflare's, see `src/app/api/ice/route.ts`) help them through their home routers.
+3. **Through a TURN server**, for networks that block a direct connection (strict routers,
+   some mobile and office networks). See below.
 
-The fight HUD shows which one is in use ("direct" or "relayed") and the round-trip time.
+Two channels: one reliable and in order for the game's events (hello, start, presses, the
+match), and one that never waits for a lost packet for the position updates (a late one is
+dropped: a newer one is already on its way). That keeps a lost packet from holding up the
+fight.
+
+If the connection drops mid-match, the match pauses ("Reconnecting…"), the host restarts
+the connection through the room (an ICE restart), and it gives up after 20 seconds.
+
+The fight HUD shows which link is in use ("direct" or "relayed") and the round-trip time.
+
+Nothing here runs on the game's own server (Vercel): the database and the two browsers do it
+all, so more players means more rooms in Firestore, not more load on the server.
 
 ## Adding a TURN server (when some players cannot connect)
 

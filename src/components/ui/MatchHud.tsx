@@ -74,6 +74,16 @@ export function MatchHud() {
         <SideBar name={cpu?.name ?? "CPU"} title={theirTitle} tag={foeTag} portrait={cpu?.portrait} colour={cpu ? ELEMENT_COLOUR[cpu.element] : "#888"} health={bars.cpu} meter={bars.cpuMeter} wins={wins.cpu} mirrored />
       </div>
 
+      {/* Online: the connection dropped, and is being brought back (the match waits). */}
+      {online && net.status === "reconnecting" && (
+        <div className="absolute inset-x-0 top-[22%] flex justify-center">
+          <div className="flex items-center gap-3 rounded-sm border border-amber-300/40 bg-black/70 px-5 py-3 text-sm text-amber-100 backdrop-blur">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-300" />
+            Reconnecting to the other player… the match is paused.
+          </div>
+        </div>
+      )}
+
       {/* Round banners. */}
       {banner && phase !== "over" && (
         <div key={banner.text + round} className="absolute inset-x-0 top-[34%] text-center">

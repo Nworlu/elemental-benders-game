@@ -37,11 +37,16 @@ export type Progress = {
   elementsWon: Element[];
   /** What each fighter has on, by fighter id. */
   equipped: Record<string, Equipped>;
+  /** The last matches added to it (their ids), so a match sent twice (a retry, a second tab) counts once. */
+  applied: string[];
   updatedAt: number;
 };
 
+/** How many applied match ids are kept (plenty to cover retries and other tabs). */
+export const APPLIED_KEEP = 40;
+
 export const emptyProgress = (): Progress => ({
-  v: 1, xp: 0, fighters: {}, challenges: {}, done: [], arenasWon: [], elementsWon: [], equipped: {}, updatedAt: 0,
+  v: 1, xp: 0, fighters: {}, challenges: {}, done: [], arenasWon: [], elementsWon: [], equipped: {}, applied: [], updatedAt: 0,
 });
 
 // --- levels ------------------------------------------------------------------------
@@ -122,8 +127,9 @@ export function matchXp(s: MatchStats): XpLine[] {
  * player and to the fighter they used), the record, and the challenges.
  * Returns the new progress and what to show on the results screen.
  */
-export function awardMatch(prev: Progress, s: MatchStats, now = Date.now()): { next: Progress; reward: MatchReward } {
+export function awardMatch(prev: Progress, s: MatchStats, now = Date.now(), matchId?: string): { next: Progress; reward: MatchReward } {
   const next: Progress = structuredClone(prev);
+  if (matchId) next.applied = [...next.applied.filter((x) => x !== matchId), matchId].slice(-APPLIED_KEEP);
   const lines = matchXp(s);
   let total = lines.reduce((a, l) => a + l.xp, 0);
 
@@ -184,6 +190,7 @@ export function parseProgress(raw: unknown): Progress {
     for (const [id, v] of Object.entries(r.challenges as Record<string, unknown>)) if (CHALLENGES.some((c) => c.id === id) && isNum(v)) p.challenges[id] = Math.floor(v);
   }
   if (Array.isArray(r.done)) p.done = [...new Set(r.done.filter((id): id is string => CHALLENGES.some((c) => c.id === id)))];
+  if (Array.isArray(r.applied)) p.applied = r.applied.filter(isStr).slice(-APPLIED_KEEP);
   if (Array.isArray(r.arenasWon)) p.arenasWon = [...new Set(r.arenasWon.filter(isStr))];
   if (Array.isArray(r.elementsWon)) p.elementsWon = [...new Set(r.elementsWon.filter((e): e is Element => ELEMENTS.includes(e as Element)))];
   if (r.equipped && typeof r.equipped === "object") {
@@ -214,6 +221,7 @@ export function mergeProgress(a: Progress, b: Progress): Progress {
   out.arenasWon = [...new Set([...a.arenasWon, ...b.arenasWon])];
   out.elementsWon = [...new Set([...a.elementsWon, ...b.elementsWon])];
   out.equipped = { ...(newer === a ? b : a).equipped, ...newer.equipped };
+  out.applied = [...new Set([...a.applied, ...b.applied])].slice(-APPLIED_KEEP);
   out.updatedAt = Math.max(a.updatedAt, b.updatedAt);
   return out;
 }
