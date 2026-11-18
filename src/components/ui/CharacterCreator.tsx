@@ -13,7 +13,7 @@ import { ELEMENT_DEFAULT_STYLE, STYLES } from "@/game/data/styles";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR } from "@/game/match/roster";
 import { FighterPreview } from "./FighterPreview";
-import { SMALL_SHOTS, SHOT_FINISHERS, SPECIALS, generateSpecials, nameSpecial } from "@/game/custom/specials";
+import { SMALL_SHOTS, SHOT_FINISHERS, SPECIALS, ULTIMATE_FORMS, ULTIMATE_FORM_INFO, generateSpecials, nameSpecial } from "@/game/custom/specials";
 import type { ShotFinisher } from "@/game/custom/specials";
 import { buildKit } from "@/game/data/kitStore";
 import { bodyModel } from "@/game/custom/bodies";
@@ -90,7 +90,7 @@ export function CharacterCreator() {
     const next = reroll + 1;
     setReroll(next);
     const g = generateSpecials(draft.id, draft.element, movesIn(draft.chains, draft.element, STYLES), next);
-    setDraft((d) => ({ ...d, ultimate: g.ultimate }));
+    setDraft((d) => ({ ...d, ultimate: { ...g.ultimate, form: d.ultimate.form } })); // (the form chosen stays)
   };
   /** Try it in training (checked first, as a save would be). */
   const tryIt = () => {
@@ -416,6 +416,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
   onPreview: (key: "special" | "ultimate" | "shots" | "evade") => void; playing: string | null; onNewUltimate: () => void; onTry: () => void;
 }) {
   const heroName: Record<Element, string> = { fire: "Kael", water: "Lian", earth: "Toren", air: "Aera" };
+  const movesById = useMemo(() => new Map(customPool(draft.element, STYLES).map((m) => [m.id, m])), [draft.element]);
   const ult = kit.slots.ultimate;
   const play = (key: "special" | "ultimate" | "shots" | "evade", label: string) => (
     <button
@@ -490,10 +491,26 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
             />
             {play("ultimate", draft.ultimate.name)}
           </div>
-          <p className="mt-1 text-xs leading-snug text-white/55">
-            A rush in, then {ult ? ult.flurry.length - 1 : draft.ultimate.flurry.length} of your own moves in a blur, and a final blast of your element.
+          <div className="mt-3 flex flex-col gap-1.5">
+            {ULTIMATE_FORMS.map((f) => {
+              const on = draft.ultimate.form === f;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => onChange((d) => ({ ...d, ultimate: { ...d.ultimate, form: f } }))}
+                  className={`rounded-sm border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
+                >
+                  <span className={`block font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>{ULTIMATE_FORM_INFO[f].name}</span>
+                  <span className="block text-[11px] leading-snug text-white/55">{ULTIMATE_FORM_INFO[f].what}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] text-white/45">
+            Made of: {draft.ultimate.flurry.map((id) => kit.abilities.get(id)?.name ?? movesById.get(id)?.name ?? "").filter(Boolean).join(" › ")}
+            {" "}· finishing with {movesById.get(draft.ultimate.finisher)?.name ?? "its strongest move"}
           </p>
-          <p className="mt-1 text-[11px] text-white/45">{ult?.flurry.slice(0, -1).map((m) => kit.abilities.get(m.id)?.anim && m.id.replace(/^ult\d+_/, "")).map((id) => kit.abilities.get(id ?? "")?.name ?? "").filter(Boolean).join(" › ")}</p>
           <button type="button" onClick={onNewUltimate} className="mt-2 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:underline">
             ↻ New ultimate
           </button>
