@@ -9,6 +9,7 @@
 
 import type { Element, MeleeAbility } from "../core/abilities";
 import type { CharacterDef, Slots, StyleDef } from "../core/kit";
+import { LIBRARY_MOVES } from "../data/libraryMoves";
 import { RUSH_STYLES, SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, ULTIMATE_FORMS, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
 import type { CustomSpecials, ShotFinisher } from "./specials";
 
@@ -152,7 +153,8 @@ export function customPool(element: Element, styles: Readonly<Record<string, Sty
   const own = all.filter((s) => s.element === element);
   const seen = new Set<string>();
   const out: MeleeAbility[] = [];
-  for (const s of [...own, ...all.filter((x) => x.element !== element)]) {
+  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string)
+  for (const s of [...own, ...all.filter((x) => x.element !== element), { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef]) {
     for (const m of movePool(s)) {
       const r = recast(m, element);
       if (!seen.has(r.id)) {

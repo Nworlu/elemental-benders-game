@@ -8,6 +8,7 @@ import {
 import type { Element } from "../core/abilities";
 import type { StyleDef } from "../core/kit";
 import { withCut, withCuts } from "./moves";
+import { libraryMove } from "./libraryMoves";
 import { hungGar } from "./earthStyle";
 import { baguazhang } from "./airStyle";
 import { taiChi } from "./waterStyle";
@@ -23,7 +24,8 @@ export const northernShaolin: StyleDef = {
   comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
   slots: {
     light: withCuts(FIRE_COMBO), // Jab, Cross, Front Kick, Roundhouse
-    heavy: withCuts(TIGER_COMBO), // Hook, Hook, Haymaker, Great Circle
+    // Hook, Hook, Haymaker, a jumping Spinning Heel, then the Great Circle
+    heavy: [...withCuts(TIGER_COMBO).slice(0, 3), libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"), ...withCuts(TIGER_COMBO).slice(3)],
     air: withCuts(AIR_COMBO),
     forward: withCuts(FORWARD_COMBO),
     back: withCuts(BACK_COMBO),

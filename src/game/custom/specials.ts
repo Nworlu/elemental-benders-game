@@ -7,6 +7,7 @@
 import type { Element, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef, Ultimate } from "../core/kit";
 import { recast } from "./customCharacter";
+import { CAST_MOVES, LIBRARY_MOVES } from "../data/libraryMoves";
 
 // --- E: the technique ---------------------------------------------------------------
 
@@ -33,6 +34,8 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "fire_rising_phoenix", name: "Rising Phoenix", base: "fire_rising_phoenix", hero: true, what: "A pillar of fire erupts under the target.", endings: ["Ascent", "Spire", "Pyre", "Uprising"], patch: {} },
     { id: "sp_flame_nova", name: "Flame Nova", base: "air_whirlwind", what: "Both arms sweep round and fire bursts out all around you.", endings: ["Bloom", "Corona", "Nova", "Halo"], patch: { fx: "explosion", damage: 22 } },
     { id: "sp_dragon_flame", name: "Dragon Flame", base: "air_twin_gale", what: "Both palms drive a great fireball that hunts the target.", endings: ["Comet", "Dragon", "Fang", "Wyrm"], patch: { damage: 22, launch: { speed: 20, radius: 0.95, lifetimeMs: 1700, homing: true } } },
+    { id: "sp_skyfire", name: "Skyfire", base: "lib_cast_2h", endings: ["Sunfall", "Judgement", "Pyre", "Brand"], what: "Both hands raised, then brought down: a pillar of fire falls on them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_fire_lance", name: "Fire Lance", base: "lib_cast_1h", endings: ["Lance", "Javelin", "Bolt", "Needle"], what: "One hand thrown forward: a lance of flame, fast and true, that hunts the target.", patch: { damage: 20, launch: { speed: 34, radius: 0.5, lifetimeMs: 1300, homing: true } } },
   ],
   water: [
     { id: "water_tidal_wave", name: "Tidal Wave", base: "water_tidal_wave", hero: true, what: "A wall of water rises and rolls over everything ahead.", endings: ["Surge", "Breaker", "Deluge", "Swell"], patch: {} },
@@ -40,6 +43,7 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_glacier_wall", name: "Glacier Wall", base: "water_ice_wall", what: "A wall of ice bursts up in front of you, blocking and freezing.", endings: ["Bulwark", "Rampart", "Glacier", "Barrier"], patch: { damage: 14 } },
     { id: "sp_frozen_nova", name: "Frozen Nova", base: "water_tidal_ring", what: "Water crashes in all around you and freezes into a ring of ice.", endings: ["Bloom", "Crown", "Halo", "Winter"], patch: { fx: "explosion", damage: 18 } },
     { id: "sp_frost_lance", name: "Frost Lance", base: "water_great_tide", what: "A spear of ice that hunts the target and freezes it solid.", endings: ["Lance", "Spear", "Needle", "Fang"], patch: { fx: undefined, damage: 20, freezeMs: 1800, launch: { speed: 30, radius: 0.55, lifetimeMs: 1500, homing: true, ice: true } } },
+    { id: "sp_geyser", name: "Geyser", base: "lib_cast_2h", endings: ["Geyser", "Spring", "Upwell", "Fount"], what: "Both hands raised, then brought down: a freezing geyser bursts up under them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
   ],
   earth: [
     { id: "earth_spikes", name: "Earth Spikes", base: "earth_spikes", hero: true, what: "A line of stone spikes tears out of the ground toward the target.", endings: ["Thorns", "Fangs", "Teeth", "Ridge"], patch: {} },
@@ -47,12 +51,16 @@ export const SPECIALS: Readonly<Record<Element, readonly SpecialDef[]>> = {
     { id: "sp_falling_mountain", name: "Falling Mountain", base: "earth_falling_mountain", what: "A pillar of rock throws you up; you come down in a quake.", endings: ["Meteor", "Landslide", "Avalanche", "Impact"], patch: { damage: 22 } },
     { id: "sp_stone_ring", name: "Ring of Stone", base: "earth_mountain_slam", what: "Both fists slam down and a ring of stone pillars bursts up around you.", endings: ["Henge", "Circle", "Crown", "Bastion"], patch: { fx: "explosion", damage: 20 } },
     { id: "sp_boulder_heave", name: "Boulder Heave", base: "earth_rock_toss", what: "A boulder torn from the ground and hurled at the target.", endings: ["Comet", "Hammer", "Monolith", "Fist"], patch: { damage: 22, launch: { speed: 20, radius: 1.0, lifetimeMs: 1500, homing: true } } },
+    { id: "sp_stone_spire", name: "Stone Spire", base: "lib_cast_2h", endings: ["Spire", "Obelisk", "Fang", "Pillar"], what: "Both hands raised, then brought down: a spire of stone tears up under them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_rock_spear", name: "Rock Spear", base: "lib_cast_1h", endings: ["Spear", "Shard", "Javelin", "Spike"], what: "One hand thrown forward: a spear of stone, fast and true, that hunts the target.", patch: { damage: 20, launch: { speed: 32, radius: 0.55, lifetimeMs: 1300, homing: true } } },
   ],
   air: [
     { id: "air_whirlwind", name: "Whirlwind", base: "air_whirlwind", hero: true, what: "A tornado tears across the ground and throws up what it catches.", endings: ["Twister", "Maelstrom", "Vortex", "Spiral"], patch: {} },
     { id: "sp_storm_nova", name: "Storm Nova", base: "air_martelo_chao", what: "A kick off the floor that bursts out as a storm, with a tornado at its heart.", endings: ["Burst", "Thunderclap", "Eye", "Squall"], patch: { fx: "explosion", damage: 18 } },
     { id: "sp_hurricane_burst", name: "Hurricane Burst", base: "air_hurricane", what: "Four spins in the air, then a shockwave out all round.", endings: ["Cyclone", "Gyre", "Wheel", "Typhoon"], patch: { fx: "shockwave", damage: 20 } },
     { id: "sp_gale_cannon", name: "Gale Cannon", base: "air_twin_gale", what: "Both palms fire a ball of compressed air that hunts the target.", endings: ["Cannon", "Lance", "Bolt", "Arrow"], patch: { fx: undefined, damage: 20, launch: { speed: 28, radius: 0.8, lifetimeMs: 1400, homing: true } } },
+    { id: "sp_twister", name: "Twister", base: "lib_cast_2h", endings: ["Twister", "Funnel", "Whirl", "Spout"], what: "Both hands raised, then brought down: a tornado spins up at their feet and throws them, wherever they stand.", patch: { fx: "calldown", damage: 20 } },
+    { id: "sp_downburst", name: "Downburst", base: "lib_ground_slam", endings: ["Downburst", "Crash", "Hammer", "Pressure"], what: "Both hands driven at the ground: the air bursts out all around you.", patch: { fx: "explosion", damage: 18 } },
   ],
 };
 
@@ -65,6 +73,7 @@ function allMoves(styles: Readonly<Record<string, StyleDef>>): Map<string, Melee
     if (sl.special) out.set(sl.special.id, sl.special);
     if (sl.followup) out.set(sl.followup.id, sl.followup);
   }
+  for (const m of [...LIBRARY_MOVES, ...CAST_MOVES]) out.set(m.id, m);
   return out;
 }
 
