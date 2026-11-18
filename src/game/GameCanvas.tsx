@@ -24,6 +24,9 @@ import { Arena } from "./world/Arena";
 import { CliffTemple } from "./world/CliffTemple";
 import { EmberCaldera } from "./world/EmberCaldera";
 import { FrozenLake } from "./world/FrozenLake";
+import { BambooGrove } from "./world/BambooGrove";
+import { DesertCanyon } from "./world/DesertCanyon";
+import { SunkenRuins } from "./world/SunkenRuins";
 import { TrainingDummy } from "./world/TrainingDummy";
 import { CharacterSelect } from "@/components/ui/CharacterSelect";
 import { OnlineLobby } from "@/components/ui/OnlineLobby";
@@ -118,6 +121,9 @@ const ARENA_SCENES: Record<ArenaId, () => React.JSX.Element> = {
   "frozen-lake": FrozenLake,
   "cliff-temple": CliffTemple,
   "ember-caldera": EmberCaldera,
+  "bamboo-grove": BambooGrove,
+  "desert-canyon": DesertCanyon,
+  "sunken-ruins": SunkenRuins,
 };
 
 function ArenaCanvas({ match }: { match: MatchState }) {
