@@ -2,46 +2,81 @@ import { describe, expect, it } from "vitest";
 import { resolveKit, validateKit } from "../core/kit";
 import { STYLES } from "../data/styles";
 import { BODIES } from "./bodies";
-import { CHAIN_LENGTH, STAT_BUDGET, movePool, newCustom, parseCustom, pointsLeft, toCharacterDef } from "./customCharacter";
+import { CHAIN_LENGTH, STAT_BUDGET, chainsOf, customPool, generateStyle, movePool, newCustom, parseCustom, pointsLeft, recast, toCharacterDef } from "./customCharacter";
 import type { CustomCharacter } from "./customCharacter";
 
 const air = STYLES.baguazhang;
-const fresh = () => newCustom("air", air, 1000);
-const kitOf = (c: CustomCharacter) => resolveKit(toCharacterDef(c, STYLES[c.style], BODIES[c.look.body].model), STYLES);
+const fresh = () => newCustom("air", air, STYLES, 1000);
+const kitOf = (c: CustomCharacter) => resolveKit(toCharacterDef(c, STYLES, BODIES[c.look.body].model), STYLES);
 
 describe("a custom fighter", () => {
-  it("starts with its style's combos, the standard stats, and a valid kit", () => {
+  it("starts with a style of its own (never a hero's combos), the standard stats, and a valid kit", () => {
+    for (const style of Object.values(STYLES)) {
+      for (let i = 0; i < 15; i++) {
+        const c = newCustom(style.element, style, STYLES, 1000);
+        for (const chain of chainsOf(style)) {
+          const ids = c.chains[chain]!;
+          expect(ids.join(), `${style.id} ${chain}`).not.toBe(style.slots[chain]!.map((m) => m.id).join());
+          expect(ids.length).toBeGreaterThanOrEqual(CHAIN_LENGTH.min);
+          expect(ids.length).toBeLessThanOrEqual(CHAIN_LENGTH.max);
+          expect(c.comboNames[chain], `${style.id} ${chain} name`).toBeTruthy();
+        }
+        expect(parseCustom(JSON.parse(JSON.stringify(c)), STYLES).ok).toBe(true);
+        expect(validateKit(kitOf(c))).toEqual([]);
+      }
+    }
     const c = fresh();
     expect(c.id).toMatch(/^c-[a-z0-9]+$/);
-    expect(c.chains.light).toEqual(air.slots.light!.map((m) => m.id));
     expect(pointsLeft(c.stats)).toBe(0);
     const kit = kitOf(c);
-    expect(validateKit(kit)).toEqual([]);
     expect(kit.model).toBe(BODIES["lean-m"].model);
-    expect(kit.slots.air).toEqual(air.slots.air); // the air combo and the specials stay the style's
+    expect(kit.slots.air).toEqual(air.slots.air); // the air combo and the specials stay the element's
   });
 
-  it("can build a combo from any of its style's ground moves, the same move twice included", () => {
+  it("gets the same style every time from its id, and another one on a reroll", () => {
+    const a = generateStyle("c-sameid1", "fire", STYLES["northern-shaolin"], STYLES);
+    const b = generateStyle("c-sameid1", "fire", STYLES["northern-shaolin"], STYLES);
+    const c = generateStyle("c-sameid1", "fire", STYLES["northern-shaolin"], STYLES, 1);
+    expect(a).toEqual(b);
+    expect(JSON.stringify(c.chains)).not.toBe(JSON.stringify(a.chains));
+  });
+
+  it("draws on every martial art, recast in its own element without the others' effects", () => {
+    const pool = customPool("fire", STYLES);
+    expect(pool.length).toBeGreaterThan(movePool(STYLES["northern-shaolin"]).length * 2);
+    for (const m of pool) {
+      expect(m.element).toBe("fire");
+      expect(m.freezeMs, m.id).toBeUndefined(); // no freezing (water)
+      expect(m.landFx, m.id).toBeUndefined(); // no rock-launched quakes (earth)
+      expect(["gust", "shockwave", "tornado", "wave", "vortex", "ring", "icewall", "quake", "spikes"]).not.toContain(m.fx);
+    }
+    const gust = air.slots.light!.find((m) => m.name === "Gust Palm")!;
+    expect(recast(gust, "fire").name).toBe("Ember Palm");
+    expect(recast(gust, "fire").id).toBe(`${gust.id}@fire`);
+  });
+
+  it("can build a combo from any move in its element, the same move twice included", () => {
     const c = fresh();
-    const pool = movePool(air).map((m) => m.id);
-    c.chains.light = [pool[10], pool[10], pool[3]];
+    const pool = customPool("air", STYLES).map((m) => m.id);
+    const borrowed = pool.find((id) => id.includes("@"))!;
+    c.chains.light = [pool[10], pool[10], borrowed];
     c.chains.heavy = [pool[3], pool[0], pool[1]];
     const kit = kitOf(c);
     expect(validateKit(kit)).toEqual([]); // every copy gets an id of its own
-    expect(kit.slots.light!.map((m) => m.name)).toEqual([pool[10], pool[10], pool[3]].map((id) => movePool(air).find((m) => m.id === id)!.name));
+    expect(kit.slots.light!.map((m) => m.id)).toEqual([pool[10], `${pool[10]}~2`, borrowed]);
     expect(new Set([...kit.abilities.keys()]).size).toBe(kit.abilities.size);
   });
 
   it("turns the stat points into small multipliers, never above standard in all three", () => {
     const c = fresh();
     c.stats = { power: 4, speed: 1, reach: 1 };
-    const def = toCharacterDef(c, air, "/m.fbx");
+    const def = toCharacterDef(c, STYLES, "/m.fbx");
     expect(def.tweaks).toEqual({ damage: 1.08, speed: 0.96, range: 0.96 });
   });
 
   it("keeps the player's own combo names, and the style's where there is none", () => {
     const c = fresh();
-    c.comboNames.light = "Storm Petal";
+    c.comboNames = { light: "Storm Petal" };
     const kit = kitOf(c);
     expect(kit.comboNames.light).toBe("Storm Petal");
     expect(kit.comboNames.heavy).toBe(air.comboNames?.heavy);
