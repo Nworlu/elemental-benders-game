@@ -217,3 +217,37 @@ describe("generated names", () => {
     }
   });
 });
+
+describe("moves and specials the player's level unlocks", () => {
+  it("never hands one to a new fighter", async () => {
+    const { isUnlockableMove } = await import("../data/libraryMoves");
+    const { SPECIALS } = await import("./specials");
+    for (const element of ["fire", "water", "earth", "air"] as const) {
+      const style = STYLES[{ fire: "northern-shaolin", water: "tai-chi", earth: "hung-gar", air: "baguazhang" }[element]];
+      for (let i = 0; i < 60; i++) {
+        const c = newCustom(element, style, STYLES);
+        const used = Object.values(c.chains).flat();
+        expect(used.filter((id) => isUnlockableMove(id!)), c.id).toEqual([]);
+        expect(SPECIALS[element].find((s) => s.id === c.special)?.at, c.id).toBeUndefined();
+      }
+    }
+  });
+  it("still checks out a fighter that uses them", async () => {
+    const { SPECIALS } = await import("./specials");
+    const c = newCustom("earth", STYLES["hung-gar"], STYLES);
+    const alt = SPECIALS.earth.find((s) => s.at)!;
+    const withThem = { ...c, chains: { ...c.chains, light: ["lib_down_chop@earth", "lib_spear_hand@earth", "lib_rising_cross@earth"] }, special: alt.id };
+    const r = parseCustom(JSON.parse(JSON.stringify(withThem)), STYLES);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(validateKit(kitOf(r.value))).toEqual([]);
+  });
+  it("cuts each from a clip that is there", async () => {
+    const { UNLOCKABLE_MOVES } = await import("../data/libraryMoves");
+    const { existsSync } = await import("node:fs");
+    const path = await import("node:path");
+    for (const { move } of UNLOCKABLE_MOVES) {
+      expect(existsSync(path.resolve(import.meta.dirname, "../../../public", `.${move.anim!.file}`)), move.id).toBe(true);
+      expect(move.anim!.start < move.anim!.peak && move.anim!.peak < move.anim!.end, move.id).toBe(true);
+    }
+  });
+});

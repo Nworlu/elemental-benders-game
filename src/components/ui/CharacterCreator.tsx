@@ -23,7 +23,7 @@ import { FINISHES } from "@/game/custom/customCharacter";
 import type { Finish } from "@/game/custom/customCharacter";
 import { playerLevel } from "@/game/progress/progress";
 import { useProgress } from "@/game/progress/progressStore";
-import { lookLock } from "@/game/progress/unlocks";
+import { lookLock, moveLock } from "@/game/progress/unlocks";
 
 type Tab = "look" | "element" | "combos" | "specials" | "stats";
 
@@ -358,6 +358,8 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
   onPreview: (chain: CustomChain) => void; playing: CustomChain | null; onNewStyle: () => void;
 }) {
   const byId = useMemo(() => new Map(pool.map((m) => [m.id, m])), [pool]);
+  // New moves come with the player's level (progress/unlocks.ts); every other move is free.
+  const level = playerLevel(useProgress().progress).level;
   const setChain = (chain: CustomChain, ids: string[]) => onChange((d) => ({ ...d, chains: { ...d.chains, [chain]: ids } }));
   const setName = (chain: CustomChain, name: string) => onChange((d) => ({ ...d, comboNames: { ...d.comboNames, [chain]: name } }));
   return (
@@ -419,9 +421,14 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
                 aria-label={`Add a move to ${CHAIN_LABEL[chain].label}`}
               >
                 <option value="">+ Add a move…</option>
-                {pool.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
+                {pool.map((m) => {
+                  // (a move the player's level has not unlocked yet shows, greyed, with the level it needs)
+                  const lock = moveLock(m.id);
+                  const locked = !!lock && level < lock.level;
+                  return (
+                    <option key={m.id} value={m.id} disabled={locked}>{m.name}{lock ? (locked ? ` 🔒 level ${lock.level}` : " ★") : ""}</option>
+                  );
+                })}
               </select>
             )}
           </section>
@@ -444,6 +451,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
   onPreview: (key: "special" | "ultimate" | "shots" | "evade") => void; playing: string | null; onNewUltimate: () => void; onTry: () => void;
 }) {
   const heroName: Record<Element, string> = { fire: "Kael", water: "Lian", earth: "Toren", air: "Aera" };
+  const level = playerLevel(useProgress().progress).level;
   const movesById = useMemo(() => new Map(customPool(draft.element, STYLES).map((m) => [m.id, m])), [draft.element]);
   const ult = kit.slots.ultimate;
   const play = (key: "special" | "ultimate" | "shots" | "evade", label: string) => (
@@ -484,19 +492,23 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
         <div className="flex flex-col gap-2">
           {SPECIALS[draft.element].map((sp) => {
             const on = draft.special === sp.id;
+            // (an alternate special waits for the player's level)
+            const locked = !!sp.at && level < sp.at.level && !on;
             return (
               <div
                 key={sp.id}
-                className={`flex items-center gap-3 rounded-sm border p-3 transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
+                className={`flex items-center gap-3 rounded-sm border p-3 transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
               >
                 <button
                   type="button"
+                  disabled={locked}
                   onClick={() => onChange((d) => (d.special === sp.id ? d : { ...d, special: sp.id, specialName: nameSpecial(d.id, d.element, sp.id) }))}
-                  className="flex-1 text-left"
+                  className="flex-1 text-left disabled:cursor-default"
                 >
                   <span className={`block font-display text-base ${on ? "text-[#f1d89a]" : ""}`}>
                     {sp.name}
                     {sp.hero && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{heroName[draft.element]}&apos;s</span>}
+                    {sp.at && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${sp.at.level}` : "Unlocked"}</span>}
                   </span>
                   <span className="mt-0.5 block text-xs leading-snug text-white/55">{sp.what}</span>
                 </button>

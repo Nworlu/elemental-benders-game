@@ -8,7 +8,7 @@ had before progression stays free.
 
 | | Earned by | Top | Unlocks |
 |---|---|---|---|
-| **Player level** | every fight, with any fighter | 30 | victory poses (every fighter); in the creator, new gear (armbands, circlet, gauntlets, tassets, shoulder guards) and finishes (silk, metallic, glow) |
+| **Player level** | every fight, with any fighter | 30 | victory poses (every fighter); in the creator, new gear (armbands, circlet, gauntlets, tassets, shoulder guards), finishes (silk, metallic, glow), eight new moves for combos, and an alternate special for each element (level 12) |
 | **Mastery** | fighting as that fighter | 10 | that fighter's titles (named after its element: *Flame Initiate* … *Flame Grandmaster*) and its badge (bronze at 3, silver at 6, gold at 10) |
 
 Experience comes from fights (versus the CPU and online) and from challenges.
@@ -41,6 +41,15 @@ unlocks are things it could not do: gear pieces, and finishes that change the
 material (silk makes the cloth glossy; metallic and glow work on the belt,
 shoes and gear, in the recolour shader in `custom/applyLook.ts`). A fighter
 keeps what it wears even if its player is signed out; only picking is locked.
+
+The new moves (`UNLOCKABLE_MOVES` in `data/libraryMoves.ts`) are strikes cut
+from the long practice recordings that no other move used: a body hook, an
+overhand, a rising uppercut, a sweeping knife-hand, a downward chop, a spear
+hand, a boxer's left hook and a rising cross. They are in the creator's pool
+(so a fighter using one always loads), but a new fighter is never given one,
+and the creator offers each only from its level. The alternate specials
+(`at` in `custom/specials.ts`) are built on them: Searing Chop, Tide
+Splitter, Fault Line and Cutting Wind.
 
 ## Adding an unlock
 

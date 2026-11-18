@@ -9,7 +9,7 @@
 
 import type { Element, MeleeAbility } from "../core/abilities";
 import type { CharacterDef, Slots, StyleDef } from "../core/kit";
-import { LIBRARY_MOVES } from "../data/libraryMoves";
+import { LIBRARY_MOVES, UNLOCKABLE_MOVES, isUnlockableMove } from "../data/libraryMoves";
 import { RUSH_STYLES, SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, ULTIMATE_FORMS, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
 import type { CustomSpecials, ShotFinisher } from "./specials";
 
@@ -165,8 +165,11 @@ export function customPool(element: Element, styles: Readonly<Record<string, Sty
   const own = all.filter((s) => s.element === element);
   const seen = new Set<string>();
   const out: MeleeAbility[] = [];
-  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string)
-  for (const s of [...own, ...all.filter((x) => x.element !== element), { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef]) {
+  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string;
+  // then the moves the player's level unlocks, there so a fighter using one checks out, offered only once unlocked)
+  const library = { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef;
+  const unlockable = { slots: { light: UNLOCKABLE_MOVES.map((u) => u.move) } } as unknown as StyleDef;
+  for (const s of [...own, ...all.filter((x) => x.element !== element), library, unlockable]) {
     for (const m of movePool(s)) {
       const r = recast(m, element);
       if (!seen.has(r.id)) {
@@ -231,7 +234,8 @@ export function generateStyle(
   const rnd = seeded(`${id}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const ownIds = new Set(movePool(style).map((m) => m.id));
-  const pool = customPool(element, styles);
+  // (never a move the player has to unlock: they add those themselves)
+  const pool = customPool(element, styles).filter((m) => !isUnlockableMove(m.id));
   const chains: CustomCharacter["chains"] = {};
   const comboNames: CustomCharacter["comboNames"] = {};
   const usedStarts = new Set<string>();

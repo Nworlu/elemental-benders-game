@@ -12,6 +12,8 @@ import type { Progress } from "./progress";
 import { masteryOf, playerLevel } from "./progress";
 import { VICTORY_POSES } from "./poses";
 import type { Finish, Gear } from "../custom/customCharacter";
+import { UNLOCKABLE_MOVES } from "../data/libraryMoves";
+import { ALT_SPECIAL_LEVEL } from "../custom/specials";
 
 export type UnlockAt = { level: number } | { mastery: number } | { challenge: string };
 
@@ -60,6 +62,23 @@ export function lookLock(kind: "gear" | "finish", value: string, slot?: GearSlot
   return u ? u.at : null;
 }
 
+/** The level a creator move needs, or null if it is free. */
+export function moveLock(id: string): { level: number } | null {
+  const base = id.split("@")[0]; // (a move given to another element: "lib_down_chop@earth")
+  const u = UNLOCKABLE_MOVES.find((x) => x.move.id === base);
+  return u ? { level: u.level } : null;
+}
+
+/** Everything the player's level opens up, in order (for the Progress screen and the results). */
+export function levelUnlocks(): { name: string; level: number }[] {
+  return [
+    ...LOOK_UNLOCKS.map((u) => ({ name: u.name, level: u.at.level })),
+    ...VICTORY_POSES.flatMap((v) => (v.at && "level" in v.at ? [{ name: `${v.name} pose`, level: v.at.level }] : [])),
+    ...UNLOCKABLE_MOVES.map((u) => ({ name: `Move: ${u.move.name}`, level: u.level })),
+    { name: "Alternate specials", level: ALT_SPECIAL_LEVEL },
+  ].sort((a, b) => a.level - b.level);
+}
+
 /** Has this player (and, for mastery, this fighter) reached it? */
 export function reached(p: Progress, fighterId: string, at: UnlockAt): boolean {
   if ("level" in at) return playerLevel(p).level >= at.level;
@@ -106,5 +125,7 @@ export function newlyUnlocked(before: Progress, after: Progress, fighterId: stri
   for (const t of TITLES) if (!reached(before, fighterId, t.at) && reached(after, fighterId, t.at)) out.push(`Title: ${t.name(element)}`);
   for (const v of VICTORY_POSES) if (v.at && !reached(before, fighterId, v.at) && reached(after, fighterId, v.at)) out.push(`Victory pose: ${v.name}`);
   for (const u of LOOK_UNLOCKS) if (!reached(before, fighterId, u.at) && reached(after, fighterId, u.at)) out.push(`${u.kind === "gear" ? "Gear" : "Look"}: ${u.name}`);
+  for (const u of UNLOCKABLE_MOVES) if (!reached(before, fighterId, { level: u.level }) && reached(after, fighterId, { level: u.level })) out.push(`Move: ${u.move.name}`);
+  if (!reached(before, fighterId, { level: ALT_SPECIAL_LEVEL }) && reached(after, fighterId, { level: ALT_SPECIAL_LEVEL })) out.push("Alternate specials");
   return out;
 }
