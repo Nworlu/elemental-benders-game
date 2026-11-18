@@ -1,5 +1,6 @@
 "use client";
 
+import { setQuality, useQuality } from "@/game/graphics";
 import { useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { matchActions, useMatch } from "@/game/match/matchStore";
@@ -16,6 +17,7 @@ const lock = () => matchActions.play();
  */
 export function PauseOverlay() {
   const { locked, screen, phase, round, banner, online, trying } = useMatch();
+  const quality = useQuality();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
   if (screen === "versus" && phase === "over") return null; // the result screen has its own buttons
@@ -48,6 +50,7 @@ export function PauseOverlay() {
               label="Restart match"
             />
           )}
+          <SmallButton onClick={() => setQuality(quality === "high" ? "low" : "high")} label={`Graphics: ${quality === "high" ? "High" : "Low"}`} />
           {trying ? (
             <SmallButton onClick={() => matchActions.backToCreator()} label="Back to the creator" />
           ) : (

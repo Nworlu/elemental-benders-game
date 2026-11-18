@@ -10,6 +10,7 @@ import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
@@ -112,6 +113,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         o.frustumCulled = false;
       }
     });
+    // Physically based materials (they take the arena's bounced light), before any recolouring.
+    toRealisticMaterials(object);
     // A player-made fighter: its colours on the body, and its gear on the bones.
     if (kit.look) {
       if (bodyRecolours(kit.look.body)) recolourBody(object, BODIES[kit.look.body], kit.look);

@@ -18,6 +18,8 @@ import { Effects } from "./combat/Effects";
 import { Ground } from "./world/Ground";
 import { Pools } from "./world/Pools";
 import { IceWalls } from "./combat/IceWalls";
+import { ArenaEnvironment, PostEffects } from "./world/Lighting";
+import { useQuality } from "./graphics";
 import { Arena } from "./world/Arena";
 import { CliffTemple } from "./world/CliffTemple";
 import { EmberCaldera } from "./world/EmberCaldera";
@@ -126,12 +128,20 @@ function ArenaCanvas({ match }: { match: MatchState }) {
   // ("demand" draws a frame only when the scene changes, such as a model finishing loading).
   // Online never pauses: the other player is still playing.
   const paused = !match.online && !match.locked && !(match.screen === "versus" && match.phase === "over");
+  const quality = useQuality();
   const versus = match.screen === "versus";
   return (
-    <Canvas id="game-canvas" shadows dpr={dpr} frameloop={paused ? "demand" : "always"} camera={{ fov: 60, near: 0.1, far: 600 }}>
+    <Canvas
+      id="game-canvas" shadows={quality === "high" ? "soft" : true} dpr={dpr} frameloop={paused ? "demand" : "always"} camera={{ fov: 60, near: 0.1, far: 600 }}
+      gl={{ antialias: quality === "low", powerPreference: "high-performance" }}
+      // (a touch under 1: the bounced light and the bloom add brightness of their own)
+      onCreated={({ gl }) => { gl.toneMappingExposure = 0.9; }}
+    >
       <color attach="background" args={[def.sky]} />
       <fog attach="fog" args={[def.fog[0], def.fog[1], def.fog[2]]} />
-      <ambientLight intensity={def.ambient} />
+      {/* the bounced light of the sky and ground does most of the fill now; the ambient only lifts the shadows */}
+      <ambientLight intensity={def.ambient * 0.45} />
+      <ArenaEnvironment def={def} />
       <directionalLight
         position={[...def.sun.position]}
         color={def.sun.color}
@@ -143,6 +153,8 @@ function ArenaCanvas({ match }: { match: MatchState }) {
         shadow-camera-top={30}
         shadow-camera-bottom={-30}
         shadow-camera-far={120}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.02}
       />
       <Physics gravity={[0, GRAVITY, 0]}>
         <Ground visible={def.id === "ring"} />
@@ -171,6 +183,7 @@ function ArenaCanvas({ match }: { match: MatchState }) {
       </Physics>
       <Effects />
       <DamageNumbers />
+      <PostEffects />
     </Canvas>
   );
 }
