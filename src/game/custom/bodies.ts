@@ -31,7 +31,7 @@ export const BODIES: Readonly<Record<BodyId, BodyDef>> = {
  * fits it, but the recolouring is meant for the body's own texture, so it
  * waits for the real one.
  */
-export const RIGGED_BODIES: ReadonlySet<BodyId> = new Set<BodyId>([]);
+export const RIGGED_BODIES: ReadonlySet<BodyId> = new Set<BodyId>(["lean-m", "strong-m", "lean-f", "strong-f"]);
 
 /** The model a body uses today. */
 export function bodyModel(id: BodyId): string {
