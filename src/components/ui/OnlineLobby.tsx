@@ -20,6 +20,12 @@ export function OnlineLobby() {
   const [copied, setCopied] = useState(false);
   const mine = useMyFighters();
   const myPick = setup.p1;
+  // Load both fighters while waiting in the lobby, so the match opens sooner.
+  const theirPick = net.remoteCharacter;
+  useEffect(() => {
+    matchActions.warmFighter(myPick);
+    if (theirPick) matchActions.warmFighter(theirPick);
+  }, [myPick, theirPick]);
 
   // The guest starts when the host does.
   useEffect(

@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { AIR_FLIP, BRAKE_PUSH, CLIP_FILES, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
+import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
+import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
 import { toRealisticMaterials } from "../animation/materials";
@@ -15,14 +15,13 @@ import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
-import type { Kit, StyleClips } from "../core/kit";
+import type { Kit } from "../core/kit";
 import { dressGear, recolourBody } from "../custom/applyLook";
 import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
 
-export const HERO_MODEL = "/models/kael/kael.fbx";
 
 // The capsule is 2 * (halfHeight + radius) tall; the model is scaled to
 // that height and its feet are placed on the capsule's bottom.
@@ -40,7 +39,6 @@ const DIVE_HOLD = 0.12; // a dive holds this far (seconds of clip) before its im
 // Time the physics jump takes to reach its apex: v / g.
 const RISE_SECONDS = JUMP_SPEED / -GRAVITY;
 
-const CLIP_NAMES = Object.keys(CLIP_FILES) as ClipName[];
 
 /** A clip or layer name: a locomotion clip, a move id, "<move id>:upper", or a lower-body layer. */
 type ActionKey = string;
@@ -89,20 +87,17 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   // The character and the locomotion clips are used as they are (same
   // skeleton). The combat strikes are cut from long mocap files made for
   // Mixamo's default character and retargeted onto Kael.
-  const scene = useLoader(FBXLoader, kit.model ?? HERO_MODEL);
-  // (a style with its own stance, like Aera's ginga, uses it instead of the shared fighting stance)
-  // (and a style with footwork, like Aera's ginga, loads its three footwork clips after the shared ones)
-  const footFiles = kit.footwork ? [kit.footwork.forward, kit.footwork.back, kit.footwork.side] : [];
-  // (and a style's own body clips, like Aera's kip-up, replace the shared ones)
-  const clipFile = (n: ClipName) =>
-    n === "fightIdle" && kit.stance ? kit.stance : (kit.clips?.[n as keyof StyleClips]?.file ?? CLIP_FILES[n]);
-  const fbx = useLoader(FBXLoader, [...CLIP_NAMES.map(clipFile), ...footFiles]);
+  // (the files are listed in one place, assets.ts, so the loading screen can fetch the same ones first)
+  const files = useMemo(() => kitFiles(kit), [kit]);
+  const scene = useFbx(files.model);
+  // The body clips in CLIP_NAMES order, then the style's footwork if it has any.
+  const fbx = useFbxs(files.clips);
 
   // The moves of the active kit (a character, a style): whatever has an
   // animation gets a clip. Swapping the kit rebuilds them.
   const moves = useMemo(() => [...kit.abilities.values()].filter((a) => a.anim), [kit]);
-  const animFiles = useMemo(() => [...new Set(moves.map((m) => m.anim!.file))], [moves]);
-  const combatFbx = useLoader(FBXLoader, animFiles);
+  const animFiles = files.moves;
+  const combatFbx = useFbxs(animFiles);
 
   const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
     const object = clone(scene);

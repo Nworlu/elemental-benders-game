@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DIFFICULTIES, DIFFICULTY_ORDER } from "@/game/match/difficulty";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
@@ -16,6 +16,11 @@ export function CharacterSelect() {
   const { setup, intent, error } = useMatch();
   const versus = intent === "versus";
   const [side, setSide] = useState<Side>("p1");
+  // Load the picked fighters while the rest is chosen, so the fight opens sooner.
+  useEffect(() => {
+    matchActions.warmFighter(setup.p1);
+    if (versus) matchActions.warmFighter(setup.cpu);
+  }, [setup.p1, setup.cpu, versus]);
   const choose = (r: RosterEntry) => {
     if (!r.ready) return;
     matchActions.setSetup(side === "p1" ? { p1: r.id } : { cpu: r.id });
