@@ -28,6 +28,10 @@ export function createCombat(kit: Kit) {
   cooldowns: noCooldowns as Cooldowns,
   /** Combo progress per chain of the active kit. */
   chains: freshChains(),
+  /** The combo the current move belongs to (for its name in the HUD), and which hit of it; set with the action it started. */
+  comboChain: null as ChainId | null,
+  comboStep: 0,
+  comboActionSeq: -1,
   /** Until when a Jet Strike can follow the Ember Jet. */
   jetStrikeUntil: 0,
 

@@ -689,6 +689,10 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     for (const other of CHAIN_IDS) if (other !== chain) combat.chains[other] = freshCombo;
     startAction(steps[step], now);
     combat.chains[chain] = performStep(step, now, steps);
+    // (for the HUD: this move is hit `step` of that combo)
+    combat.comboChain = chain;
+    combat.comboStep = step;
+    combat.comboActionSeq = combat.actionSeq;
     return true;
   }
 

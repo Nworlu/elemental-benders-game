@@ -39,6 +39,8 @@ export type Progress = {
   equipped: Record<string, Equipped>;
   /** The last matches added to it (their ids), so a match sent twice (a retry, a second tab) counts once. */
   applied: string[];
+  /** Story mode: how many fights of each chapter are cleared (they are played in order). */
+  story: Record<string, number>;
   updatedAt: number;
 };
 
@@ -46,7 +48,7 @@ export type Progress = {
 export const APPLIED_KEEP = 40;
 
 export const emptyProgress = (): Progress => ({
-  v: 1, xp: 0, fighters: {}, challenges: {}, done: [], arenasWon: [], elementsWon: [], equipped: {}, applied: [], updatedAt: 0,
+  v: 1, xp: 0, fighters: {}, challenges: {}, done: [], arenasWon: [], elementsWon: [], equipped: {}, applied: [], story: {}, updatedAt: 0,
 });
 
 // --- levels ------------------------------------------------------------------------
@@ -95,7 +97,7 @@ export function playerXpFor(level: number): number {
 export const DIFFICULTY_XP: Record<string, number> = { easy: 0.75, medium: 1, hard: 1.3, impossible: 1.7 };
 const ONLINE_XP = 1.25;
 
-export const MATCH_XP = { win: 100, draw: 60, lose: 40, perRound: 20, flawless: 25 } as const;
+export const MATCH_XP = { win: 100, draw: 60, lose: 40, perRound: 20, flawless: 25, storyClear: 60 } as const;
 
 /** One line of the results screen. */
 export type XpLine = { label: string; xp: number };
@@ -122,6 +124,9 @@ export function matchXp(s: MatchStats): XpLine[] {
   return lines;
 }
 
+/** A story fight won for the first time pays a bonus (and moves the chapter on). */
+const clearsStory = (p: Progress, s: MatchStats) => !!s.story && s.result === "win" && s.story.fight >= (p.story[s.story.chapter] ?? 0);
+
 /**
  * Add a finished match to the player's progress: the experience (to the
  * player and to the fighter they used), the record, and the challenges.
@@ -131,6 +136,10 @@ export function awardMatch(prev: Progress, s: MatchStats, now = Date.now(), matc
   const next: Progress = structuredClone(prev);
   if (matchId) next.applied = [...next.applied.filter((x) => x !== matchId), matchId].slice(-APPLIED_KEEP);
   const lines = matchXp(s);
+  if (s.story && clearsStory(prev, s)) {
+    lines.push({ label: "Story fight cleared", xp: MATCH_XP.storyClear });
+    next.story[s.story.chapter] = s.story.fight + 1;
+  }
   let total = lines.reduce((a, l) => a + l.xp, 0);
 
   // The record kept for challenges that span matches.
@@ -190,6 +199,9 @@ export function parseProgress(raw: unknown): Progress {
     for (const [id, v] of Object.entries(r.challenges as Record<string, unknown>)) if (CHALLENGES.some((c) => c.id === id) && isNum(v)) p.challenges[id] = Math.floor(v);
   }
   if (Array.isArray(r.done)) p.done = [...new Set(r.done.filter((id): id is string => CHALLENGES.some((c) => c.id === id)))];
+  if (r.story && typeof r.story === "object") {
+    for (const [ch, n] of Object.entries(r.story as Record<string, unknown>)) if (isStr(ch) && isNum(n)) p.story[ch] = Math.floor(n);
+  }
   if (Array.isArray(r.applied)) p.applied = r.applied.filter(isStr).slice(-APPLIED_KEEP);
   if (Array.isArray(r.arenasWon)) p.arenasWon = [...new Set(r.arenasWon.filter(isStr))];
   if (Array.isArray(r.elementsWon)) p.elementsWon = [...new Set(r.elementsWon.filter((e): e is Element => ELEMENTS.includes(e as Element)))];
@@ -222,6 +234,7 @@ export function mergeProgress(a: Progress, b: Progress): Progress {
   out.elementsWon = [...new Set([...a.elementsWon, ...b.elementsWon])];
   out.equipped = { ...(newer === a ? b : a).equipped, ...newer.equipped };
   out.applied = [...new Set([...a.applied, ...b.applied])].slice(-APPLIED_KEEP);
+  for (const ch of new Set([...Object.keys(a.story), ...Object.keys(b.story)])) out.story[ch] = Math.max(a.story[ch] ?? 0, b.story[ch] ?? 0);
   out.updatedAt = Math.max(a.updatedAt, b.updatedAt);
   return out;
 }

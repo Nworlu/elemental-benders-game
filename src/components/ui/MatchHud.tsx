@@ -7,6 +7,7 @@ import { WINS_NEEDED, matchActions, useMatch } from "@/game/match/matchStore";
 import { useNet } from "@/game/net/net";
 import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
 import { MatchRewards } from "./MatchRewards";
+import { chapterById, speakerName } from "@/game/story/chapters";
 import { BadgeMark } from "./ProgressScreen";
 import { useProgress } from "@/game/progress/progressStore";
 import { badgeFor, equippedOf } from "@/game/progress/unlocks";
@@ -17,7 +18,7 @@ type Bars = { p1: number; cpu: number; p1Meter: number; cpuMeter: number };
 /** Health bars, the round timer, round wins, the big banners, and the result. */
 export function MatchHud() {
   const match = useMatch();
-  const { setup, wins, timeLeft, round, banner, phase, result, online } = match;
+  const { setup, wins, timeLeft, round, banner, phase, result, online, story } = match;
   const net = useNet();
   // Online: how the two are linked (straight to each other, or relayed) and the round trip.
   const foeTag = online
@@ -113,7 +114,25 @@ export function MatchHud() {
                     ? `${cpu?.name ?? "The CPU"} wins this one. Try again, or try an easier difficulty.`
                     : "Neither of you could finish it."}
             </p>
+            {/* A story fight won: the master's word. */}
+            {story && result === "win" && <StoryAfter chapter={story.chapter} fight={story.fight} opponentName={cpu?.name ?? "Master"} />}
             <MatchRewards fighterName={p1?.name ?? "Fighter"} />
+            {story ? (
+              <div className="mt-2 flex gap-3">
+                {result === "win" ? (
+                  <button type="button" onClick={() => matchActions.goStory()} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+                    Continue the story
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => { matchActions.rematch(); matchActions.play(); }} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+                    Try again
+                  </button>
+                )}
+                <button type="button" onClick={() => matchActions.goStory()} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">
+                  Back to the story
+                </button>
+              </div>
+            ) : (
             <div className="mt-2 flex gap-3">
               {online?.role === "guest" ? (
                 <span className="self-center px-4 text-xs tracking-[0.2em] text-white/55 uppercase">The host can start a rematch</span>
@@ -136,9 +155,26 @@ export function MatchHud() {
                 Main menu
               </button>
             </div>
+            )}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** After a story fight is won: what the master (or the narrator) says. */
+function StoryAfter({ chapter, fight, opponentName }: { chapter: string; fight: number; opponentName: string }) {
+  const f = chapterById(chapter)?.fights[fight];
+  if (!f) return null;
+  return (
+    <div className="fade-up w-[min(92vw,520px)] space-y-2 border-l-2 border-[#e3c27a]/60 bg-black/40 px-5 py-3 text-left">
+      {f.after.map((l, i) => (
+        <p key={i} className={`text-sm leading-relaxed ${l.speaker === "Narrator" ? "text-white/65 italic" : "text-white/90"}`}>
+          {l.speaker !== "Narrator" && <span className="mr-2 font-display text-[#f1d89a]">{speakerName(l, opponentName)}</span>}
+          {l.text}
+        </p>
+      ))}
     </div>
   );
 }

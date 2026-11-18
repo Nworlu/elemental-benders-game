@@ -138,3 +138,28 @@ describe("saved progress", () => {
     expect(m.elementsWon.sort()).toEqual(["fire", "water"]);
   });
 });
+
+describe("story progress", () => {
+  const story = (fight: number, last = false) => match({ story: { chapter: "ch1", fight, last } });
+  it("moves the chapter on and pays a bonus the first time a fight is won, not on a replay", () => {
+    const a = awardMatch(emptyProgress(), story(0));
+    expect(a.next.story.ch1).toBe(1);
+    expect(a.reward.lines.some((l) => l.label === "Story fight cleared")).toBe(true);
+    const b = awardMatch(a.next, story(0));
+    expect(b.next.story.ch1).toBe(1);
+    expect(b.reward.lines.some((l) => l.label === "Story fight cleared")).toBe(false);
+  });
+  it("does not move on for a loss", () => {
+    expect(awardMatch(emptyProgress(), { ...story(0), result: "lose" }).next.story.ch1).toBeUndefined();
+  });
+  it("finishing the chapter completes its challenge and unlocks its title", () => {
+    const r = awardMatch(emptyProgress(), story(4, true));
+    expect(r.reward.completed.map((c) => c.id)).toContain("story-ch1");
+    expect(titlesFor(r.next, "kael").some((t) => t.id === "challenge-story-ch1")).toBe(true);
+  });
+  it("keeps story progress through a save and a merge", () => {
+    const a = awardMatch(emptyProgress(), story(0)).next;
+    expect(parseProgress(JSON.parse(JSON.stringify(a))).story).toEqual({ ch1: 1 });
+    expect(mergeProgress(a, { ...emptyProgress(), story: { ch1: 3 } }).story.ch1).toBe(3);
+  });
+});

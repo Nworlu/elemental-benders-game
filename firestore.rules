@@ -28,7 +28,7 @@ service cloud.firestore {
       allow read, delete: if signedInAs(uid);
       allow create, update: if signedInAs(uid)
         && docId == 'main'
-        && request.resource.data.keys().hasOnly(['v', 'xp', 'fighters', 'challenges', 'done', 'arenasWon', 'elementsWon', 'equipped', 'applied', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['v', 'xp', 'fighters', 'challenges', 'done', 'arenasWon', 'elementsWon', 'equipped', 'applied', 'story', 'updatedAt'])
         && request.resource.data.xp is int && request.resource.data.xp >= 0
         && request.resource.data.fighters is map && request.resource.data.challenges is map
         && request.resource.data.done is list && request.resource.data.equipped is map;
