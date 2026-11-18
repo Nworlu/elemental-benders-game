@@ -13,7 +13,7 @@ import { ELEMENT_DEFAULT_STYLE, STYLES } from "@/game/data/styles";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR } from "@/game/match/roster";
 import { FighterPreview } from "./FighterPreview";
-import { SMALL_SHOTS, SHOT_FINISHERS, SPECIALS, ULTIMATE_FORMS, ULTIMATE_FORM_INFO, generateSpecials, nameSpecial } from "@/game/custom/specials";
+import { FORM_LEVEL, SMALL_SHOTS, SHOT_FINISHERS, SPECIALS, ULTIMATE_FORMS, ULTIMATE_FORM_INFO, generateSpecials, nameSpecial } from "@/game/custom/specials";
 import type { ShotFinisher } from "@/game/custom/specials";
 import { buildKit } from "@/game/data/kitStore";
 import { bodyModel } from "@/game/custom/bodies";
@@ -534,14 +534,21 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
           <div className="mt-3 flex flex-col gap-1.5">
             {ULTIMATE_FORMS.map((f) => {
               const on = draft.ultimate.form === f;
+              // (the newer forms wait for the player's level)
+              const need = FORM_LEVEL[f];
+              const locked = !!need && level < need && !on;
               return (
                 <button
                   key={f}
                   type="button"
+                  disabled={locked}
                   onClick={() => onChange((d) => ({ ...d, ultimate: { ...d.ultimate, form: f } }))}
-                  className={`rounded-sm border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
+                  className={`rounded-sm border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "cursor-default border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
                 >
-                  <span className={`block font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>{ULTIMATE_FORM_INFO[f].name}</span>
+                  <span className={`block font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>
+                    {ULTIMATE_FORM_INFO[f].name}
+                    {need && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${need}` : "Unlocked"}</span>}
+                  </span>
                   <span className="block text-[11px] leading-snug text-white/55">{ULTIMATE_FORM_INFO[f].what}</span>
                 </button>
               );

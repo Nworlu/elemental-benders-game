@@ -251,3 +251,25 @@ describe("moves and specials the player's level unlocks", () => {
     }
   });
 });
+
+describe("the ultimate forms the player's level unlocks", () => {
+  it("never gives one to a new fighter", async () => {
+    const { FORM_LEVEL } = await import("./specials");
+    for (const style of Object.values(STYLES)) for (let i = 0; i < 40; i++) {
+      const c = newCustom(style.element, style, STYLES);
+      expect(FORM_LEVEL[c.ultimate.form], c.ultimate.form).toBeUndefined();
+    }
+  });
+  it("builds Skirmish and Detonation for every element, as they are described", () => {
+    for (const style of Object.values(STYLES)) {
+      const c = newCustom(style.element, style, STYLES);
+      const skirmish = kitOf({ ...c, ultimate: { ...c.ultimate, form: "skirmish" } }).slots.ultimate!;
+      expect(skirmish.flurry.filter((m) => m.stepSpeed < 0 && m.launch).length, style.id).toBe(2); // slips back firing, twice
+      expect(skirmish.flurry.at(-1)?.fx).toBe("explosion");
+      const det = kitOf({ ...c, ultimate: { ...c.ultimate, form: "detonation" } }).slots.ultimate!;
+      const blasts = det.flurry.filter((m) => m.fx === "explosion");
+      expect(blasts.length, style.id).toBe(4); // three growing, then the great one
+      expect(blasts[0].radius < blasts[1].radius && blasts[1].radius < blasts[2].radius).toBe(true);
+    }
+  });
+});

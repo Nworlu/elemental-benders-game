@@ -131,12 +131,17 @@ export const SHOT_FINISHERS = ["homing", "fast", "wide"] as const;
 export type ShotFinisher = (typeof SHOT_FINISHERS)[number];
 
 /** The shape of an ultimate: what it does, not only what it is called. */
-export const ULTIMATE_FORMS = ["onslaught", "barrage", "cataclysm"] as const;
+export const ULTIMATE_FORMS = ["onslaught", "barrage", "cataclysm", "skirmish", "detonation"] as const;
 export type UltimateForm = (typeof ULTIMATE_FORMS)[number];
+/** The forms a new fighter may be given; the others are unlocked by the player's level (FORM_LEVEL). */
+const FREE_FORMS: readonly UltimateForm[] = ["onslaught", "barrage", "cataclysm"];
+export const FORM_LEVEL: Readonly<Partial<Record<UltimateForm, number>>> = { skirmish: 16, detonation: 22 };
 export const ULTIMATE_FORM_INFO: Readonly<Record<UltimateForm, { name: string; what: string }>> = {
   onslaught: { name: "Onslaught", what: "Rush in, a blur of your own moves, then your strongest move bursts with your element." },
   barrage: { name: "Barrage", what: "Keep your distance and pour out a stream of homing shots from your own strikes, then one huge one." },
   cataclysm: { name: "Cataclysm", what: "Call your element down on them again and again, wherever they stand, then the final blast." },
+  skirmish: { name: "Skirmish", what: "Strike twice, slip back firing homing shots, then charge back in for the blast." },
+  detonation: { name: "Detonation", what: "Three blasts of your element from your own strikes, each bigger than the last, then the great one." },
 };
 
 export type CustomSpecials = {
@@ -211,7 +216,7 @@ export function generateSpecials(id: string, element: Element, moves: readonly M
     special: special.id,
     specialName: nameSpecial(id, element, special.id, reroll),
     ultimate: {
-      name: fitName(() => `${pick(ULT_START[element])} ${pick(ULT_END)}`), form: pick(ULTIMATE_FORMS), flurry: flurry.map((m) => m.id),
+      name: fitName(() => `${pick(ULT_START[element])} ${pick(ULT_END)}`), form: pick(FREE_FORMS), flurry: flurry.map((m) => m.id),
       finisher: finisher?.id ?? "", rush: pick(RUSH_STYLES),
     },
     shots: { name: fitName(() => `${pick(SHOT_START[element])} ${pick(SHOT_END)}`), small: SMALL_SHOTS.min + Math.floor(rnd() * (SMALL_SHOTS.max - SMALL_SHOTS.min + 1)), finisher: pick(SHOT_FINISHERS) },
@@ -266,6 +271,27 @@ export function buildUltimate(
       return ultStep(m, `ult${i}_${m.id}`, u.name, element, { damage: 13, stepSpeed: 0, windupMs: 300, activeMs: 90, recoveryMs: 170, fx: "calldown" });
     });
     return { ...base, name: u.name, rush, flurry: [...strikes, blast], rushMaxDistance: 3, rushMinDistance: 5 };
+  }
+  if (u.form === "skirmish") {
+    const at = (i: number) => moves[i % moves.length];
+    const strike = (i: number, damage: number, windupMs: number) =>
+      ultStep(at(i), `ult${i}_${at(i).id}`, u.name, element, { damage, range: 2.7, radius: 1.25, stepSpeed: 1.2, windupMs, activeMs: 70, recoveryMs: 100 });
+    // (slipping back out of reach, each throws a homing shot)
+    const retreat = (i: number) => ultStep(at(i), `ult${i}_${at(i).id}`, u.name, element, {
+      damage: 9, stepSpeed: -5, evasionMs: 300, windupMs: 200, activeMs: 0, recoveryMs: 80, launch: { speed: 30, radius: 0.42, lifetimeMs: 1300, homing: true },
+    });
+    const charge = ultStep(at(4), `ult4_${at(4).id}`, u.name, element, { damage: 12, range: 2.8, radius: 1.3, stepSpeed: 3.2, windupMs: 260, activeMs: 90, recoveryMs: 120 });
+    return { ...base, name: u.name, rush, flurry: [strike(0, 10, 200), strike(1, 11, 230), retreat(2), retreat(3), charge, blast] };
+  }
+  if (u.form === "detonation") {
+    // (each blast a little wider and harder than the one before: see the explosion in CombatSystem, sized by the step's radius)
+    const blasts = Array.from({ length: 3 }, (_, i) => {
+      const m = moves[i % moves.length];
+      return ultStep(m, `ult${i}_${m.id}`, u.name, element, {
+        damage: 6 + i * 2, range: 2.6, radius: 1.0 + i * 0.35, stepSpeed: 0.6, windupMs: 320 + i * 40, activeMs: 100, recoveryMs: 220, fx: "explosion",
+      });
+    });
+    return { ...base, name: u.name, rush, flurry: [...blasts, blast], rushMaxDistance: 3, rushMinDistance: 4 };
   }
   const steps = moves.map((m, i) => ultStep(m, `ult${i}_${m.id}`, u.name, element, {
     damage: 9 + i * 1.5, range: 2.7, radius: 1.25, stepSpeed: 1.2, windupMs: 200 + i * 40, activeMs: 70, recoveryMs: 100,

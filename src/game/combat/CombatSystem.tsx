@@ -258,8 +258,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       // Ashen Tempest finisher: a fire explosion that hits everything around him.
       if (a.fx === "explosion") {
         // (the ultimate's finisher uses the ultimate's blast; any other move with one, a nova, its own)
-        const ultimatePart = !!getKit().slots.ultimate?.flurry.some((f) => f.id === a.id);
-        explosion(now, p.x, p.y, p.z, dir, ultimatePart ? undefined : { radius: 4.5, damage: a.damage });
+        // (and a blast earlier in an ultimate, as in a Detonation, one sized by its own move)
+        const flurry = getKit().slots.ultimate?.flurry;
+        const ultimatePart = !!flurry?.some((f) => f.id === a.id);
+        const finale = ultimatePart && flurry![flurry!.length - 1].id === a.id;
+        explosion(now, p.x, p.y, p.z, dir, finale ? undefined : ultimatePart ? { radius: a.radius * 2.6, damage: a.damage } : { radius: 4.5, damage: a.damage });
       }
       // A pillar move throws a column of fire in front of him even on a miss.
       if (a.fx === "pillar" && !earthLook) {

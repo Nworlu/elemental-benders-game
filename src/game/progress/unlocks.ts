@@ -13,7 +13,8 @@ import { masteryOf, playerLevel } from "./progress";
 import { VICTORY_POSES } from "./poses";
 import type { Finish, Gear } from "../custom/customCharacter";
 import { UNLOCKABLE_MOVES } from "../data/libraryMoves";
-import { ALT_SPECIAL_LEVEL } from "../custom/specials";
+import { ALT_SPECIAL_LEVEL, FORM_LEVEL, ULTIMATE_FORM_INFO } from "../custom/specials";
+import type { UltimateForm } from "../custom/specials";
 
 export type UnlockAt = { level: number } | { mastery: number } | { challenge: string };
 
@@ -76,7 +77,13 @@ export function levelUnlocks(): { name: string; level: number }[] {
     ...VICTORY_POSES.flatMap((v) => (v.at && "level" in v.at ? [{ name: `${v.name} pose`, level: v.at.level }] : [])),
     ...UNLOCKABLE_MOVES.map((u) => ({ name: `Move: ${u.move.name}`, level: u.level })),
     { name: "Alternate specials", level: ALT_SPECIAL_LEVEL },
+    ...formUnlocks().map((f) => ({ name: `Ultimate: ${f.name}`, level: f.level })),
   ].sort((a, b) => a.level - b.level);
+}
+
+/** The ultimate forms the player's level unlocks. */
+function formUnlocks(): { form: UltimateForm; name: string; level: number }[] {
+  return (Object.entries(FORM_LEVEL) as [UltimateForm, number][]).map(([form, level]) => ({ form, name: ULTIMATE_FORM_INFO[form].name, level }));
 }
 
 /** Has this player (and, for mastery, this fighter) reached it? */
@@ -127,5 +134,6 @@ export function newlyUnlocked(before: Progress, after: Progress, fighterId: stri
   for (const u of LOOK_UNLOCKS) if (!reached(before, fighterId, u.at) && reached(after, fighterId, u.at)) out.push(`${u.kind === "gear" ? "Gear" : "Look"}: ${u.name}`);
   for (const u of UNLOCKABLE_MOVES) if (!reached(before, fighterId, { level: u.level }) && reached(after, fighterId, { level: u.level })) out.push(`Move: ${u.move.name}`);
   if (!reached(before, fighterId, { level: ALT_SPECIAL_LEVEL }) && reached(after, fighterId, { level: ALT_SPECIAL_LEVEL })) out.push("Alternate specials");
+  for (const f of formUnlocks()) if (!reached(before, fighterId, { level: f.level }) && reached(after, fighterId, { level: f.level })) out.push(`Ultimate: ${f.name}`);
   return out;
 }
