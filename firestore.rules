@@ -17,7 +17,7 @@ service cloud.firestore {
       allow create, update: if signedInAs(uid)
         && fighterId.matches('c-[a-z0-9]{6,24}')
         && request.resource.data.id == fighterId
-        && request.resource.data.keys().hasOnly(['v', 'id', 'name', 'element', 'style', 'look', 'chains', 'comboNames', 'stats', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['v', 'id', 'name', 'element', 'style', 'look', 'chains', 'comboNames', 'stats', 'special', 'specialName', 'ultimate', 'shots', 'createdAt', 'updatedAt'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 18
         && request.resource.data.element in ['fire', 'water', 'earth', 'air']
         && request.resource.data.look is map && request.resource.data.chains is map && request.resource.data.stats is map;
