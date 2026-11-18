@@ -77,7 +77,7 @@ export function CharacterCreator() {
   return (
     <div className="absolute inset-0 grid grid-cols-[minmax(0,1fr)_minmax(0,30rem)] bg-[#0b0d12] text-white max-lg:grid-cols-1 max-lg:grid-rows-[45vh_1fr]">
       <div className="relative min-h-0">
-        <FighterPreview look={draft.look} stance={style?.stance} />
+        <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} />
         <button type="button" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
           ← Back
         </button>
