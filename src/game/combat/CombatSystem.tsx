@@ -39,6 +39,15 @@ const SLIDE_WATER_PER_S = 0.16;
 function queued(pressedAt: number, now: number): boolean {
   return now - pressedAt < BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200);
 }
+/**
+ * The specials (Q shots, E special, R ultimate) pressed during a combo wait for
+ * it a little longer: they cut in as soon as the strike playing now has landed
+ * (see "special cancel"), however long its recovery.
+ */
+const SPECIAL_BUFFER_MS = 700;
+function specialQueued(pressedAt: number, now: number): boolean {
+  return now - pressedAt < SPECIAL_BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1500);
+}
 const AIM_RANGE = 80; // metres the aim ray looks ahead
 const MIN_AIM_DISTANCE = 3; // closer than this and the aim ray hit something behind or beside us
 
@@ -78,6 +87,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     heavyPressedAt: -1e9,
     specialPressedAt: -1e9,
     boltPressedAt: -1e9,
+    ultPressedAt: -1e9,
     dashPressedAt: -1e9,
     parryPressedAt: -1e9,
     lastFurrow: 0,
@@ -877,13 +887,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     const evade = kit.slots.evade;
     const followup = kit.slots.followup;
 
+    // The ultimate (R): remembered, like the other specials, and started below as soon as he is free
+    // (or as soon as the strike playing now has landed: see "special cancel").
     if (input.ultQueued) {
       input.ultQueued = false;
-      const free = !combat.actionId && now >= combat.rollUntil && !combat.heldBy;
-      if (ult && free && !combat.specialActive && combat.special >= ult.maxCharge) {
-        const p0 = rb.translation();
-        startSpecial(now, p0.x, p0.y, p0.z);
-      }
+      if (ult && combat.special >= ult.maxCharge) s.ultPressedAt = now;
     }
 
     // Parry (V): a short guard; see PARRY in combatState.
@@ -922,6 +930,10 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         combat.dashUntil = now + evade.activeMs;
         combat.invulnerableUntil = now + evade.activeMs * evade.invulnerableShare;
         combat.jetStrikeUntil = followup && evade.followupWindowMs ? now + evade.followupWindowMs : 0;
+        // (presses from the combo it cut short must not turn it straight into the follow-up:
+        // only a press made during the evade does)
+        s.attackPressedAt = -1e9;
+        s.heavyPressedAt = -1e9;
         s.dashHit.clear();
         s.fired = true;
       }
@@ -1026,13 +1038,34 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       }
     }
 
+    // --- special cancel: Q, E or R pressed during a combo cuts the strike's recovery ---
+    // once it has landed, so the special comes out at once instead of waiting for
+    // the whole combo step to play out.
+    {
+      const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+      const wantsSpecial =
+        (ult && specialQueued(s.ultPressedAt, now) && combat.special >= ult.maxCharge) ||
+        (kit.slots.special && specialQueued(s.specialPressedAt, now) && isReady(combat.cooldowns, kit.slots.special.id, now)) ||
+        (kit.slots.shot?.length && specialQueued(s.boltPressedAt, now));
+      const inCombo = cur && cur.kind === "melee" && !combat.specialActive && !combat.slamming && cur.id !== kit.slots.special?.id;
+      if (wantsSpecial && inCombo && (combat.phase === "recovery" || (combat.phase === "active" && s.fired))) {
+        combat.actionId = null;
+        combat.phase = "idle";
+        for (const id of CHAIN_IDS) combat.chains[id] = freshCombo; // a special ends the combo
+      }
+    }
+
     // --- start something new ---------------------------------------------
     if (!combat.actionId && now >= combat.rollUntil && now >= combat.hitUntil && now >= combat.parryEndsAt && !combat.slamming) {
-      if (queued(s.boltPressedAt, now) && tryChain("shot", now)) {
-        s.boltPressedAt = input.keys.has("KeyQ") ? now : -1e9; // hold Q to keep firing
-      } else if (kit.slots.special && now - s.specialPressedAt < BUFFER_MS && isReady(combat.cooldowns, kit.slots.special.id, now)) {
+      if (ult && !combat.specialActive && !combat.heldBy && specialQueued(s.ultPressedAt, now) && combat.special >= ult.maxCharge) {
+        s.ultPressedAt = -1e9;
+        const p0 = rb.translation();
+        startSpecial(now, p0.x, p0.y, p0.z);
+      } else if (kit.slots.special && specialQueued(s.specialPressedAt, now) && isReady(combat.cooldowns, kit.slots.special.id, now)) {
         s.specialPressedAt = -1e9;
         if (drawWater(kit.slots.special, now)) startAction(kit.slots.special, now);
+      } else if (specialQueued(s.boltPressedAt, now) && tryChain("shot", now)) {
+        s.boltPressedAt = input.keys.has("KeyQ") ? now : -1e9; // hold Q to keep firing
       } else if (queued(s.heavyPressedAt, now) && tryChain("heavy", now)) {
         s.heavyPressedAt = input.heavyHeld ? now : -1e9;
       } else if (queued(s.attackPressedAt, now) && tryChain(lightChain(), now)) {
