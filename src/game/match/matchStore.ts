@@ -57,7 +57,7 @@ export type MatchState = {
   error: string | null;
   /** The creator: the fighter being edited (its id), or null for a new one; and the screen to go back to. */
   editing: string | null;
-  returnTo: "title" | "select";
+  returnTo: "title" | "select" | "online";
   /** The creator's unsaved fighter, kept while it is tried out in training (and for going back to it). */
   creatorDraft: CustomCharacter | null;
   /** Training with that fighter, from the creator. */
@@ -296,7 +296,7 @@ export const matchActions = {
 
   /** Signing in, creating an account, or the signed-in player's details. */
   goAccount(): void {
-    set({ screen: "account", returnTo: state.screen === "select" ? "select" : "title" });
+    set({ screen: "account", returnTo: state.screen === "select" || state.screen === "online" ? state.screen : "title" });
   },
 
   leaveAccount(): void {
@@ -413,6 +413,8 @@ export const matchActions = {
 /** Advance the match (called every frame from inside the canvas). */
 export function tickMatch(dtSec: number): void {
   if (state.screen !== "versus") return;
+  // Online, while the connection is being brought back, the match holds still (the clock too).
+  if (state.online && getNet().status === "reconnecting") return;
   // Online, the host runs the rounds and the guest follows (applyHostSnapshot).
   if (state.online?.role === "guest") return;
   // Paused (or not started yet): the round does not move on, even if a frame is drawn. (Online never pauses.)

@@ -1,11 +1,14 @@
 "use client";
 
 import { useProgress } from "@/game/progress/progressStore";
+import { useAccount } from "@/game/account/account";
+import { matchActions } from "@/game/match/matchStore";
 import type { LevelInfo } from "@/game/progress/progress";
 
 /** What the match earned: experience line by line, the player's level and the fighter's mastery, challenges done, and anything unlocked. */
 export function MatchRewards({ fighterName }: { fighterName: string }) {
-  const { lastReward: r } = useProgress();
+  const { lastReward: r, saved } = useProgress();
+  const account = useAccount();
   if (!r) return null;
   return (
     <div className="fade-up w-[min(92vw,440px)] border border-white/12 bg-black/45 px-5 py-4 text-left">
@@ -34,6 +37,15 @@ export function MatchRewards({ fighterName }: { fighterName: string }) {
             ))}
           </div>
           <div className="mt-1.5 text-[11px] text-white/45">Put them on from Progress on the main menu.</div>
+        </div>
+      )}
+      {/* A guest's progress lasts this visit only: signing in now keeps it. */}
+      {!saved && account.status !== "off" && (
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
+          <span className="text-xs text-white/60">Not saved: you are playing as a guest.</span>
+          <button type="button" onClick={() => matchActions.goAccount()} className="shrink-0 border border-[#e3c27a]/70 px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:bg-[#e3c27a]/10">
+            Sign in to keep it
+          </button>
         </div>
       )}
     </div>

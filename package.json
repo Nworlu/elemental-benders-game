@@ -16,7 +16,6 @@
     "@react-three/rapier": "^2.2.0",
     "firebase": "13.2.0",
     "next": "16.4.6",
-    "peerjs": "1.5.5",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "three": "^0.187.0"

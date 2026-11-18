@@ -32,7 +32,7 @@ title anyone can wear.
 - `src/game/progress/progress.ts`: the progress record, level curves, a match's reward, reading and merging saves. Pure; tested in `progress.test.ts`.
 - `challenges.ts`, `unlocks.ts` (titles, badges, what is unlocked when), `poses.ts` (the victory poses: cuts of clips the game already has).
 - `matchStats.ts`: counts what the player does in a match (the hit pipeline in `fighters/fighter.ts` and the rounds in `match/matchStore.ts` call it).
-- `progressStore.ts`: keeps it. Signed in: Firestore `users/<uid>/progress/main` (see `firestore.rules`). A guest: this browser; signing in merges it into the account (the larger of each count, so nothing is lost).
+- `progressStore.ts`: keeps it, **for signed-in players only**, in Firestore `users/<uid>/progress/main` (see `firestore.rules`). Every tab and device follows that copy live. A match is never saved as a whole record (two tabs would undo each other): it goes into a queue in this browser and is added to the account's copy in a transaction, once (its id is kept in `applied`), so retries, a second tab and matches played offline all count exactly once. A guest's progress is shown for the visit only; signing in during the visit brings those matches into the account.
 - Screens: the results panel after a match (`components/ui/MatchRewards.tsx`) and **Progress** on the main menu (`ProgressScreen.tsx`), where each fighter's title and victory pose are chosen.
 - Online, each player's title and pose travel in the hello message (`net/net.ts`) and are checked on arrival.
 

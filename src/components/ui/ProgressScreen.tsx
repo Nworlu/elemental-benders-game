@@ -63,7 +63,7 @@ export function ProgressScreen() {
           <p className="mt-3 text-xs leading-relaxed text-white/50">
             Your level unlocks victory poses for every fighter, and new gear, finishes, moves and specials in the creator. Fighting as a fighter raises its mastery, which earns it titles and a badge.
             Nothing here makes anyone stronger: it is all for show.
-            {account.status === "guest" && " Kept in this browser; sign in to keep it in your account."}
+            {account.status === "guest" && " You are playing as a guest, so this lasts this visit only: sign in to save it (what you earn now comes with you)."}
           </p>
         </section>
 

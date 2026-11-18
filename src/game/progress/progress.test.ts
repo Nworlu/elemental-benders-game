@@ -108,6 +108,14 @@ describe("unlocks", () => {
 });
 
 describe("saved progress", () => {
+  it("remembers which matches it has added (so one sent twice counts once), keeping the last ones", async () => {
+    const { APPLIED_KEEP } = await import("./progress");
+    let p = emptyProgress();
+    for (let i = 0; i < APPLIED_KEEP + 5; i++) p = awardMatch(p, match(), i, `m${i}`).next;
+    expect(p.applied.length).toBe(APPLIED_KEEP);
+    expect(p.applied.at(-1)).toBe(`m${APPLIED_KEEP + 4}`);
+    expect(parseProgress(JSON.parse(JSON.stringify(p))).applied).toEqual(p.applied);
+  });
   it("reads back what it wrote", () => {
     const { next } = awardMatch(emptyProgress(), match());
     expect(parseProgress(JSON.parse(JSON.stringify(next)))).toEqual(next);
