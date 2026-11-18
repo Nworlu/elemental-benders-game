@@ -69,6 +69,8 @@ type Brain = {
   lastMoveCheck: number;
   unstickUntil: number;
   unstickKey: string;
+  /** Holding heavy down until then (charging a kime). */
+  holdHeavyUntil: number;
 };
 
 const rnd = Math.random;
@@ -78,7 +80,7 @@ function freshBrain(): Brain {
   return {
     range: "close", rangeUntil: 0, circleKey: "KeyA",
     plan: "approach", planUntil: 0, presses: 0, nextPressAt: 0, heavy: false, chainKey: null, restKeys: [],
-    dodgeAt: 0, parryAt: 0, guardUntil: 0, guardKey: "KeyV", dodgeKey: "KeyA", dodgeHoldUntil: 0, seenFoeSeq: -1, seenShots: new Set(),
+    dodgeAt: 0, parryAt: 0, guardUntil: 0, holdHeavyUntil: 0, guardKey: "KeyV", dodgeKey: "KeyA", dodgeHoldUntil: 0, seenFoeSeq: -1, seenShots: new Set(),
     yaw: 0, lastX: 0, lastZ: 0, lastMoveCheck: 0, unstickUntil: 0, unstickKey: "KeyA",
   };
 }
@@ -120,6 +122,7 @@ function angleTo(from: number, to: number): number {
 function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): void {
   const input = me.input;
   input.keys.clear();
+  input.heavyHeld = now < b.holdHeavyUntil;
   const foe = opponentOf(me);
   const mb = me.body.current;
   const fb = foe?.body.current;
@@ -248,8 +251,14 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
       if (b.range === "close" && d > reach + 1.6 && !busy) { b.plan = "approach"; b.planUntil = now + 1500; break; }
       if (b.chainKey) input.keys.add(b.chainKey);
       if (b.presses > 0 && now >= b.nextPressAt) {
-        if (b.heavy) input.heavyQueued = true;
-        else input.attackQueued = true;
+        if (b.heavy) {
+          input.heavyQueued = true;
+          // A heavy that charges (Kenzo's kime): often held a while before it is let go.
+          if (me.kit.slots.heavy?.[0]?.charge && !me.combat.actionId && rnd() < 0.6) {
+            b.holdHeavyUntil = now + 300 + rnd() * 900;
+            input.heavyHeld = true;
+          }
+        } else input.attackQueued = true;
         b.presses--;
         b.nextPressAt = now + p.pressGapMs * (0.8 + rnd() * 0.4);
       }

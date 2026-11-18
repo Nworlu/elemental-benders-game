@@ -70,6 +70,15 @@ export type MeleeAbility = Base & {
    * both hands for a two-handed move) at the end of the wind-up.
    */
   launch?: { speed: number; radius: number; lifetimeMs: number; homing?: boolean; ice?: boolean };
+  /**
+   * Hold to charge (Kenzo's kime). While the heavy key stays held, the move
+   * stops at this share of its wind-up, coiled, and builds for up to `maxMs`.
+   * Let go (or full), it strikes with up to `damageMul` times the damage, and a
+   * full charge breaks a guard outright.
+   */
+  charge?: { holdAt: number; maxMs: number; damageMul: number };
+  /** Breaks a guard outright when it is blocked. */
+  guardBreak?: boolean;
 };
 
 export type ProjectileAbility = Base & {

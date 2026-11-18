@@ -17,6 +17,8 @@ export type HitInfo = {
   lift?: number;
   /** Part of a special that outlives its move (a tornado, a tidal wave): it holds whoever it catches. */
   special?: boolean;
+  /** Breaks a guard outright (a fully charged kime). */
+  guardBreak?: boolean;
 };
 
 export type Target = {

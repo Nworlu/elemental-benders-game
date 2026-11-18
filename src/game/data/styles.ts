@@ -13,6 +13,7 @@ import { libraryMove } from "./libraryMoves";
 import { hungGar } from "./earthStyle";
 import { baguazhang } from "./airStyle";
 import { taiChi } from "./waterStyle";
+import { karate } from "./karateStyle";
 
 // --- Kael's directional combos -----------------------------------------------------
 
@@ -102,6 +103,7 @@ export const STYLES: Readonly<Record<string, StyleDef>> = {
   [taiChi.id]: taiChi,
   [hungGar.id]: hungGar,
   [baguazhang.id]: baguazhang,
+  [karate.id]: karate,
 };
 
 /** The style an element uses unless a character picks another. */

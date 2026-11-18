@@ -1,0 +1,8 @@
+{
+  "id": "kenzo",
+  "name": "Kenzo",
+  "element": "fire",
+  "style": "karate",
+  "model": "/models/kenzo/kenzo.fbx",
+  "traits": { "flight": false }
+}

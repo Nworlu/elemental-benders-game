@@ -218,7 +218,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   const front = (from.x * fx + from.z * fz) / len < GUARD.FRONT; // the blow travels toward its face
   if (c.guardMode !== "none" && front && now >= c.invulnerableUntil && !held) {
     const share = c.guardMode === "element" ? 0 : info.melee ? GUARD.STRIKE_SHARE : GUARD.SHOT_SHARE;
-    c.guard = Math.max(0, c.guard - damage * GUARD.WEAR * (c.guardMode === "element" ? 0.6 : 1));
+    c.guard = info.guardBreak ? 0 : Math.max(0, c.guard - damage * GUARD.WEAR * (c.guardMode === "element" ? 0.6 : 1));
     c.blockedAt = now;
     if (f.human) noteBlock();
     // A short pause on the block too, for both (a strike only: a shot's thrower is elsewhere by now).

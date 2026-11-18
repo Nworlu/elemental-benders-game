@@ -5,7 +5,7 @@ import { useAccount } from "@/game/account/account";
 import { useMyFighters } from "@/game/custom/customRegistry";
 import { FEATURES } from "@/game/features";
 import { matchActions } from "@/game/match/matchStore";
-import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
+import { ELEMENT_COLOUR, MASTERS } from "@/game/match/roster";
 import { Controls } from "./Controls";
 import { playerLevel } from "@/game/progress/progress";
 import { useProgress } from "@/game/progress/progressStore";
@@ -28,7 +28,7 @@ export function TitleScreen() {
     <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] text-white">
       {/* The four benders, side by side, each washed in their element's colour. */}
       <div className="absolute inset-y-0 right-0 flex w-[62%] max-md:w-full max-md:opacity-40">
-        {ROSTER.map((r, i) => (
+        {MASTERS.map((r, i) => (
           <div key={r.id} className="relative h-full flex-1 overflow-hidden" style={{ animationDelay: `${i * 90}ms` }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={r.portrait} alt="" className="drift absolute inset-0 h-full w-full object-cover object-top" style={{ animationDelay: `${-i * 4}s` }} />

@@ -118,6 +118,8 @@ export function createCombat(kit: Kit) {
   landFxArmedAt: 0,
   /** Extra time the current action lasts beyond its data (a held Ice Slide). */
   actionExtraMs: 0,
+  /** How long the current move has been held charging (a move with `charge`). */
+  chargeMs: 0,
   /** A water bender's reserve (0..1): every move draws from it; it refills by a pool or slowly from the flask. */
   water: 1,
   /** Water being pulled to her hands for the current move: from where, when it started, how long it takes. */
