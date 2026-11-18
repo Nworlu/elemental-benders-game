@@ -7,6 +7,7 @@ import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
 import type { RosterEntry } from "@/game/match/roster";
 import { ARENAS } from "@/game/world/arenas";
 import { useMyFighters } from "@/game/custom/customRegistry";
+import { FEATURES } from "@/game/features";
 
 type Side = "p1" | "cpu";
 
@@ -62,6 +63,7 @@ export function CharacterSelect() {
             )}
           </div>
           {/* Your own fighters first, then the heroes. */}
+          {FEATURES.customFighters && (<>
           <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Your fighters</h3>
           <div className="mb-5 grid grid-cols-4 gap-3 max-sm:grid-cols-2">
             {mine.map((c) => {
@@ -79,6 +81,7 @@ export function CharacterSelect() {
               </span>
             </button>
           </div>
+          </>)}
           <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Heroes</h3>
           <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
             {ROSTER.map((r) => (

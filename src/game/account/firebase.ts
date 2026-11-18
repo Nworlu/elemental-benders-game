@@ -13,6 +13,7 @@ import { getAuth } from "firebase/auth";
 import type { Auth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import type { Firestore } from "firebase/firestore";
+import { FEATURES } from "../features";
 
 /**
  * A value as pasted: the console shows the config as code, and copying it
@@ -30,8 +31,8 @@ const config = {
   appId: clean(process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
 };
 
-/** Whether this build has a Firebase project to talk to. */
-export const firebaseConfigured = !!(config.apiKey && config.authDomain && config.projectId && config.appId);
+/** Whether this build has a Firebase project to talk to (and has accounts switched on: see features.ts). */
+export const firebaseConfigured = FEATURES.accounts && !!(config.apiKey && config.authDomain && config.projectId && config.appId);
 
 let services: { app: FirebaseApp; auth: Auth; db: Firestore } | null = null;
 

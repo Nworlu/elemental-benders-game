@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useAccount } from "@/game/account/account";
 import { useMyFighters } from "@/game/custom/customRegistry";
+import { FEATURES } from "@/game/features";
 import { matchActions } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
 import { Controls } from "./Controls";
@@ -58,7 +59,7 @@ export function TitleScreen() {
           <MenuButton primary onClick={() => matchActions.goSelect("versus")} label="Versus CPU" hint="Pick fighters, a difficulty and an arena" />
           <MenuButton onClick={() => matchActions.goOnline()} label="Play Online" hint="Fight a friend with a room code" />
           <MenuButton onClick={() => matchActions.goSelect("training")} label="Training" hint="Practise your moves on straw dummies" />
-          <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />
+          {FEATURES.customFighters && <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />}
           <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
         </nav>
 
