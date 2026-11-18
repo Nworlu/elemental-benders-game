@@ -121,10 +121,64 @@ export function recolourBody(object: THREE.Object3D, body: BodyDef, look: Look):
 
 const GEAR_TAG = "__gear";
 
-/** The distance from a bone to its child (the bone's length, in its own units). */
-function boneLength(bone: THREE.Object3D | undefined, child: string): number {
-  const c = bone?.getObjectByName(child);
-  return c ? c.position.length() : 0;
+/** An ellipse fitted round the body at one height along a bone, in that bone's own space (Y along the bone). */
+type Fit = { cx: number; cy: number; cz: number; rx: number; rz: number; span: number };
+
+const _bind = new THREE.Matrix4();
+
+/**
+ * Measure the body round a bone: take the vertices that mostly move with
+ * `owners`, put them in `attach`'s space (as the skin was bound), and fit an
+ * ellipse to the slice of them at height `at` (a share of their extent along
+ * the bone, or { y } in the bone's units). Percentiles, not extremes, so a
+ * spike of hair or a flap of cloth does not blow it up. Null when the body has
+ * too few vertices there (then the gear is left off).
+ */
+function fitAround(object: THREE.Object3D, attach: string, owners: readonly string[], at: number | { y: number }, thick = 0.05): Fit | null {
+  const pts: THREE.Vector3[] = [];
+  object.traverse((o) => {
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    const bones = o.skeleton.bones;
+    const ai = bones.findIndex((b) => b.name === attach);
+    if (ai < 0) return;
+    const own = new Set(owners.map((n) => bones.findIndex((b) => b.name === n)).filter((i) => i >= 0));
+    _bind.multiplyMatrices(o.skeleton.boneInverses[ai], o.bindMatrix);
+    const g = o.geometry;
+    const pos = g.getAttribute("position");
+    const si = g.getAttribute("skinIndex");
+    const sw = g.getAttribute("skinWeight");
+    if (!pos || !si || !sw) return;
+    for (let i = 0; i < pos.count; i++) {
+      let best = -1;
+      let bw = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = sw.getComponent(i, k);
+        if (w > bw) { bw = w; best = si.getComponent(i, k); }
+      }
+      if (own.has(best)) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(_bind));
+    }
+  });
+  if (pts.length < 30) return null;
+  const pick = (a: number[], f: number) => a[Math.min(a.length - 1, Math.max(0, Math.floor(a.length * f)))];
+  const ys = pts.map((p) => p.y).sort((a, b) => a - b);
+  const lo = pick(ys, 0.02);
+  const span = pick(ys, 0.98) - lo;
+  const y = typeof at === "number" ? lo + at * span : at.y;
+  const d = Math.max(thick * span, 1e-6);
+  const slice = pts.filter((p) => Math.abs(p.y - y) < d);
+  if (slice.length < 10) return null;
+  const xs = slice.map((p) => p.x).sort((a, b) => a - b);
+  const zs = slice.map((p) => p.z).sort((a, b) => a - b);
+  const x0 = pick(xs, 0.03), x1 = pick(xs, 0.97), z0 = pick(zs, 0.03), z1 = pick(zs, 0.97);
+  return { cx: (x0 + x1) / 2, cy: y, cz: (z0 + z1) / 2, rx: (x1 - x0) / 2, rz: (z1 - z0) / 2, span };
+}
+
+/** An open band round a fitted ellipse, a little proud of the surface so it sits on it. */
+function band(fit: Fit, height: number, pad: number, mat: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 32, 1, true), mat);
+  m.scale.set(fit.rx * pad, height, fit.rz * pad);
+  m.position.set(fit.cx, fit.cy, fit.cz);
+  return m;
 }
 
 function gearMaterial(colour: string): THREE.MeshStandardMaterial {
@@ -158,71 +212,66 @@ export function removeGear(object: THREE.Object3D): void {
 }
 
 /**
- * Hang the look's gear on the skeleton (Mixamo bone names). Sizes come from
- * the bones themselves, so the gear fits any body, in any units. Each bone's
- * own Y axis runs along it toward its child.
+ * Hang the look's gear on the skeleton (Mixamo bone names), each piece fitted
+ * to this body's own mesh (see fitAround), so it sits right on any body, in
+ * any units. Bones' own Y axes run along them; their Z faces forward.
  */
 export function dressGear(object: THREE.Object3D, look: Look): void {
   removeGear(object);
   const bone = (n: string) => object.getObjectByName(`mixamorig${n}`) ?? undefined;
   const trim = look.trim;
 
-  // Head: a band round the brow (a bandana is deeper, with two tails behind the knot).
+  // Head: a band round the brow; a bandana is deeper, knotted behind with two tails.
   if (look.gear.head !== "none") {
+    const bandana = look.gear.head === "bandana";
     const head = bone("Head");
-    const h = boneLength(head, "mixamorigHeadTop_End") || 18;
-    const band = look.gear.head === "bandana";
-    const g = new THREE.Group();
-    // (at the brow, hugging the head: a little above the eyes, the front lower than the back)
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.44, h * 0.46, h * (band ? 0.2 : 0.11), 28, 1, true), gearMaterial(band ? look.outfit : trim));
-    (ring.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    ring.position.set(0, h * 0.64, -h * 0.02);
-    ring.rotation.x = 0.18;
-    g.add(ring);
-    if (band) {
-      for (const s of [-1, 1]) {
-        const tail = new THREE.Mesh(new THREE.BoxGeometry(h * 0.1, h * 0.42, h * 0.02), gearMaterial(look.outfit));
-        tail.position.set(s * h * 0.07, h * 0.42, -h * 0.46);
-        tail.rotation.set(0.35, 0, s * 0.18);
-        g.add(tail);
+    // The brow's height from the skull's own joints (the head joint to the top of the head), so hair
+    // and neck in the mesh do not move it; its width from the mesh there.
+    const skull = head?.getObjectByName("mixamorigHeadTop_End")?.position.length() ?? 0;
+    const fit = skull > 0 ? fitAround(object, "mixamorigHead", ["mixamorigHead", "mixamorigHeadTop_End"], { y: skull * (bandana ? 0.73 : 0.71) }, 0.035) : null;
+    if (fit && head) {
+      const mat = gearMaterial(trim);
+      const g = new THREE.Group();
+      g.add(band(fit, fit.span * (bandana ? 0.2 : 0.08), 1.05, mat));
+      if (bandana) {
+        for (const s of [-1, 1]) {
+          const tail = new THREE.Mesh(new THREE.BoxGeometry(fit.rx * 0.22, fit.span * 0.4, fit.rx * 0.04), mat);
+          tail.position.set(fit.cx + s * fit.rx * 0.14, fit.cy - fit.span * 0.16, fit.cz - fit.rz * 1.08);
+          tail.rotation.set(0.25, 0, s * 0.2);
+          g.add(tail);
+        }
       }
+      attach(head, g);
     }
-    attach(head, g);
   }
 
-  // Forearms: leather bracers, or cloth wraps from the wrist halfway up.
+  // Forearms: leather bracers, or cloth wraps, toward the wrist.
   if (look.gear.arms !== "none") {
+    const bracer = look.gear.arms === "bracers";
     for (const side of ["Left", "Right"]) {
+      const name = `mixamorig${side}ForeArm`;
+      const fit = fitAround(object, name, [name], 0.68, 0.06);
       const fore = bone(`${side}ForeArm`);
-      const len = boneLength(fore, `mixamorig${side}Hand`) || 25;
-      const bracer = look.gear.arms === "bracers";
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(len * (bracer ? 0.15 : 0.13), len * (bracer ? 0.17 : 0.14), len * (bracer ? 0.42 : 0.5), 16, 1, true),
-        gearMaterial(bracer ? trim : "#e9e2d2"),
-      );
-      (m.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-      m.position.y = len * (bracer ? 0.7 : 0.72);
-      attach(fore, m);
+      if (fit && fore) attach(fore, band(fit, fit.span * (bracer ? 0.38 : 0.5), bracer ? 1.12 : 1.06, gearMaterial(bracer ? trim : "#e9e2d2")));
     }
   }
 
-  // Waist: a sash tied over the belt, its ends hanging at one hip.
+  // Waist: a sash over the belt (where the spine meets the hips), its ends hanging at one hip.
   if (look.gear.waist === "sash") {
-    const hips = bone("Hips");
-    const l = bone("LeftUpLeg");
-    const r = bone("RightUpLeg");
-    const w = l && r ? l.position.distanceTo(r.position) : 18;
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.8, w * 0.84, w * 0.34, 28, 1, true), gearMaterial(look.outfit === look.trim ? "#8b2e24" : trim));
-    (ring.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    ring.position.y = w * 0.62;
-    g.add(ring);
-    for (const k of [0, 1]) {
-      const end = new THREE.Mesh(new THREE.BoxGeometry(w * 0.28, w * 1.1, w * 0.04), ring.material);
-      end.position.set(w * (0.62 + k * 0.12), w * 0.1, w * 0.4);
-      end.rotation.set(0.1, 0.5, 0.08 + k * 0.1);
-      g.add(end);
+    const fit = fitAround(object, "mixamorigSpine", ["mixamorigHips", "mixamorigSpine"], { y: 0 }, 0.04);
+    const spine = bone("Spine");
+    if (fit && spine) {
+      const mat = gearMaterial(look.outfit === look.trim ? "#8b2e24" : trim);
+      const g = new THREE.Group();
+      const h = fit.rx * 0.32;
+      g.add(band(fit, h, 1.07, mat));
+      for (const k of [0, 1]) {
+        const end = new THREE.Mesh(new THREE.BoxGeometry(fit.rx * 0.26, fit.rx * 1.1, fit.rx * 0.04), mat);
+        end.position.set(fit.cx + fit.rx * (0.62 + k * 0.1), fit.cy - fit.rx * 0.55, fit.cz + fit.rz * 0.85);
+        end.rotation.set(0.1, 0.45, 0.08 + k * 0.1);
+        g.add(end);
+      }
+      attach(spine, g);
     }
-    attach(hips, g);
   }
 }
