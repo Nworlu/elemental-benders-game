@@ -1,0 +1,1185 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useRapier } from "@react-three/rapier";
+import * as THREE from "three";
+import { COMBO_WINDOW_MS, totalMs } from "../core/abilities";
+import type { Ability } from "../core/abilities";
+import { CHAIN_IDS } from "../core/kit";
+import type { ChainId } from "../core/kit";
+import { getKit } from "../data/kitStore";
+import { freshCombo, nextStep, performStep } from "../core/combo";
+import { isReady, startCooldown } from "../core/cooldowns";
+import { distance, spheresOverlap, sweepSphereHit } from "../core/hits";
+import { input } from "../input/input";
+import { playerBody } from "../player/playerBody";
+import { bindFighter, fighterByBody, getFighter, opponentOf } from "../fighters/fighter";
+import { playerState } from "../player/playerState";
+import { GUARD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
+import { addShake, emitHit } from "./events";
+import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
+import { FLIGHT, PLAYER } from "../player/playerConfig";
+import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
+import { allTargets } from "./targets";
+import type { Target } from "./targets";
+
+const BUFFER_MS = 280; // a press made slightly early is remembered this long
+/** How much of a combo step's recovery plays before the next press can cut in. */
+const CANCEL_SHARE = 0.35;
+/** A held Ice Slide lasts up to as long as a full tank of flight (FLIGHT.seconds). */
+const SLIDE_MAX_MS = FLIGHT.seconds * 1000;
+const SLIDE_CRUISE = 13; // m/s once the opening burst is spent
+const SLIDE_WATER_PER_S = 0.16;
+/**
+ * A press counts if it was made just now, or at any time during the move that
+ * is playing (up to 1.2 s): mashing through a combo queues each next step
+ * instead of losing presses made during a long recovery.
+ */
+function queued(pressedAt: number, now: number): boolean {
+  return now - pressedAt < BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200);
+}
+const AIM_RANGE = 80; // metres the aim ray looks ahead
+const MIN_AIM_DISTANCE = 3; // closer than this and the aim ray hit something behind or beside us
+
+const _origin = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _side2 = new THREE.Vector3();
+const _evadeDir = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** One fighter's combat: its presses become moves, and its moves hit things. */
+export function CombatSystem({ fighterId }: { fighterId: string }) {
+  const camera = useThree((s) => s.camera);
+  const getThree = useThree((s) => s.get);
+  const { world, rapier } = useRapier();
+
+  // Development only: expose the human fighter's state for smoke tests in the browser.
+  useEffect(() => {
+    const f = getFighter(fighterId);
+    if (process.env.NODE_ENV !== "production" && f?.human) {
+      const w = window as unknown as { __combat?: typeof combat; __input?: typeof input; __player?: typeof playerBody; __receiveHit?: () => void };
+      w.__combat = f.combat;
+      w.__input = f.input;
+      w.__player = f.body;
+      w.__receiveHit = () => receiveHit(f.combat, performance.now());
+      // A frame as a JPEG data URL, for looking at the real render from a test script.
+      (w as unknown as { __snap?: () => string }).__snap = () => {
+        const { gl, scene, camera: cam } = getThree();
+        gl.render(scene, cam);
+        return gl.domElement.toDataURL("image/jpeg", 0.6);
+      };
+    }
+  }, [getThree, fighterId]);
+
+  // Per-instance state that does not need to be shared or re-render anything.
+  const s = useRef({
+    attackPressedAt: -1e9,
+    heavyPressedAt: -1e9,
+    specialPressedAt: -1e9,
+    boltPressedAt: -1e9,
+    dashPressedAt: -1e9,
+    parryPressedAt: -1e9,
+    lastFurrow: 0,
+    fired: false,
+    lastBoostFx: 0,
+    dashHit: new Set<string>(), // targets the current Ember Jet has already burned
+    queue: [] as Ability[], // the rest of a special, played back to back
+    /** Soft lock: the target a melee move turns toward while it plays. */
+    assist: null as Target | null,
+  }).current;
+
+  function startAction(a: Ability, now: number) {
+    combat.strafeSign = (input.keys.has("KeyD") ? 1 : 0) - (input.keys.has("KeyA") ? 1 : 0);
+    // A dodge built into the strike: untouchable for its first moments.
+    if (a.kind === "melee" && a.evasionMs) combat.invulnerableUntil = Math.max(combat.invulnerableUntil, now + a.evasionMs);
+    combat.actionId = a.id;
+    combat.actionSeq++;
+    combat.actionStartedAt = now;
+    combat.actionExtraMs = 0;
+    if (a.landFx) { combat.landFxId = a.id; combat.landFxArmedAt = now; }
+    // Launched by a pillar of rock bursting up under his feet (at the take-off, after the crouch).
+    if (earthLook && a.landFx && a.kind === "melee" && a.leap) {
+      const rb = playerBody.current;
+      if (rb) {
+        const p = rb.translation();
+        const delay = a.leap.delayMs ?? 0;
+        // Slim and short, and gone again as soon as he is thrown up, so it never hides him from the camera.
+        spawnStone(now + delay - STONE_RISE_MS, 0, p.x, p.y - (PLAYER.halfHeight + PLAYER.radius), p.z, 1.4, 0.42, 120);
+        addShake(0.35);
+      }
+    }
+    combat.phase = "windup";
+    combat.cooldowns = startCooldown(combat.cooldowns, a.id, now, a.cooldownMs);
+    s.fired = false;
+    s.assist = a.kind === "melee" ? assistTarget(a.range + 2.5) : null;
+  }
+
+  /**
+   * Soft lock for melee: the nearest living target close enough and roughly in
+   * front (within about 70 degrees of the aim). The strike turns to face it, so
+   * a moving opponent is not missed by a hair. (A CPU already faces its opponent.)
+   */
+  function assistTarget(range: number): Target | null {
+    const rb = playerBody.current;
+    if (!rb) return null;
+    const p = rb.translation();
+    let best: Target | null = null;
+    let bestD = range;
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const dx = c.x - p.x, dz = c.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= bestD || d < 0.01) continue;
+      if ((dx * combat.aimDirX + dz * combat.aimDirZ) / d < 0.34) continue;
+      bestD = d;
+      best = t;
+    }
+    return best;
+  }
+
+  /** Where the crosshair points: the first thing the camera ray hits, or far ahead. A CPU aims at its opponent. */
+  function aimPoint(out: THREE.Vector3, playerPos: THREE.Vector3) {
+    const me = getFighter(fighterId);
+    if (me && !me.human) {
+      const foe = opponentOf(me)?.body.current?.translation();
+      if (foe) out.set(foe.x, foe.y + 0.1, foe.z);
+      else out.set(playerPos.x + combat.aimDirX * 20, playerPos.y, playerPos.z + combat.aimDirZ * 20);
+      return;
+    }
+    camera.getWorldDirection(_dir);
+    _origin.copy(camera.position);
+    const rb = playerBody.current;
+    const hit = world.castRay(
+      new rapier.Ray({ x: _origin.x, y: _origin.y, z: _origin.z }, { x: _dir.x, y: _dir.y, z: _dir.z }),
+      AIM_RANGE, true, undefined, undefined, undefined, rb ?? undefined,
+    );
+    const d = hit ? hit.timeOfImpact : AIM_RANGE;
+    out.copy(_origin).addScaledVector(_dir, d);
+    // A hit very close to the camera is geometry behind the player; aim far instead.
+    if (out.distanceTo(playerPos) < MIN_AIM_DISTANCE) out.copy(_origin).addScaledVector(_dir, AIM_RANGE);
+  }
+
+  const _pos = new THREE.Vector3();
+  const _aim = new THREE.Vector3();
+
+  function fire(a: Ability, now: number) {
+    const rb = playerBody.current;
+    if (!rb) return;
+    const p = rb.translation();
+    _pos.set(p.x, p.y, p.z);
+    const dir = { x: combat.aimDirX, y: 0, z: combat.aimDirZ };
+
+    if (a.kind === "melee" && a.launch) {
+      // Two-handed release: a flash where the hands meet, then the great flame flies.
+      const { x: mx, y: my, z: mz } = throwOrigin(now, p.x, p.y, p.z);
+      aimPoint(_aim, _pos);
+      _dir.set(_aim.x - mx, _aim.y - my, _aim.z - mz).normalize();
+      spawnFlame(now, mx, my, mz, 0, 0, 0, waterLook ? 0.9 : 2.2, 160, 0);
+      spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, a.launch.speed, a.launch.radius, a.launch.lifetimeMs, a.damage, a.launch.homing ?? false, { ice: a.launch.ice, freezeMs: a.freezeMs });
+      addShake(0.4);
+      return;
+    }
+    if (a.kind === "melee") {
+      let hitAny = false;
+      const center = { x: p.x + dir.x * a.range * 0.55, y: p.y + 0.1, z: p.z + dir.z * a.range * 0.55 };
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const tc = t.center();
+        const horizontal = Math.hypot(tc.x - p.x, tc.z - p.z);
+        if (horizontal > a.range + t.radius) continue;
+        if (!spheresOverlap(center, a.radius, tc, t.radius)) continue;
+        const point = { x: (center.x + tc.x) / 2, y: (center.y + tc.y) / 2, z: (center.z + tc.z) / 2 };
+        const heavy = a.damage >= 12;
+        hitAny = true;
+        if (t.onHit(a.damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true }) === false) continue; // dodged or parried
+        gainSpecial(a.damage);
+        emitHit({ point, damage: a.damage, element: a.element, heavy });
+        burst(now, point.x, point.y, point.z, heavy);
+        addShake(heavy ? 0.45 : 0.22);
+        if (a.fx === "pillar" && !earthLook) pillarFx(now, tc.x, tc.y - 1, tc.z);
+        if (a.freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, a.freezeMs);
+      }
+      // Nothing close enough to hit: the strike throws a flame wave toward the
+      // crosshair instead, so the combos work at range too. Finishers throw a bigger one.
+      // A wave move raises a wall of water from the ground in front of her.
+      if (a.fx === "wave") {
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        spawnWave(now, p.x + dir.x * 1.4, feet, p.z + dir.z * 1.4, dir.x, dir.z, a.radius * 4.2, 2.2 + a.radius * 1.5, a.damage);
+        addShake(0.5);
+      }
+      if (a.fx === "vortex") {
+        spawnVortex(now, a.damage, p.x, p.y - (PLAYER.halfHeight + PLAYER.radius), p.z);
+        addShake(0.4);
+      }
+      if (earthLook && !a.landFx && (a.fx === "quake" || a.fx === "spikes" || a.fx === "pillar")) earthFx(a, now, p.x, p.y, p.z, dir);
+      if (a.fx === "ring") spawnWaterRing(now, a.damage);
+      if (a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado") windFx(a, now, p.x, p.y, p.z, dir);
+      if (a.fx === "icewall") {
+        // Ice Wall: three pillars of ice rise in a row in front of her (water first, then frozen).
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        for (const side of [-1, 0, 1]) {
+          const cx = p.x + dir.x * 1.8 - dir.z * side * 1.1, cz = p.z + dir.z * 1.8 + dir.x * side * 1.1;
+          spawnIceShell(now, cx, feet + 1.05, cz, 0.75, 2200);
+        }
+        addShake(0.3);
+      }
+      // (moves with an effect of their own, like a wave or a quake, do not also throw a shot)
+      const ownFx = a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
+        a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado";
+      if (!hitAny && !combat.specialActive && !ownFx) {
+        aimPoint(_aim, _pos);
+        const { x: mx, y: my, z: mz } = throwOrigin(now, p.x, p.y, p.z);
+        _dir.set(_aim.x - mx, _aim.y - my, _aim.z - mz).normalize();
+        const big = a.damage >= 12;
+        spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, big ? 17 : 22, big ? 0.55 : Math.max(0.26, a.radius * 0.38), big ? 1100 : 850, a.damage * 0.7, big, { freezeMs: a.freezeMs });
+      }
+      // Ashen Tempest finisher: a fire explosion that hits everything around him.
+      if (a.fx === "explosion") explosion(now, p.x, p.y, p.z, dir);
+      // A pillar move throws a column of fire in front of him even on a miss.
+      if (a.fx === "pillar" && !earthLook) {
+        pillarFx(now, p.x + dir.x * 1.8, p.y - 0.6, p.z + dir.z * 1.8);
+        addShake(0.35);
+      }
+    } else if (a.kind === "projectile") {
+      aimPoint(_aim, _pos);
+      const { x: mx, y: my, z: mz } = throwOrigin(now, p.x, p.y, p.z, true);
+      _dir.set(_aim.x - mx, _aim.y - my, _aim.z - mz).normalize();
+      spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, a.speed, a.radius, a.lifetimeMs, a.damage, a.homing ?? false, { ice: a.ice, freezeMs: a.freezeMs, snake: a.snake });
+    }
+  }
+
+  /**
+   * Air moves. A gust is a cone of wind that throws back everything in front of
+   * her; a shockwave bursts out all round her; a tornado tears off along the aim.
+   */
+  function windFx(a: Ability, now: number, px: number, py: number, pz: number, dir: { x: number; z: number }) {
+    const feet = py - (PLAYER.halfHeight + PLAYER.radius);
+    const hit = (t: Target, dmg: number, push: number, lift = 0) => {
+      const c = t.center();
+      if (t.onHit(dmg, c, { x: c.x - px, y: 0.4, z: c.z - pz }, { heavy: true, push, lift }) === false) return;
+      gainSpecial(dmg);
+      emitHit({ point: c, damage: dmg, element: "air", heavy: true });
+      burst(now, c.x, c.y, c.z, true);
+    };
+    if (a.fx === "gust") {
+      const reach = 6.5;
+      gustFx(now, px + dir.x * 0.6, py + 0.2, pz + dir.z * 0.6, dir.x, dir.z, reach);
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        const dx = c.x - px, dz = c.z - pz, d = Math.hypot(dx, dz);
+        if (d > reach + t.radius || d < 0.01 || (dx * dir.x + dz * dir.z) / d < 0.75) continue; // within about 40 degrees
+        hit(t, Math.round(a.damage * 0.7), 11);
+      }
+      addShake(0.35);
+    } else if (a.fx === "shockwave") {
+      const reach = 4;
+      spawnShockwave(now, px, feet + 0.15, pz, reach + 0.6, 420);
+      dust(now, px, feet + 0.1, pz, 16, 1.6);
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        if (Math.hypot(c.x - px, c.z - pz) <= reach + t.radius) hit(t, Math.round(a.damage * 0.8), 12, 3);
+      }
+      addShake(0.6);
+    } else if (a.fx === "tornado") {
+      spawnTornado(now, px + dir.x * 1.6, feet, pz + dir.z * 1.6, dir.x, dir.z, Math.max(4, Math.round(a.damage * 0.3)));
+      gustFx(now, px, py, pz, dir.x, dir.z, 3);
+      addShake(0.45);
+    }
+  }
+
+  /**
+   * Earth moves. A quake throws a ring of spikes up around him; spikes erupt in
+   * a line toward the aim; a pillar bursts up under the nearest target in front.
+   * Each hits what it reaches once.
+   */
+  function earthFx(a: Ability, now: number, px: number, py: number, pz: number, dir: { x: number; z: number }) {
+    const feet = py - (PLAYER.halfHeight + PLAYER.radius);
+    const hit = (t: Target, dmg: number) => {
+      const c = t.center();
+      if (t.onHit(dmg, c, { x: c.x - px, y: 0.5, z: c.z - pz }, { heavy: true }) === false) return;
+      gainSpecial(dmg);
+      emitHit({ point: c, damage: dmg, element: "earth", heavy: true });
+      burst(now, c.x, c.y, c.z, true);
+    };
+    if (a.fx === "quake") {
+      const big = a.damage >= 16;
+      const n = big ? 12 : 8;
+      for (let i = 0; i < n; i++) {
+        const ang = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+        const r = (big ? 2.4 : 1.8) + (i % 2) * 0.9;
+        spawnStone(now, 1, px + Math.cos(ang) * r, feet, pz + Math.sin(ang) * r, (big ? 1.5 : 1.0) + Math.random() * 0.5, big ? 0.4 : 0.3, 700, (Math.random() - 0.5) * 0.4);
+      }
+      dust(now, px, feet + 0.1, pz, big ? 24 : 14, big ? 2.2 : 1.5);
+      const reach = big ? 4.2 : 3.2;
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        if (Math.hypot(c.x - px, c.z - pz) <= reach + t.radius) hit(t, Math.round(a.damage * 0.8));
+      }
+      addShake(big ? 0.9 : 0.55);
+    } else if (a.fx === "spikes") {
+      const done = new Set<string>();
+      for (let i = 0; i < 8; i++) {
+        const d = 1.6 + i * 1.05;
+        const sx = px + dir.x * d, sz = pz + dir.z * d;
+        spawnStone(now + i * 45, 1, sx + (Math.random() - 0.5) * 0.4, feet, sz + (Math.random() - 0.5) * 0.4, 0.9 + i * 0.12, 0.32 + i * 0.03, 600, (Math.random() - 0.5) * 0.3);
+        for (const t of allTargets()) {
+          if (!t.isAlive() || done.has(t.id)) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - sx, c.z - sz) <= 0.9 + t.radius) { done.add(t.id); hit(t, a.damage); }
+        }
+      }
+      addShake(0.5);
+    } else if (a.fx === "pillar") {
+      // Under the nearest target in front, else a few metres ahead.
+      let target: Target | null = null;
+      let best = 9;
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        const dx = c.x - px, dz = c.z - pz;
+        const d = Math.hypot(dx, dz);
+        if (d < best && (dx * dir.x + dz * dir.z) / (d || 1) > 0.4) { best = d; target = t; }
+      }
+      const at = target ? target.center() : { x: px + dir.x * 3, y: py, z: pz + dir.z * 3 };
+      spawnStone(now, 0, at.x, feet, at.z, 2.2, 0.55, 900);
+      if (target) hit(target, a.damage);
+      addShake(0.45);
+    }
+  }
+
+  /**
+   * Where a thrown attack leaves from: the striking hand for fire and water, but
+   * for earth a rock torn out of the ground in front of him (never from his
+   * body). `drawn`: the rock was already raised during the wind-up.
+   */
+  function throwOrigin(now: number, px: number, py: number, pz: number, drawn = false): { x: number; y: number; z: number } {
+    if (!earthLook) return { x: combat.muzzleX, y: combat.muzzleY, z: combat.muzzleZ };
+    const feet = py - (PLAYER.halfHeight + PLAYER.radius);
+    const x = px + combat.aimDirX * 0.9, z = pz + combat.aimDirZ * 0.9;
+    if (!drawn) spawnStone(now, 1, x, feet, z, 0.5, 0.26, 160);
+    return { x, y: feet + 0.6, z };
+  }
+
+  /** Nearest living target within `range` of (x, z), or null. */
+  function nearestTarget(x: number, z: number, range: number): Target | null {
+    let best: Target | null = null;
+    let bestD = range;
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    return best;
+  }
+
+  /**
+   * A ground slam lands: the fighter's element erupts around the impact, and
+   * everything near it is hit. A higher fall hits harder and wider.
+   */
+  function slamImpact(now: number, x: number, y: number, z: number, fell: number) {
+    const k = Math.min(1.7, 1 + fell / 7);
+    const air = getKit().slots.air;
+    const base = air && air.length ? air[air.length - 1].damage : 14;
+    const damage = Math.round(base * 1.15 * k);
+    const radius = Math.min(5.5, 3 + fell * 0.18);
+    const feet = y - (PLAYER.halfHeight + PLAYER.radius);
+    const dir = { x: combat.aimDirX, z: combat.aimDirZ };
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d > radius + t.radius || Math.abs(c.y - y) > 2.5) continue;
+      const dmg = Math.round(damage * (1 - 0.35 * Math.min(1, d / radius)));
+      if (t.onHit(dmg, c, { x: c.x - x, y: 0.6, z: c.z - z }, { heavy: true, freezeMs: waterLook ? 900 : 0, push: airLook ? 13 : 0 }) === false) continue;
+      gainSpecial(dmg);
+      emitHit({ point: c, damage: dmg, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+      burst(now, c.x, c.y, c.z, true);
+    }
+    if (earthLook) {
+      // The ground breaks: rings of stone burst up outward from the impact, one after another.
+      for (let ring = 0; ring < 3; ring++) {
+        const r = (1.4 + ring * 1.35) * (radius / 4.2);
+        const n = 8 + ring * 5;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + ring * 0.3 + Math.random() * 0.15;
+          spawnStone(now + ring * 80, 1, x + Math.cos(a) * r, feet, z + Math.sin(a) * r, (1.3 - ring * 0.25) * (0.8 + Math.random() * 0.5), 0.34 - ring * 0.05, 650 - ring * 120, (Math.random() - 0.5) * 0.5 + 0.25);
+        }
+      }
+      dust(now, x, feet + 0.1, z, 30, radius * 0.55);
+    } else if (airLook) {
+      // Air: the landing blasts out a ring of wind that throws everything back.
+      spawnShockwave(now, x, feet + 0.15, z, radius + 1.2, 480);
+      spawnShockwave(now + 90, x, feet + 0.6, z, radius * 0.7, 380);
+      dust(now, x, feet + 0.1, z, 26, radius * 0.5);
+    } else if (waterLook) {
+      // Water crashes out of the impact: crowns of spray, a ring of ice, and waves rolling away.
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        spawnSplash(now, x + Math.cos(a) * 1.6, feet + 0.1, z + Math.sin(a) * 1.6, 1.3);
+      }
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const r = radius * 0.7;
+        spawnIceShell(now + 120, x + Math.cos(a) * r, feet + 0.45, z + Math.sin(a) * r, 0.3, 1400);
+      }
+      for (const [wx, wz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) spawnWave(now, x + wx * 1.2, feet, z + wz * 1.2, wx, wz, 3.2, 1.4, 0);
+      burst(now, x, feet + 0.4, z, true);
+    } else {
+      // Fire: the impact explodes in a ring of flame with a column at its heart.
+      explosionFx(now, x, feet + 0.7, z, dir.x, dir.z);
+      groundBlast(now, x, feet, z, 14);
+    }
+    addShake(Math.min(1, 0.6 * k));
+  }
+
+  /** The Ashen Tempest finale: a ring of fire thrown outward, a pillar at the centre, and big damage. */
+  function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }) {
+    const u = getKit().slots.ultimate;
+    const radius = u?.explosionRadius ?? 6;
+    const baseDamage = u?.explosionDamage ?? 40;
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d > radius + t.radius) continue;
+      const falloff = 1 - 0.4 * Math.min(1, d / radius); // a little less at the edge
+      const dmg = Math.round(baseDamage * falloff);
+      const from = { x: c.x - x, y: 0, z: c.z - z };
+      if (t.onHit(dmg, c, from, { heavy: true, freezeMs: waterLook ? 2200 : 0 }) === false) continue;
+      emitHit({ point: c, damage: dmg, element: waterLook ? "water" : "fire", heavy: true });
+      burst(now, c.x, c.y, c.z, true);
+      if (waterLook) spawnIceShell(now, c.x, c.y, c.z, t.radius, 2200); // the tide freezes everything it reaches
+    }
+    if (airLook) {
+      // The storm breaks: a great shockwave, dust flung out, and a tornado at the heart of it.
+      const feet = y - (PLAYER.halfHeight + PLAYER.radius);
+      spawnShockwave(now, x, feet + 0.2, z, radius + 1, 650);
+      spawnShockwave(now + 120, x, feet + 0.8, z, radius * 0.7, 520);
+      dust(now, x, feet + 0.1, z, 30, 2.8);
+      spawnTornado(now, x, feet, z, dir.x, dir.z, 6);
+    } else if (earthLook) {
+      // The mountain answers: a ring of stone pillars bursts up around him.
+      const feet = y - (PLAYER.halfHeight + PLAYER.radius);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const r = 3 + (i % 2) * 1.3;
+        spawnStone(now, i % 2 ? 1 : 0, x + Math.cos(a) * r, feet, z + Math.sin(a) * r, 1.8 + (i % 3) * 0.5, 0.5, 1600);
+      }
+      dust(now, x, feet + 0.1, z, 30, 2.8);
+    } else if (waterLook) {
+      // Frozen Tide: the water crashes in around her and freezes into a ring of ice spikes.
+      const feet = y - (PLAYER.halfHeight + PLAYER.radius);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const r = 3.0 + (i % 2) * 1.2;
+        spawnIceShell(now, x + Math.cos(a) * r, feet + 0.55 + (i % 2) * 0.2, z + Math.sin(a) * r, 0.32 + (i % 2) * 0.1, 2600);
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        spawnSplash(now, x + Math.cos(a) * 2.2, feet + 0.1, z + Math.sin(a) * 2.2, 1.4);
+      }
+      spawnWave(now, x - dir.x * 3.5, feet, z - dir.z * 3.5, dir.x, dir.z, 7, 3.2, 0);
+    } else {
+      explosionFx(now, x, y, z, dir.x, dir.z);
+    }
+    addShake(1);
+  }
+
+  /** Start the signature special: rush at the nearest target, then the queued flurry. */
+  function startSpecial(now: number, px: number, py: number, pz: number) {
+    const u = getKit().slots.ultimate;
+    if (!u) return;
+    const target = nearestTarget(px, pz, 22);
+    let dx = combat.aimDirX;
+    let dz = combat.aimDirZ;
+    let distanceToCover = u.rushMaxDistance * 0.6;
+    if (target) {
+      const c = target.center();
+      const dist = Math.hypot(c.x - px, c.z - pz) || 1;
+      dx = (c.x - px) / dist;
+      dz = (c.z - pz) / dist;
+      distanceToCover = Math.max(0, Math.min(u.rushMaxDistance, dist - u.rushMinDistance - target.radius));
+    }
+    combat.special = 0;
+    combat.specialActive = true;
+    s.queue = [...u.flurry];
+    s.dashHit.clear();
+    combat.dashDirX = dx; combat.dashDirY = 0; combat.dashDirZ = dz;
+    combat.dashSpeed = Math.max(0.1, distanceToCover) / (u.rush.activeMs / 1000);
+    combat.dashDamage = u.rush.damage;
+    startAction(u.rush, now);
+    combat.dashUntil = now + u.rush.activeMs;
+    // Untouchable for the whole sequence.
+    const total = totalMs(u.rush) + u.flurry.reduce((sum, a) => sum + totalMs(a), 0);
+    combat.invulnerableUntil = now + total;
+    s.fired = true;
+  }
+
+  /** Which chain left mouse plays: it depends on how you are moving (and falls back to the light chain). */
+  function lightChain(): ChainId {
+    const slots = getKit().slots;
+    const pick = (want: ChainId): ChainId => (slots[want] ? want : "light");
+    if (vortex.alive && slots.spout) return "spout"; // on the water spout: rapid palms
+    if (!playerState.grounded) return pick("air"); // flying or falling: the air chain, spin kick included
+    const k = input.keys;
+    const f = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
+    const r = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+    if (f < 0) return pick("back");
+    if (f > 0) return pick("forward");
+    if (r < 0 && slots.sideLeft) return "sideLeft";
+    if (r !== 0) return pick("side");
+    return "light";
+  }
+
+  /**
+   * A water bender needs water for every move: take it from the reserve and
+   * pull it to her hands (from a pool if one is near, else from the flask at
+   * her hip). Returns false when there is not enough water. Fire needs nothing.
+   */
+  function drawWater(a: Ability, now: number): boolean {
+    if (earthLook) {
+      // Earth: the rock for a throw or a big move is torn out of the ground in front of him.
+      const rb = playerBody.current;
+      if (rb && (a.kind === "projectile" || (a.kind === "melee" && (a.launch || a.fx)))) {
+        const p = rb.translation();
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        spawnStone(now, 1, p.x + combat.aimDirX * 0.9, feet, p.z + combat.aimDirZ * 0.9, 0.55, 0.28, Math.max(120, a.windupMs * 0.8));
+      }
+      return true;
+    }
+    if (!waterLook) return true;
+    // On a spout, the water is right under her feet: palms from it cost little.
+    const cost = waterCost(a.kind === "dash" ? 10 : a.damage) * (vortex.alive ? 0.3 : 1);
+    if (combat.water < cost) {
+      combat.dryAt = now;
+      return false;
+    }
+    combat.water -= cost;
+    const rb = playerBody.current;
+    if (!rb) return true;
+    const p = rb.translation();
+    const src = nearestSource(p.x, p.z);
+    if (vortex.alive) {
+      // Riding a spout: it comes up out of the column under her.
+      combat.drawX = p.x; combat.drawY = p.y - 1.6; combat.drawZ = p.z;
+    } else if (src) {
+      combat.drawX = src.x; combat.drawY = 0.05; combat.drawZ = src.z;
+    } else {
+      // The flask on her left hip.
+      const lx = -Math.cos(combat.bodyYaw), lz = Math.sin(combat.bodyYaw);
+      combat.drawX = p.x + lx * 0.22; combat.drawY = p.y - 0.15; combat.drawZ = p.z + lz * 0.22;
+    }
+    combat.drawStartedAt = now;
+    combat.drawMs = a.kind === "dash" ? 260 : Math.max(90, Math.min(380, a.windupMs * 0.85));
+    return true;
+  }
+
+  /**
+   * Where the evade goes: the movement keys (relative to the camera), or where
+   * the camera faces when no key is held; tilted up or down by the camera's
+   * pitch. On the ground it never dives into the floor, only climbs.
+   */
+  function evadeDirection(evade: Ability, out: THREE.Vector3) {
+    const k = input.keys;
+    const f = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
+    const r = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+    let dx = -Math.sin(input.yaw) * f + Math.cos(input.yaw) * r;
+    let dz = -Math.cos(input.yaw) * f - Math.sin(input.yaw) * r;
+    const len = Math.hypot(dx, dz);
+    if (len === 0) { dx = -Math.sin(input.yaw); dz = -Math.cos(input.yaw); } else { dx /= len; dz /= len; }
+    let elevation = evade.kind === "dash" && evade.ground ? 0 : Math.asin(Math.max(-1, Math.min(1, -Math.sin(input.pitch))));
+    if (playerState.grounded && elevation < 0) elevation = 0;
+    const flat = Math.cos(elevation);
+    out.set(dx * flat, Math.sin(elevation), dz * flat);
+  }
+
+  /** Start the next step of a combo chain. Returns false while the last step is still recovering. */
+  function tryChain(chain: ChainId, now: number): boolean {
+    const steps: readonly Ability[] | undefined = getKit().slots[chain];
+    if (!steps || steps.length === 0) return false;
+    let step = nextStep(combat.chains[chain], now, steps);
+    if (step !== null && !isReady(combat.cooldowns, steps[step].id, now)) step = 0;
+    if (step === null) return false;
+    if (!drawWater(steps[step], now)) return false;
+    // Starting one chain drops the others' progress.
+    for (const other of CHAIN_IDS) if (other !== chain) combat.chains[other] = freshCombo;
+    startAction(steps[step], now);
+    combat.chains[chain] = performStep(step, now, steps);
+    return true;
+  }
+
+  /** Ember Jet: burn every target the jet passes through, once each. */
+  function jetDamage(now: number, px: number, py: number, pz: number) {
+    for (const t of allTargets()) {
+      if (!t.isAlive() || s.dashHit.has(t.id)) continue;
+      const tc = t.center();
+      if (!spheresOverlap({ x: px, y: py, z: pz }, 0.9, tc, t.radius)) continue;
+      s.dashHit.add(t.id);
+      const point = { x: (px + tc.x) / 2, y: (py + tc.y) / 2, z: (pz + tc.z) / 2 };
+      const dir = { x: combat.dashDirX, y: 0, z: combat.dashDirZ };
+      if (t.onHit(combat.dashDamage, point, dir, { heavy: true, melee: true }) === false) continue;
+      gainSpecial(combat.dashDamage);
+      emitHit({ point, damage: combat.dashDamage, element: "fire", heavy: true });
+      burst(now, point.x, point.y, point.z, true);
+      addShake(0.5);
+    }
+  }
+
+  /** A homing flame bends toward the nearest living target in front of it (within about 40 degrees). */
+  function steerHoming(pr: (typeof projectiles)[number], dt: number) {
+    const speed = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
+    const dx = pr.vx / speed, dy = pr.vy / speed, dz = pr.vz / speed;
+    let best: { x: number; y: number; z: number } | null = null;
+    let bestD = 30;
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const ex = c.x - pr.x, ey = c.y - pr.y, ez = c.z - pr.z;
+      const d = Math.hypot(ex, ey, ez);
+      if (d < 0.5 || d >= bestD) continue;
+      if ((dx * ex + dy * ey + dz * ez) / d < Math.cos(0.7)) continue; // behind or too far off line
+      bestD = d;
+      best = { x: ex / d, y: ey / d, z: ez / d };
+    }
+    if (!best) return;
+    const k = Math.min(1, 2.6 * dt); // how sharply it can bend this frame
+    let nx = dx + (best.x - dx) * k, ny = dy + (best.y - dy) * k, nz = dz + (best.z - dz) * k;
+    const n = Math.hypot(nx, ny, nz) || 1;
+    nx /= n; ny /= n; nz /= n;
+    pr.vx = nx * speed; pr.vy = ny * speed; pr.vz = nz * speed;
+  }
+
+  function updateProjectiles(now: number, dt: number) {
+    const rb = playerBody.current;
+    for (const pr of projectiles) {
+      if (!pr.alive || pr.owner !== fighterId) continue; // each fighter moves its own shots
+      if (now - pr.bornAt > pr.lifetimeMs) {
+        pr.alive = false;
+        burst(now, pr.x, pr.y, pr.z, false);
+        continue;
+      }
+      if (pr.homing) steerHoming(pr, dt);
+      const a = { x: pr.x, y: pr.y, z: pr.z };
+      const b = { x: pr.x + pr.vx * dt, y: pr.y + pr.vy * dt, z: pr.z + pr.vz * dt };
+
+      // Targets first (swept, so a fast bolt cannot skip through one).
+      let bestT: number | null = null;
+      let bestTarget: Target | null = null;
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const hitT = sweepSphereHit(a, b, pr.radius, t.center(), t.radius);
+        if (hitT !== null && (bestT === null || hitT < bestT)) { bestT = hitT; bestTarget = t; }
+      }
+      const hitPoint = bestT !== null ? { x: a.x + (b.x - a.x) * bestT, y: a.y + (b.y - a.y) * bestT, z: a.z + (b.z - a.z) * bestT } : null;
+      if (bestTarget && hitPoint && bestTarget.onHit(pr.damage, hitPoint, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr }) !== false) {
+        const point = hitPoint;
+        gainSpecial(pr.damage);
+        emitHit({ point, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+        burst(now, point.x, point.y, point.z, true);
+        if (pr.freezeMs) {
+          const tc = bestTarget.center();
+          spawnIceShell(now, tc.x, tc.y, tc.z, bestTarget.radius, pr.freezeMs);
+        }
+        if (pr.ice) shatter(now, point.x, point.y, point.z, false);
+        if (pr.radius > 0.6) {
+          burst(now, point.x, point.y, point.z, true); // the great flame: a second burst and a column
+          pillarFx(now, point.x, point.y - 1, point.z);
+          addShake(0.8);
+        } else {
+          addShake(0.4);
+        }
+        pr.alive = false;
+        continue;
+      }
+
+      // Then the world: a short ray along this frame's movement.
+      const len = distance(a, b);
+      if (len > 0) {
+        const hit = world.castRay(
+          new rapier.Ray(a, { x: (b.x - a.x) / len, y: (b.y - a.y) / len, z: (b.z - a.z) / len }),
+          len + pr.radius, true, undefined, undefined, undefined, rb ?? undefined,
+        );
+        if (hit) {
+          const d = Math.min(hit.timeOfImpact, len);
+          const hx = a.x + ((b.x - a.x) / len) * d, hy = a.y + ((b.y - a.y) / len) * d, hz = a.z + ((b.z - a.z) / len) * d;
+          // It struck a fighter's body (its legs or head, outside the hit sphere): that is a hit on the fighter.
+          const parent = hit.collider.parent();
+          const struck = parent ? fighterByBody(parent.handle) : undefined;
+          if (struck && struck.id !== fighterId) {
+            const t = [...allTargets()].find((q) => q.owner === struck.id);
+            if (t && t.isAlive() && t.onHit(pr.damage, { x: hx, y: hy, z: hz }, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr }) !== false) {
+              gainSpecial(pr.damage);
+              emitHit({ point: { x: hx, y: hy, z: hz }, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+              if (pr.freezeMs) { const tc = t.center(); spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, pr.freezeMs); }
+              addShake(0.3);
+            } else if (t && t.isAlive()) {
+              continue; // dodged: it flies on through
+            }
+          }
+          burst(now, hx, hy, hz, false);
+          pr.alive = false;
+          continue;
+        }
+      }
+      pr.x = b.x; pr.y = b.y; pr.z = b.z;
+      // The fireball: a white-hot core and a tail of flames licking up behind it.
+      // Everything scales with its size, so the great flame is a real blaze.
+      const k = pr.radius / 0.35;
+      const j = 0.12 * k;
+      if (airLook) {
+        // A ball of air: wisps spiralling round it and streaming off behind (the ball is drawn by AirEffects).
+        const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
+        _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
+        _origin.crossVectors(_dir, UP).normalize();
+        _side2.crossVectors(_origin, _dir);
+        const ang = (now - pr.bornAt) * 0.03;
+        for (const ph of [0, Math.PI]) {
+          const cx = Math.cos(ang + ph) * pr.radius * 1.3, cy = Math.sin(ang + ph) * pr.radius * 1.3;
+          spawnFlame(now, pr.x + _origin.x * cx + _side2.x * cy, pr.y + _origin.y * cx + _side2.y * cy, pr.z + _origin.z * cx + _side2.z * cy,
+            -pr.vx * 0.15, -pr.vy * 0.15, -pr.vz * 0.15, 0.35 + pr.radius * 0.6, 260, 0);
+        }
+        continue;
+      }
+      if (earthLook) {
+        // A boulder: a trail of dust behind it (the rock itself is drawn by EarthEffects).
+        if (Math.random() < 0.5) spawnFlame(now, pr.x, pr.y, pr.z, -pr.vx * 0.05, 0.3, -pr.vz * 0.05, 0.45 * k, 420, 0.3);
+        continue;
+      }
+      if (waterLook) {
+        // A stream of water: a flowing ribbon behind a rippling head, with spray off its edges.
+        const id = projectiles.indexOf(pr);
+        pushRibbon("proj:" + id, now, pr.x, pr.y, pr.z, 0.12 + 0.26 * k);
+        if (pr.snake) {
+          // A serpent: the body weaves side to side and up and down behind its head.
+          const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
+          _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
+          _origin.crossVectors(_dir, UP).normalize();
+          const tt = (now - pr.bornAt) / 1000;
+          const sx = Math.sin(tt * 7) * 0.9, sy = Math.sin(tt * 5 + 1) * 0.4;
+          pushRibbon("snake:" + id, now, pr.x + _origin.x * sx, pr.y + sy, pr.z + _origin.z * sx, 0.32 * Math.max(1, k));
+          if (Math.random() < 0.6) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 2, -0.5 - Math.random(), (Math.random() - 0.5) * 2, 0.07, 450);
+          continue;
+        }
+        // Two tendrils spiral around the stream, so it reads from behind as well as from the side.
+        const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
+        _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
+        _origin.crossVectors(_dir, UP).normalize();
+        _side2.crossVectors(_origin, _dir);
+        const ang = (now - pr.bornAt) * 0.016;
+        const r = Math.min(1, (now - pr.bornAt) / 120) * 0.3 * Math.max(0.8, k);
+        for (const ph of [0, Math.PI]) {
+          const cx = Math.cos(ang + ph) * r, cy = Math.sin(ang + ph) * r;
+          pushRibbon(
+            "proj:" + id + ":" + ph, now,
+            pr.x + _origin.x * cx + _side2.x * cy, pr.y + _origin.y * cx + _side2.y * cy, pr.z + _origin.z * cx + _side2.z * cy,
+            0.07 + 0.12 * k,
+          );
+        }
+        spawnFlame(now, pr.x, pr.y, pr.z, pr.vx * 0.7, pr.vy * 0.7, pr.vz * 0.7, 0.7 * k, 170, 0);
+        for (let n = 0; n < (k > 1.6 ? 3 : 2); n++) {
+          spawnFlame(
+            now, pr.x + (Math.random() - 0.5) * j, pr.y + (Math.random() - 0.5) * j, pr.z + (Math.random() - 0.5) * j,
+            pr.vx * 0.3 + (Math.random() - 0.5) * 1.2, pr.vy * 0.3 + (Math.random() - 0.5) * 1.2, pr.vz * 0.3 + (Math.random() - 0.5) * 1.2,
+            0.8 * k, 300 + Math.random() * 160, 0,
+          );
+        }
+        if (Math.random() < 0.7) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 4 - pr.vx * 0.05, Math.random() * 1.5, (Math.random() - 0.5) * 4 - pr.vz * 0.05, 0.06, 420);
+        continue;
+      }
+      spawnFlame(now, pr.x, pr.y, pr.z, 0, 0, 0, 0.62 * k, 120, 0);
+      const tail = k > 1.6 ? 4 : 2;
+      for (let n = 0; n < tail; n++) {
+        spawnFlame(
+          now, pr.x + (Math.random() - 0.5) * j, pr.y + (Math.random() - 0.5) * j, pr.z + (Math.random() - 0.5) * j,
+          -pr.vx * 0.05 + (Math.random() - 0.5) * 0.6 * k, 0.4 + Math.random() * 0.8, -pr.vz * 0.05 + (Math.random() - 0.5) * 0.6 * k,
+          0.85 * k, 320 + Math.random() * 160, 1.8,
+        );
+      }
+      if (Math.random() < 0.5) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 3 - pr.vx * 0.04, Math.random() * 2, (Math.random() - 0.5) * 3 - pr.vz * 0.04, 0.08, 450);
+    }
+  }
+
+  useFrame((_, rawDelta) => {
+    const f = getFighter(fighterId);
+    if (!f) return;
+    bindFighter(f);
+    const rb = playerBody.current;
+    if (!rb) return;
+    const now = performance.now();
+    const dt = Math.min(rawDelta, 0.05);
+
+    // Aim direction follows the camera yaw; the character faces it while attacking.
+    combat.aimDirX = -Math.sin(input.yaw);
+    combat.aimDirZ = -Math.cos(input.yaw);
+    combat.aimDirY = -Math.sin(input.pitch); // camera pitch: negative pitch looks up
+
+    // A melee move keeps facing the target it locked on to.
+    if (!combat.actionId) s.assist = null;
+    if (s.assist && s.assist.isAlive() && !combat.specialActive) {
+      const p0 = rb.translation();
+      const c = s.assist.center();
+      const d = Math.hypot(c.x - p0.x, c.z - p0.z);
+      if (d > 0.05) {
+        combat.aimDirX = (c.x - p0.x) / d;
+        combat.aimDirZ = (c.z - p0.z) / d;
+      }
+    }
+
+    if (combat.specialActive) {
+      const p1 = rb.translation();
+      const t = nearestTarget(p1.x, p1.z, 22);
+      if (t) {
+        const c = t.center();
+        const d = Math.hypot(c.x - p1.x, c.z - p1.z) || 1;
+        combat.aimDirX = (c.x - p1.x) / d;
+        combat.aimDirZ = (c.z - p1.z) / d;
+      }
+    }
+
+    // --- input ---------------------------------------------------------
+    if (input.attackQueued) { s.attackPressedAt = now; input.attackQueued = false; }
+    if (input.attackHeld) s.attackPressedAt = now;
+    if (input.heavyQueued) { s.heavyPressedAt = now; input.heavyQueued = false; }
+    if (input.heavyHeld) s.heavyPressedAt = now;
+    if (input.specialQueued) { s.specialPressedAt = now; input.specialQueued = false; }
+    if (input.boltQueued) { s.boltPressedAt = now; input.boltQueued = false; }
+
+    const kit = getKit();
+
+    // Combat lock: while attacking, and for the combo window after, direction
+    // keys only choose the combo; they never walk him.
+    if (combat.actionId || input.attackHeld || input.heavyHeld) combat.lockUntil = now + COMBO_WINDOW_MS;
+
+    const ult = kit.slots.ultimate;
+    const evade = kit.slots.evade;
+    const followup = kit.slots.followup;
+
+    if (input.ultQueued) {
+      input.ultQueued = false;
+      const free = !combat.actionId && now >= combat.rollUntil;
+      if (ult && free && !combat.specialActive && combat.special >= ult.maxCharge) {
+        const p0 = rb.translation();
+        startSpecial(now, p0.x, p0.y, p0.z);
+      }
+    }
+
+    // Parry (V): a short guard; see PARRY in combatState.
+    if (input.parryQueued) { s.parryPressedAt = now; input.parryQueued = false; }
+    if (now - s.parryPressedAt < 150 && startParry(combat, now)) s.parryPressedAt = -1e9;
+
+    // Blocking: hold V for a plain guard (once a parry's window has passed), hold G for an element shield.
+    {
+      const free = !combat.actionId && !combat.down && now >= combat.hitUntil && now >= combat.rollUntil && now >= combat.dashUntil;
+      const wantShield = input.keys.has("KeyG") && combat.guard > 0.05 && (!waterLook || combat.water > 0.03);
+      const wantGuard = input.keys.has("KeyV") && now >= combat.parryUntil;
+      combat.guardMode = free && wantShield ? "element" : free && wantGuard ? "guard" : "none";
+      if (combat.guardMode === "element") {
+        combat.guard = Math.max(0, combat.guard - GUARD.ELEMENT_DRAIN * dt);
+        if (waterLook) combat.water = Math.max(0, combat.water - 0.12 * dt); // a shield of water uses water
+      } else if (combat.guardMode === "none") {
+        combat.guard = Math.min(1, combat.guard + GUARD.REGEN * dt);
+      }
+      if (combat.guardMode !== "none") {
+        combat.lockUntil = Math.max(combat.lockUntil, now + 120);
+        combat.parryEndsAt = Math.max(combat.parryEndsAt, now + 60); // holds the guard pose
+      }
+    }
+
+    // The evade (C). A press is remembered briefly, so pressing it while a move
+    // finishes or just before it is ready still works.
+    if (input.dashQueued) { s.dashPressedAt = now; input.dashQueued = false; }
+    if (now - s.dashPressedAt < 400 && now >= combat.dashUntil) {
+      if (evade && isReady(combat.cooldowns, evade.id, now) && drawWater(evade, now)) {
+        s.dashPressedAt = -1e9;
+        evadeDirection(evade, _evadeDir);
+        combat.dashDirX = _evadeDir.x; combat.dashDirY = _evadeDir.y; combat.dashDirZ = _evadeDir.z;
+        combat.dashSpeed = evade.distance / (evade.activeMs / 1000);
+        combat.dashDamage = evade.damage;
+        startAction(evade, now);
+        combat.dashUntil = now + evade.activeMs;
+        combat.invulnerableUntil = now + evade.activeMs * evade.invulnerableShare;
+        combat.jetStrikeUntil = followup && evade.followupWindowMs ? now + evade.followupWindowMs : 0;
+        s.dashHit.clear();
+        s.fired = true;
+      }
+    }
+
+    // A light attack during or just after the evade becomes the kit's follow-up move.
+    if (
+      followup && evade &&
+      now < combat.jetStrikeUntil &&
+      queued(s.attackPressedAt, now) &&
+      (combat.actionId === null || combat.actionId === evade.id)
+    ) {
+      combat.dashUntil = 0;
+      combat.jetStrikeUntil = 0;
+      s.attackPressedAt = -1e9;
+      for (const id of CHAIN_IDS) combat.chains[id] = freshCombo;
+      startAction(followup, now);
+    }
+
+    // --- phase of the current action ------------------------------------
+    const current = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+    if (current) {
+      const e = now - combat.actionStartedAt;
+      if (e >= totalMs(current) + combat.actionExtraMs) {
+        combat.actionId = null;
+        combat.phase = "idle";
+        const nextInSpecial = s.queue.shift();
+        if (nextInSpecial) {
+          startAction(nextInSpecial, now);
+        } else if (combat.specialActive) {
+          combat.specialActive = false;
+        }
+      } else {
+        combat.phase = e < current.windupMs ? "windup" : e < current.windupMs + current.activeMs ? "active" : "recovery";
+        if (!s.fired && e >= current.windupMs) { s.fired = true; fire(current, now); }
+      }
+    }
+
+    // --- ground slam: right click in the air dives down with the air finisher ---
+    const airChain = kit.slots.air;
+    if (
+      airChain && airChain.length && !playerState.grounded && !combat.slamming && !combat.down &&
+      queued(s.heavyPressedAt, now) && now >= combat.hitUntil && (!combat.actionId || combat.actionId.startsWith("air") || airChain.some((a) => a.id === combat.actionId))
+    ) {
+      const p = rb.translation();
+      const below = world.castRay(new rapier.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, undefined, undefined, rb);
+      const height = (below ? below.timeOfImpact : 60) - (PLAYER.halfHeight + PLAYER.radius);
+      if (height > 0.6) {
+        s.heavyPressedAt = -1e9;
+        const finisher = airChain[airChain.length - 1];
+        startAction(finisher, now);
+        s.fired = true; // it strikes when it lands, not in the air
+        combat.slamming = true;
+        combat.slamFromY = p.y;
+        combat.flightOn = false;
+        combat.boostUntil = 0;
+        combat.dashUntil = 0;
+      }
+    }
+    if (combat.slamming && playerState.grounded && now - combat.actionStartedAt > 60) {
+      const p = rb.translation();
+      combat.slamming = false;
+      combat.slamLandedAt = now;
+      slamImpact(now, p.x, p.y, p.z, Math.max(0, combat.slamFromY - p.y));
+    }
+
+    // --- combo cancel: the next press of a combo cuts this step's recovery short ---
+    // (after the first part of it), so a string of strikes flows into each other
+    // instead of each one playing out to its last frame before the next begins.
+    {
+      const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+      if (cur && cur.kind === "melee" && combat.phase === "recovery" && !combat.specialActive && !combat.slamming) {
+        const into = now - combat.actionStartedAt - cur.windupMs - cur.activeMs;
+        if (into >= cur.recoveryMs * CANCEL_SHARE) {
+          const chain: ChainId | null = queued(s.heavyPressedAt, now) ? "heavy" : queued(s.attackPressedAt, now) ? lightChain() : null;
+          const steps = chain ? kit.slots[chain] : undefined;
+          const state = chain ? combat.chains[chain] : undefined;
+          if (chain && steps && state && state.step >= 0 && steps[state.step]?.id === cur.id) {
+            combat.actionId = null;
+            combat.phase = "idle";
+            combat.chains[chain] = { step: state.step, endsAtMs: now }; // the next step is due now
+          }
+        }
+      }
+    }
+
+    // --- start something new ---------------------------------------------
+    if (!combat.actionId && now >= combat.rollUntil && now >= combat.hitUntil && now >= combat.parryEndsAt && !combat.slamming) {
+      if (queued(s.boltPressedAt, now) && tryChain("shot", now)) {
+        s.boltPressedAt = input.keys.has("KeyQ") ? now : -1e9; // hold Q to keep firing
+      } else if (kit.slots.special && now - s.specialPressedAt < BUFFER_MS && isReady(combat.cooldowns, kit.slots.special.id, now)) {
+        s.specialPressedAt = -1e9;
+        if (drawWater(kit.slots.special, now)) startAction(kit.slots.special, now);
+      } else if (queued(s.heavyPressedAt, now) && tryChain("heavy", now)) {
+        s.heavyPressedAt = input.heavyHeld ? now : -1e9;
+      } else if (queued(s.attackPressedAt, now) && tryChain(lightChain(), now)) {
+        s.attackPressedAt = input.attackHeld ? now : -1e9;
+      }
+    }
+
+    // --- Ember Jet: burn what it passes through (the fire itself is drawn from the limbs) ---
+    if (now < combat.dashUntil) {
+      const p = rb.translation();
+      jetDamage(now, p.x, p.y, p.z);
+      // The Ice Slide can be steered: it turns toward the keys held and where the camera looks.
+      if ((waterLook || earthLook) && evade && combat.actionId === evade.id) {
+        // Held, it keeps going (like a tank of flight fuel), easing to a cruise and draining water.
+        if (input.keys.has("KeyC") && now - combat.actionStartedAt < SLIDE_MAX_MS && (earthLook || combat.water > 0.02)) {
+          combat.dashUntil = Math.max(combat.dashUntil, now + 80);
+          combat.actionExtraMs = Math.max(0, combat.dashUntil - combat.actionStartedAt - evade.activeMs);
+          if (waterLook) combat.water = Math.max(0, combat.water - SLIDE_WATER_PER_S * dt);
+          if (now - combat.actionStartedAt > evade.activeMs * 0.6) combat.dashSpeed = Math.max(SLIDE_CRUISE, combat.dashSpeed - dt * 18);
+        }
+        evadeDirection(evade, _evadeDir);
+        const k = Math.min(1, dt * 7);
+        combat.dashDirX += (_evadeDir.x - combat.dashDirX) * k;
+        combat.dashDirY += (_evadeDir.y - combat.dashDirY) * k;
+        combat.dashDirZ += (_evadeDir.z - combat.dashDirZ) * k;
+        const n = Math.hypot(combat.dashDirX, combat.dashDirY, combat.dashDirZ) || 1;
+        combat.dashDirX /= n; combat.dashDirY /= n; combat.dashDirZ /= n;
+      }
+      // An earth bender surfs a slab of rock: it tears a furrow of broken stone behind him.
+      if (earthLook && now - s.lastFurrow > 70) {
+        s.lastFurrow = now;
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        const bx = p.x - combat.dashDirX * 0.9, bz = p.z - combat.dashDirZ * 0.9;
+        spawnStone(now, 2, bx + (Math.random() - 0.5) * 0.4, feet - 0.05, bz + (Math.random() - 0.5) * 0.4, 0.35 + Math.random() * 0.25, 0.28 + Math.random() * 0.12, 260, (Math.random() - 0.5) * 0.8);
+      }
+      // A water bender slides on ice she freezes under her feet.
+      if (waterLook) {
+        // On the ground the ice lies on it; in the air it forms under her feet, a ramp or a bridge.
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        const down = world.castRay(new rapier.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 }), 3, true, undefined, undefined, undefined, rb);
+        const groundY = down ? p.y - down.timeOfImpact : -1e9;
+        const y = feet - groundY < 0.6 ? groundY + 0.03 : feet - 0.04;
+        spawnIceTile(now, p.x, y, p.z, combat.dashDirX, combat.dashDirY, combat.dashDirZ);
+      }
+    }
+
+    // A move that ends in a landing (Falling Mountain): the quake goes off the moment he touches down.
+    if (combat.landFxId) {
+      const since = now - combat.landFxArmedAt;
+      const a = kit.abilities.get(combat.landFxId);
+      if (!a || since > 4000) {
+        combat.landFxId = null;
+      } else if (since > 250 && playerState.grounded) {
+        combat.landFxId = null;
+        const p = rb.translation();
+        if (earthLook) earthFx(a, now, p.x, p.y, p.z, { x: combat.aimDirX, z: combat.aimDirZ });
+      }
+    }
+
+    // The vortex follows her and grinds everything within reach, a few times a second.
+    if (vortex.alive) {
+      const p = rb.translation();
+      vortex.x = p.x; vortex.z = p.z; // the spout follows her across the ground
+      if (now - vortex.bornAt > VORTEX_MS) vortex.alive = false;
+      else if (now - vortex.lastTick > 300) {
+        vortex.lastTick = now;
+        for (const t of allTargets()) {
+          if (!t.isAlive()) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - p.x, c.z - p.z) > VORTEX_RADIUS + t.radius) continue;
+          if (c.y > vortex.groundY + 3.5) continue; // the column hits what is near its base
+          if (t.onHit(vortex.damage, c, { x: c.x - p.x, y: 0, z: c.z - p.z }, { heavy: false }) === false) continue;
+          gainSpecial(vortex.damage);
+          emitHit({ point: c, damage: vortex.damage, element: "water", heavy: false });
+          burst(now, c.x, c.y, c.z, false);
+        }
+      }
+    }
+
+    // The ring of water at her waist fires small blasts at what is in front of her.
+    if (waterRing.alive) {
+      if (now - waterRing.bornAt > RING_MS) waterRing.alive = false;
+      else if (now - waterRing.lastShot > RING_SHOT_MS && now - waterRing.bornAt > 250) {
+        waterRing.lastShot = now;
+        const p = rb.translation();
+        waterRing.angle += 2.4; // each blast leaves from a different point on the ring
+        const ox = p.x + Math.cos(waterRing.angle) * 0.85, oy = p.y + 0.05, oz = p.z + Math.sin(waterRing.angle) * 0.85;
+        // At the nearest target in front of her, else where she aims.
+        let best: Target | null = null;
+        let bestD = 18;
+        for (const t of allTargets()) {
+          if (!t.isAlive()) continue;
+          const c = t.center();
+          const dx = c.x - p.x, dz = c.z - p.z;
+          const d = Math.hypot(dx, dz);
+          if (d < bestD && (dx * combat.aimDirX + dz * combat.aimDirZ) / (d || 1) > 0.3) { bestD = d; best = t; }
+        }
+        if (best) {
+          const c = best.center();
+          _dir.set(c.x - ox, c.y - oy, c.z - oz).normalize();
+        } else {
+          aimPoint(_aim, _pos.set(p.x, p.y, p.z));
+          _dir.set(_aim.x - ox, _aim.y - oy, _aim.z - oz).normalize();
+        }
+        spawnProjectile(now, ox, oy, oz, _dir.x, _dir.y, _dir.z, 24, 0.2, 900, waterRing.damage, true);
+      }
+    }
+
+    // Tornadoes tear along their path and throw up whatever they catch, a few times a second.
+    for (const tw of tornadoes) {
+      if (!tw.alive || tw.owner !== fighterId) continue;
+      const age = now - tw.bornAt;
+      if (age > TORNADO_MS) { tw.alive = false; continue; }
+      tw.x += tw.dx * TORNADO_SPEED * dt;
+      tw.z += tw.dz * TORNADO_SPEED * dt;
+      if (now - tw.lastTick < 280) continue;
+      tw.lastTick = now;
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        if (Math.hypot(c.x - tw.x, c.z - tw.z) > TORNADO_RADIUS + t.radius || c.y > tw.groundY + 4) continue;
+        if (t.onHit(tw.damage, c, { x: c.x - tw.x + tw.dx, y: 1, z: c.z - tw.z + tw.dz }, { heavy: false, push: 3, lift: 7 }) === false) continue;
+        gainSpecial(tw.damage);
+        emitHit({ point: c, damage: tw.damage, element: "air", heavy: false });
+        burst(now, c.x, c.y, c.z, false);
+      }
+    }
+
+    // Waves roll forward and hit everything in their path, once each.
+    for (const w of waves) {
+      if (!w.alive || w.owner !== fighterId) continue;
+      const age = now - w.bornAt;
+      if (w.damage <= 0) { if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS + WAVE_FALL_MS) w.alive = false; continue; } // a show wave
+      if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS + WAVE_FALL_MS) { w.alive = false; continue; }
+      if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS) continue; // falling: no longer hits
+      const d = waveDistance(w, now);
+      const fx = w.x + w.dx * d, fz = w.z + w.dz * d;
+      for (const t of allTargets()) {
+        if (!t.isAlive() || w.hit.has(t.id)) continue;
+        const c = t.center();
+        const along = (c.x - fx) * w.dx + (c.z - fz) * w.dz;
+        const lat = (c.x - fx) * -w.dz + (c.z - fz) * w.dx;
+        if (Math.abs(along) > 0.9 + t.radius || Math.abs(lat) > w.width / 2 + t.radius) continue;
+        w.hit.add(t.id);
+        if (t.onHit(w.damage, c, { x: w.dx, y: 0, z: w.dz }, { heavy: true }) === false) continue;
+        gainSpecial(w.damage);
+        emitHit({ point: c, damage: w.damage, element: "water", heavy: true });
+        burst(now, c.x, c.y, c.z, true);
+        addShake(0.4);
+      }
+    }
+
+    // The water reserve refills: fast beside a pool, slowly from the flask.
+    if (waterLook && combat.water < 1) {
+      const p = rb.translation();
+      const near = nearestSource(p.x, p.z);
+      const rate = near && near.d < 3 ? REFILL_NEAR_POOL : near ? REFILL_NEAR_POOL * 0.35 : REFILL_FLASK;
+      combat.water = Math.min(1, combat.water + rate * dt);
+    }
+
+    // Flight: the jets blast the ground below him, and a boost ignites with a burst.
+    // (an air bender levitates: nothing blasts the ground under her)
+    if ((combat.flightOn && !kit.traits.levitate) || now < combat.boostUntil) {
+      const p = rb.translation();
+      const hit = world.castRay(
+        new rapier.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 }),
+        14, true, undefined, undefined, undefined, rb,
+      );
+      if (hit) {
+        const d = hit.timeOfImpact;
+        groundBlast(now, p.x, p.y - d, p.z, d < 4 ? 3 : d < 8 ? 2 : 1);
+      }
+    }
+    if (combat.boostStartedAt !== s.lastBoostFx) {
+      s.lastBoostFx = combat.boostStartedAt;
+      const p = rb.translation();
+      boostFx(now, p.x, p.y, p.z, combat.boostDirX, combat.boostDirY, combat.boostDirZ);
+      addShake(0.5);
+    }
+
+    updateProjectiles(now, dt);
+  });
+
+  return null;
+}

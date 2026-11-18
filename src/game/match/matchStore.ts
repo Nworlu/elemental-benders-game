@@ -1,0 +1,399 @@
+// The game outside the fight itself: which screen is up, what the player
+// picked (fighters, difficulty, arena), and the match: rounds, the timer,
+// knockouts and the result. React reads it with useMatch(); the fight reads
+// and advances it from inside the canvas (MatchDirector calls tickMatch).
+
+import { useSyncExternalStore } from "react";
+import { clearEffects } from "../combat/effectsState";
+import { setWaterSources } from "../combat/waterSources";
+import { resolveCharacter, setKit } from "../data/kitStore";
+import { addFighter, allFighters, createFighter, FIGHTER_HEALTH, lockInputs, resetFighter } from "../fighters/fighter";
+import type { Fighter } from "../fighters/fighter";
+import { clearPresses, humanInput, setEscapeHandler, setInputActive } from "../input/input";
+import { arenaById, faceYaw } from "../world/arenas";
+import type { ArenaId } from "../world/arenas";
+import { leaveRoom } from "../net/net";
+import type { MatchSnapshot } from "../net/net";
+import { DIFFICULTIES } from "./difficulty";
+import type { Difficulty } from "./difficulty";
+
+export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training";
+export type Phase = "intro" | "fight" | "ko" | "over";
+export type Side = "p1" | "cpu";
+
+export type Setup = { p1: string; cpu: string; difficulty: Difficulty; arena: ArenaId };
+
+export type Banner = { text: string; sub?: string; tone: "neutral" | "win" | "lose" };
+
+export type MatchState = {
+  screen: Screen;
+  setup: Setup;
+  /** Changes on every (re)start, so the scene is built fresh. */
+  matchKey: number;
+  fighterIds: readonly string[];
+  round: number;
+  wins: { p1: number; cpu: number };
+  phase: Phase;
+  /** Whole seconds left in the round. */
+  timeLeft: number;
+  banner: Banner | null;
+  result: "win" | "lose" | "draw" | null;
+  /** The game is being played (not paused). The pointer is usually locked too. */
+  locked: boolean;
+  /** What the select screen is choosing for. */
+  intent: "versus" | "training";
+  /** An online match: which side this player is. The host runs the rounds; "cpu" is the other player. */
+  online: { role: "host" | "guest" } | null;
+  error: string | null;
+};
+
+export const ROUND_SECONDS = 99;
+export const WINS_NEEDED = 2;
+const MAX_ROUNDS = 5;
+const INTRO_MS = 1500; // "Round 1" before "Fight!"
+const FIGHT_BANNER_MS = 800;
+const KO_MS = 2800;
+
+let state: MatchState = {
+  screen: "title",
+  setup: { p1: "kael", cpu: "lian", difficulty: "medium", arena: "ring" },
+  matchKey: 0,
+  fighterIds: [],
+  round: 1,
+  wins: { p1: 0, cpu: 0 },
+  phase: "intro",
+  timeLeft: ROUND_SECONDS,
+  banner: null,
+  result: null,
+  locked: false,
+  intent: "versus",
+  online: null,
+  error: null,
+};
+
+const listeners = new Set<() => void>();
+function set(patch: Partial<MatchState>): void {
+  state = { ...state, ...patch };
+  for (const l of listeners) l();
+}
+function subscribe(l: () => void): () => void {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+export function getMatch(): MatchState {
+  return state;
+}
+export function useMatch(): MatchState {
+  return useSyncExternalStore(subscribe, getMatch, getMatch);
+}
+
+// Timing inside a match runs on the game's own clock (frames), so a pause
+// (the pointer unlocked: nothing renders) stops it.
+let phaseMs = 0;
+let fightMs = 0;
+let unlockAll: (() => void)[] = [];
+/** Who took the round or match just decided (for telling the other player). */
+let lastWinner: Side | null = null;
+
+function clearFighters(): void {
+  for (const u of unlockAll) u();
+  unlockAll = [];
+}
+
+function fightersBySide(): { p1?: Fighter; cpu?: Fighter } {
+  const list = allFighters();
+  return { p1: list.find((f) => f.human), cpu: list.find((f) => !f.human) };
+}
+
+function startRound(round: number): void {
+  for (const f of allFighters()) resetFighter(f);
+  clearEffects();
+  clearPresses(humanInput);
+  lockInputs(true);
+  phaseMs = 0;
+  fightMs = 0;
+  const final = state.wins.p1 === WINS_NEEDED - 1 && state.wins.cpu === WINS_NEEDED - 1;
+  set({ round, phase: "intro", timeLeft: ROUND_SECONDS, banner: { text: final ? "Final Round" : `Round ${round}`, tone: "neutral" } });
+}
+
+export const matchActions = {
+  goTitle(): void {
+    if (state.online || state.screen === "online") leaveRoom();
+    clearFighters();
+    setInputActive(false);
+    setEscapeHandler(null);
+    lockInputs(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    set({ screen: "title", locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
+  },
+
+  goSelect(intent?: "versus" | "training"): void {
+    if (state.online) leaveRoom();
+    clearFighters();
+    setInputActive(false);
+    setEscapeHandler(null);
+    lockInputs(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    set({ screen: "select", locked: false, online: null, fighterIds: [], banner: null, result: null, ...(intent ? { intent } : {}) });
+  },
+
+  /** The online lobby: host or join a room. */
+  goOnline(error: string | null = null): void {
+    if (state.online) leaveRoom(); // leaving a match closes the connection (the other player is told)
+    clearFighters();
+    setInputActive(false);
+    setEscapeHandler(null);
+    lockInputs(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    set({ screen: "online", locked: false, online: null, fighterIds: [], banner: null, result: null, error });
+  },
+
+  /**
+   * Start an online match. Both players call this with the same arena and
+   * characters; the host starts on the near side, the guest on the far side.
+   * Here "p1" is always this player and "cpu" the other one.
+   */
+  async startOnline(role: "host" | "guest", arenaId: ArenaId, mine: string, theirs: string): Promise<void> {
+    set({ screen: "loading", error: null });
+    const [a, b] = await Promise.all([resolveCharacter(mine), resolveCharacter(theirs)]);
+    if (!a.ok || !b.ok) {
+      set({ screen: "online", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
+      return;
+    }
+    clearFighters();
+    const arena = arenaById(arenaId);
+    setWaterSources(arena.water);
+    const near = arena.spawn.p1, far = arena.spawn.cpu;
+    const myPos = role === "host" ? near : far, theirPos = role === "host" ? far : near;
+    const me = createFighter({ id: "p1", human: true, kit: a.kit, spawn: myPos, spawnYaw: faceYaw(myPos, theirPos), health: FIGHTER_HEALTH, startMeter: 0 });
+    const them = createFighter({ id: "cpu", human: false, remote: true, kit: b.kit, spawn: theirPos, spawnYaw: faceYaw(theirPos, myPos), health: FIGHTER_HEALTH, startMeter: 0 });
+    unlockAll = [addFighter(me), addFighter(them)];
+    setKit(a.kit);
+    set({
+      screen: "versus", online: { role }, matchKey: state.matchKey + 1, fighterIds: [me.id, them.id],
+      setup: { ...state.setup, p1: mine, cpu: theirs, arena: arenaId }, wins: { p1: 0, cpu: 0 }, result: null,
+    });
+    startRound(1);
+  },
+
+  /** The other player left mid-match. */
+  opponentLeft(): void {
+    if (state.screen === "versus" && state.online) matchActions.goOnline("The other player left the match.");
+  },
+
+  setSetup(patch: Partial<Setup>): void {
+    set({ setup: { ...state.setup, ...patch } });
+  },
+
+  /** The pointer lock changed: losing it (Esc) pauses; gaining it plays. */
+  setLocked(locked: boolean): void {
+    if (locked) matchActions.play();
+    else if (state.locked) matchActions.pause();
+  },
+
+  /**
+   * Play (start or resume). Asks the browser to lock the pointer to the game,
+   * but does not depend on it: if the lock is refused (Chrome refuses one
+   * asked for right after Esc, for instance), the game plays with the cursor
+   * showing, and Esc still pauses.
+   */
+  play(): void {
+    setInputActive(true);
+    setEscapeHandler(() => matchActions.pause());
+    if (!state.locked) set({ locked: true });
+    if (!document.pointerLockElement) {
+      const target = document.querySelector("#game-canvas canvas") ?? document.getElementById("game-canvas");
+      try {
+        const r = (target as HTMLElement | null)?.requestPointerLock() as unknown as Promise<void> | undefined;
+        r?.catch?.(() => {}); // refused: play on without it
+      } catch {
+        // refused: play on without it
+      }
+    }
+  },
+
+  /** Pause: the fight holds still and the pause menu shows. */
+  pause(): void {
+    setInputActive(false);
+    if (state.locked) set({ locked: false });
+    if (document.pointerLockElement) document.exitPointerLock();
+  },
+
+  /** Player 1 against the CPU, best of three rounds. */
+  async startVersus(): Promise<void> {
+    const { setup } = state;
+    set({ screen: "loading", error: null });
+    const [a, b] = await Promise.all([resolveCharacter(setup.p1), resolveCharacter(setup.cpu)]);
+    if (!a.ok || !b.ok) {
+      set({ screen: "select", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
+      return;
+    }
+    clearFighters();
+    const arena = arenaById(setup.arena);
+    setWaterSources(arena.water);
+    const profile = DIFFICULTIES[setup.difficulty];
+    const p1 = createFighter({ id: "p1", human: true, kit: a.kit, spawn: arena.spawn.p1, spawnYaw: faceYaw(arena.spawn.p1, arena.spawn.cpu), health: FIGHTER_HEALTH, startMeter: 0 });
+    const cpu = createFighter({ id: "cpu", human: false, kit: b.kit, spawn: arena.spawn.cpu, spawnYaw: faceYaw(arena.spawn.cpu, arena.spawn.p1), damageMul: profile.damageMul, health: profile.health, startMeter: 0 });
+    unlockAll = [addFighter(p1), addFighter(cpu)];
+    setKit(a.kit);
+    set({ screen: "versus", matchKey: state.matchKey + 1, fighterIds: [p1.id, cpu.id], wins: { p1: 0, cpu: 0 }, result: null });
+    startRound(1);
+  },
+
+  /** Free practice against straw dummies in the chosen arena. */
+  async startTraining(): Promise<void> {
+    const { setup } = state;
+    set({ screen: "loading", error: null });
+    const a = await resolveCharacter(setup.p1);
+    if (!a.ok) {
+      set({ screen: "select", error: a.errors.join("; ") });
+      return;
+    }
+    clearFighters();
+    const arena = arenaById(setup.arena);
+    setWaterSources(arena.water);
+    const p1 = createFighter({ id: "p1", human: true, kit: a.kit, spawn: arena.spawn.p1, spawnYaw: faceYaw(arena.spawn.p1, [0, 0, 0]) });
+    unlockAll = [addFighter(p1)];
+    setKit(a.kit);
+    clearEffects();
+    lockInputs(false);
+    resetFighter(p1);
+    set({ screen: "training", matchKey: state.matchKey + 1, fighterIds: [p1.id], banner: null, result: null });
+  },
+
+  /** Same fighters, same arena, from round one. */
+  rematch(): void {
+    if (state.screen !== "versus" || state.online?.role === "guest") return; // online, the host starts rematches
+    set({ wins: { p1: 0, cpu: 0 }, result: null });
+    startRound(1);
+  },
+};
+
+/** Advance the match (called every frame from inside the canvas). */
+export function tickMatch(dtSec: number): void {
+  if (state.screen !== "versus") return;
+  // Online, the host runs the rounds and the guest follows (applyHostSnapshot).
+  if (state.online?.role === "guest") return;
+  // Paused (or not started yet): the round does not move on, even if a frame is drawn. (Online never pauses.)
+  if (!state.online && !state.locked && state.phase !== "over") return;
+  const { p1, cpu } = fightersBySide();
+  if (!p1 || !cpu || !p1.body.current || !cpu.body.current) return; // still loading
+  const dt = Math.min(dtSec, 0.1) * 1000;
+  phaseMs += dt;
+
+  switch (state.phase) {
+    case "intro":
+      if (phaseMs >= INTRO_MS) {
+        clearPresses(humanInput);
+        lockInputs(false);
+        phaseMs = 0;
+        set({ phase: "fight", banner: { text: "Fight!", tone: "neutral" } });
+      }
+      break;
+
+    case "fight": {
+      fightMs += dt;
+      if (state.banner && phaseMs > FIGHT_BANNER_MS) set({ banner: null });
+      const left = Math.max(0, Math.ceil(ROUND_SECONDS - fightMs / 1000));
+      if (left !== state.timeLeft) set({ timeLeft: left });
+      const p1Down = p1.combat.down;
+      const cpuDown = cpu.combat.down;
+      if (p1Down || cpuDown || left === 0) {
+        let winner: Side | null;
+        if (p1Down || cpuDown) winner = p1Down && cpuDown ? null : p1Down ? "cpu" : "p1";
+        else {
+          const a = p1.health.current / p1.health.max;
+          const b = cpu.health.current / cpu.health.max;
+          winner = Math.abs(a - b) < 0.001 ? null : a > b ? "p1" : "cpu";
+        }
+        const wins = { ...state.wins };
+        if (winner) wins[winner]++;
+        lastWinner = winner;
+        lockInputs(true);
+        phaseMs = 0;
+        const text = left === 0 && !p1Down && !cpuDown ? "Time" : p1Down && cpuDown ? "Double K.O." : "K.O.";
+        const sub = winner === "p1" ? "Round to you" : winner === "cpu" ? (state.online ? "Round to your opponent" : "Round to the CPU") : "No winner";
+        set({ phase: "ko", wins, banner: { text, sub, tone: winner === "p1" ? "win" : winner === "cpu" ? "lose" : "neutral" } });
+      }
+      break;
+    }
+
+    case "ko":
+      if (phaseMs >= KO_MS) {
+        const { wins, round } = state;
+        if (wins.p1 >= WINS_NEEDED || wins.cpu >= WINS_NEEDED || round >= MAX_ROUNDS) {
+          const result = wins.p1 > wins.cpu ? "win" : wins.cpu > wins.p1 ? "lose" : "draw";
+          lastWinner = result === "win" ? "p1" : result === "lose" ? "cpu" : null;
+          if (document.pointerLockElement) document.exitPointerLock();
+          setInputActive(false);
+          set({
+            locked: false,
+            phase: "over",
+            result,
+            banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" },
+          });
+        } else {
+          startRound(round + 1);
+        }
+      }
+      break;
+
+    case "over":
+      break;
+  }
+}
+
+/** The host's view of the match, to send to the guest (wins as host/guest). */
+export function hostSnapshot(): MatchSnapshot {
+  const side = (w: Side | null) => (w === "p1" ? "host" : w === "cpu" ? "guest" : "none");
+  return {
+    phase: state.phase,
+    round: state.round,
+    wins: { host: state.wins.p1, guest: state.wins.cpu },
+    timeLeft: state.timeLeft,
+    winner: state.phase === "ko" || state.phase === "over" ? side(lastWinner) : null,
+    text: state.banner?.text ?? null,
+  };
+}
+
+/** The guest follows the host's match: rounds, the clock, knockouts and the result. */
+export function applyHostSnapshot(m: MatchSnapshot): void {
+  if (state.screen !== "versus" || state.online?.role !== "guest") return;
+  const wins = { p1: m.wins.guest, cpu: m.wins.host };
+  const mine = m.winner === "guest", theirs = m.winner === "host";
+  if (m.phase === "intro" && (state.phase !== "intro" || m.round !== state.round)) {
+    // A new round (or a rematch): back to the start positions.
+    set({ wins, result: null });
+    startRound(m.round);
+    return;
+  }
+  if (m.phase === "fight" && state.phase === "intro") {
+    clearPresses(humanInput);
+    lockInputs(false);
+    set({ phase: "fight", banner: { text: "Fight!", tone: "neutral" }, timeLeft: m.timeLeft });
+    setTimeout(() => { if (getMatch().phase === "fight") set({ banner: null }); }, FIGHT_BANNER_MS);
+    return;
+  }
+  if (m.phase === "fight") {
+    if (m.timeLeft !== state.timeLeft) set({ timeLeft: m.timeLeft });
+    return;
+  }
+  if (m.phase === "ko" && state.phase !== "ko") {
+    lockInputs(true);
+    set({
+      phase: "ko", wins,
+      banner: { text: m.text ?? "K.O.", sub: mine ? "Round to you" : theirs ? "Round to your opponent" : "No winner", tone: mine ? "win" : theirs ? "lose" : "neutral" },
+    });
+    return;
+  }
+  if (m.phase === "over" && state.phase !== "over") {
+    const result = mine ? "win" : theirs ? "lose" : "draw";
+    if (document.pointerLockElement) document.exitPointerLock();
+    setInputActive(false);
+    set({ locked: false, phase: "over", wins, result, banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" } });
+  }
+}
+
+export { subscribe as subscribeMatch };

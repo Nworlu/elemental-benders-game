@@ -1,0 +1,113 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useFrame } from "@react-three/fiber";
+import { Html } from "@react-three/drei";
+import { CapsuleCollider, RigidBody } from "@react-three/rapier";
+import * as THREE from "three";
+import { applyDamage, createHealth, isDefeated } from "../core/health";
+import type { Health } from "../core/health";
+import { registerTarget } from "../combat/targets";
+
+const MAX_HEALTH = 60;
+const RESPAWN_MS = 3000;
+const BAR_VISIBLE_MS = 3500;
+
+type Props = { id: string; position: [number, number, number] };
+
+// A straw dummy: takes hits, wobbles, topples when defeated, stands back up.
+export function TrainingDummy({ id, position }: Props) {
+  const root = useRef<THREE.Group>(null);
+  const material = useRef<THREE.MeshStandardMaterial>(null);
+  const [health, setHealth] = useState<Health>(() => createHealth(MAX_HEALTH));
+  const [barVisible, setBarVisible] = useState(false);
+  const barTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const live = useRef({
+    health: createHealth(MAX_HEALTH) as Health,
+    wobble: 0, // 0..1, decays
+    flash: 0, // 0..1, decays
+    dirX: 0, dirZ: 1,
+    defeatedAt: 0,
+    fall: 0, // 0 upright .. 1 toppled
+  });
+
+  useEffect(() => {
+    const [x, y, z] = position;
+    const unregister = registerTarget({
+      id,
+      center: () => ({ x, y: y + 1.1, z }),
+      radius: 0.6,
+      isAlive: () => !isDefeated(live.current.health),
+      onHit: (damage, _point, from) => {
+        const l = live.current;
+        l.health = applyDamage(l.health, damage);
+        l.wobble = 1; l.flash = 1;
+        const len = Math.hypot(from.x, from.z) || 1;
+        l.dirX = from.x / len; l.dirZ = from.z / len;
+        if (isDefeated(l.health) && l.defeatedAt === 0) l.defeatedAt = performance.now();
+        setHealth(l.health);
+        setBarVisible(true);
+        if (barTimer.current) clearTimeout(barTimer.current);
+        barTimer.current = setTimeout(() => setBarVisible(false), BAR_VISIBLE_MS);
+      },
+    });
+    return () => {
+      unregister();
+      if (barTimer.current) clearTimeout(barTimer.current);
+    };
+  }, [id, position]);
+
+  useFrame((state, delta) => {
+    const l = live.current;
+    const g = root.current;
+    if (!g) return;
+    const now = performance.now();
+    l.wobble = Math.max(0, l.wobble - delta * 2.2);
+    l.flash = Math.max(0, l.flash - delta * 5);
+
+    if (l.defeatedAt && now - l.defeatedAt > RESPAWN_MS) {
+      l.health = createHealth(MAX_HEALTH); l.defeatedAt = 0; setHealth(l.health);
+    }
+    const targetFall = l.defeatedAt ? 1 : 0;
+    l.fall += (targetFall - l.fall) * Math.min(1, delta * (targetFall ? 7 : 4));
+
+    // Wobble away from the hit, topple along the hit direction.
+    const wob = Math.sin(state.clock.elapsedTime * 28) * l.wobble * 0.16;
+    const tilt = wob + l.fall * (Math.PI / 2 - 0.05);
+    g.rotation.set(l.dirZ * tilt, 0, -l.dirX * tilt);
+
+    if (material.current) material.current.emissiveIntensity = l.flash * 1.4;
+  });
+
+  const showBar = barVisible && !isDefeated(health);
+
+  return (
+    <RigidBody type="fixed" colliders={false} position={position}>
+      <CapsuleCollider args={[0.55, 0.4]} position={[0, 0.95, 0]} />
+      {/* Pivot at the feet so toppling looks right. */}
+      <group ref={root}>
+        <mesh position={[0, 0.25, 0]} castShadow>
+          <cylinderGeometry args={[0.08, 0.1, 0.5, 8]} />
+          <meshStandardMaterial color="#6b4a2b" />
+        </mesh>
+        <mesh position={[0, 0.95, 0]} castShadow>
+          <cylinderGeometry args={[0.3, 0.34, 0.95, 12]} />
+          <meshStandardMaterial ref={material} color="#c9a45c" emissive="#ff6a1a" emissiveIntensity={0} />
+        </mesh>
+        <mesh position={[0, 1.7, 0]} castShadow>
+          <sphereGeometry args={[0.22, 12, 10]} />
+          <meshStandardMaterial color="#d8b872" />
+        </mesh>
+        <mesh position={[0, 1.2, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.07, 0.07, 1.1, 8]} />
+          <meshStandardMaterial color="#6b4a2b" />
+        </mesh>
+        {showBar && (
+          <Html position={[0, 2.2, 0]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
+            <div className="dummy-bar"><div style={{ width: `${(health.current / health.max) * 100}%` }} /></div>
+          </Html>
+        )}
+      </group>
+    </RigidBody>
+  );
+}

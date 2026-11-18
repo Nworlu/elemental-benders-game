@@ -1,0 +1,69 @@
+"use client";
+
+import { useState } from "react";
+import { matchActions } from "@/game/match/matchStore";
+import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
+import { Controls } from "./Controls";
+
+/** The first screen: the four fighters, the title, and where to go. */
+export function TitleScreen() {
+  const [showControls, setShowControls] = useState(false);
+  return (
+    <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] text-white">
+      {/* The four benders, side by side, each washed in their element's colour. */}
+      <div className="absolute inset-y-0 right-0 flex w-[62%] max-md:w-full max-md:opacity-40">
+        {ROSTER.map((r, i) => (
+          <div key={r.id} className="relative h-full flex-1 overflow-hidden" style={{ animationDelay: `${i * 90}ms` }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={r.portrait} alt="" className="drift absolute inset-0 h-full w-full object-cover object-top" style={{ animationDelay: `${-i * 4}s` }} />
+            <div className="absolute inset-0 mix-blend-multiply" style={{ background: `linear-gradient(180deg, transparent 30%, ${ELEMENT_COLOUR[r.element]} 140%)` }} />
+            <div className="absolute inset-x-0 bottom-6 text-center font-display text-sm tracking-[0.35em] text-white/80 uppercase">{r.element}</div>
+          </div>
+        ))}
+      </div>
+      <div className="absolute inset-0 bg-[linear-gradient(90deg,#0b0d12_0%,#0b0d12_34%,rgba(11,13,18,0.55)_46%,rgba(11,13,18,0.05)_62%,rgba(11,13,18,0.3)_100%)] max-md:bg-[#0b0d12]/70" />
+
+      <div className="relative flex h-full max-w-xl flex-col justify-center gap-10 px-[7vw] max-md:px-6">
+        <div className="fade-up">
+          <p className="text-xs tracking-[0.4em] text-[#e3c27a] uppercase">Fire · Water · Earth · Air</p>
+          <h1 className="mt-4 font-display text-6xl leading-[0.95] font-bold tracking-wide max-md:text-5xl">
+            Elemental
+            <br />
+            Benders
+          </h1>
+          <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/65">
+            Four martial arts, four elements. Draw water from the pools, tear stone out of the ground, throw fire, and fight.
+          </p>
+        </div>
+
+        <nav className="fade-up flex flex-col items-start gap-2" style={{ animationDelay: "120ms" }}>
+          <MenuButton primary onClick={() => matchActions.goSelect("versus")} label="Versus CPU" hint="Pick fighters, a difficulty and an arena" />
+          <MenuButton onClick={() => matchActions.goOnline()} label="Play Online" hint="Fight a friend with a room code" />
+          <MenuButton onClick={() => matchActions.goSelect("training")} label="Training" hint="Practise your moves on straw dummies" />
+          <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
+        </nav>
+
+        {showControls && (
+          <div className="fade-up max-w-md rounded-sm border border-white/10 bg-black/40 p-5 backdrop-blur">
+            <Controls />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MenuButton({ label, hint, onClick, primary }: { label: string; hint: string; onClick: () => void; primary?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group flex w-96 items-baseline justify-between gap-4 border-l-2 px-5 py-3 text-left transition-colors max-md:w-full ${
+        primary ? "border-[#e3c27a] bg-[#e3c27a]/10 hover:bg-[#e3c27a]/20" : "border-white/15 hover:border-white/60 hover:bg-white/5"
+      }`}
+    >
+      <span className={`font-display text-xl tracking-wide whitespace-nowrap ${primary ? "text-[#f1d89a]" : "text-white"}`}>{label}</span>
+      <span className="text-right text-[11px] text-white/45 transition-colors group-hover:text-white/70">{hint}</span>
+    </button>
+  );
+}
