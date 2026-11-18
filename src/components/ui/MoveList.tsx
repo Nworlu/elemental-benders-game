@@ -38,9 +38,9 @@ export function moveRows(kit: Kit): { title: string; rows: Row[] }[] {
 
   const movement: Row[] = [];
   const t = kit.traits;
-  if (t.levitate) movement.push({ input: "Jump twice, hold Space", label: "Flight", moves: ["Levitate on the wind", "Double-tap Space to let go"] });
-  else if (t.flight) movement.push({ input: "Space in the air, hold", label: "Flight", moves: ["Fire jets", "Double-tap a direction to boost"] });
-  if (t.doubleJump) movement.push({ input: "Space in the air", label: "Double jump", moves: ["A burst of wind"] });
+  movement.push({ input: "Double-tap Space", label: "Front flip", moves: [kit.element === "air" ? "Off a burst of wind (higher)" : kit.element === "fire" ? "Off a burst of fire" : kit.element === "water" ? "Off a splash of water" : "Off a kick of dust"] });
+  if (t.levitate) movement.push({ input: "Flip, then hold Space", label: "Flight", moves: ["Levitate on the wind", "Double-tap Space to let go"] });
+  else if (t.flight) movement.push({ input: "Flip, then hold Space", label: "Flight", moves: ["Rocket off on fire jets", "Double-tap a direction to boost"] });
   if (t.glide || kit.element === "fire") movement.push({ input: "Hold Space while falling", label: "Slow fall", moves: [kit.element === "fire" ? "Fire blasted down from the hands" : "Air blown down from the hands"] });
   if (kit.footwork) movement.push({ input: "Locked on (F)", label: "Footwork", moves: ["Steps and circles facing the target"] });
   if (kit.element === "water") movement.push({ input: "Near a pool", label: "Water", moves: ["Draws water for every move; refills fast by a pool"] });
