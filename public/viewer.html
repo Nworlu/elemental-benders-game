@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tai Chi clip viewer</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1318; --panel:#171d25; --line:#2a3340; --text:#e6edf5; --dim:#8a97a8; --acc:#4aa8ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, sans-serif; }
+  #app { display:grid; grid-template-columns: 1fr 340px; height:100%; }
+  #view { position:relative; min-width:0; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:absolute; left:12px; top:12px; background:#0009; padding:6px 10px; border-radius:6px; font-variant-numeric: tabular-nums; }
+  aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:14px; }
+  h1 { font-size:14px; margin:0 0 10px; }
+  .row { display:flex; gap:8px; align-items:center; margin:8px 0; }
+  .row label { color:var(--dim); width:56px; }
+  input[type=range] { flex:1; accent-color:var(--acc); }
+  button { background:#222b36; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--acc); }
+  button.on { background:var(--acc); color:#04121f; border-color:var(--acc); }
+  .moves { margin-top:12px; display:grid; gap:6px; }
+  .move { display:grid; grid-template-columns: 1fr auto; gap:2px 8px; padding:7px 9px; background:#1d2530; border:1px solid var(--line); border-radius:6px; cursor:pointer; text-align:left; }
+  .move.on { border-color:var(--acc); }
+  .move b { font-weight:600; }
+  .move small { color:var(--dim); grid-column:1 / -1; font-variant-numeric: tabular-nums; }
+  .sec { color:var(--dim); margin:14px 0 4px; text-transform:uppercase; letter-spacing:.06em; font-size:11px; }
+  #msg { color:var(--dim); margin-top:8px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="view"><canvas id="c"></canvas><div id="hud">loading…</div></div>
+  <aside>
+    <h1>Tai Chi clip on Lian</h1>
+    <div class="row"><button id="play" class="on">Pause</button><button id="rest">Restart</button><button id="mode">Mode: natural speed</button></div>
+    <div class="row"><label>Time</label><input id="time" type="range" min="0" max="32" step="0.01" value="0"></div>
+    <div class="row"><label>Speed</label><input id="speed" type="range" min="0.1" max="3" step="0.05" value="1"><span id="speedv">1.0×</span></div>
+    <div id="msg">Drag to orbit, scroll to zoom. Click a move to loop its cut (start → end).
+      "Game speed" plays it as the game does (cut length ÷ wind-up).</div>
+    <div class="sec">Moves (as set in the game)</div>
+    <div class="moves" id="moves"></div>
+  </aside>
+</div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
+import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// Keep this table in step with src/game/data/waterStyle.ts (start, peak, end in seconds; windup in ms).
+const MOVES = [
+  ["Water Palm", 30.0, 30.4, 30.85, 300], ["Return Palm", 31.0, 31.4, 31.9, 320],
+  ["Pushing Tide", 18.9, 19.6, 20.4, 500], ["Crashing Wave", 28.9, 29.7, 30.3, 550],
+  ["Cloud Sweep", 22.8, 23.6, 24.6, 560], ["Rolling Push", 18.9, 19.6, 20.4, 500],
+  ["Great Tide (wave)", 14.4, 15.6, 16.6, 800], ["Water Whip", 30.0, 30.4, 30.85, 280],
+  ["Great Wave", 14.6, 15.6, 16.5, 700], ["Rising Tide", 6.4, 7.6, 8.6, 800],
+  ["Flowing Step", 13.0, 14.2, 15.2, 300], ["Tide Strike", 30.0, 30.4, 30.85, 260],
+];
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a2230);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 6, 4); scene.add(sun);
+scene.add(new THREE.GridHelper(8, 16, 0x445566, 0x2a3340));
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+camera.position.set(0, 1.5, 4.2);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 0.95, 0);
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const loader = new FBXLoader();
+const load = (u) => new Promise((ok, no) => loader.load(u, ok, undefined, no));
+const [lian, tai] = await Promise.all([load("/models/lian/lian.fbx"), load("/animations/water/taichi.fbx")]);
+
+// Retarget the clip onto her exactly as the game does (src/game/animation/retarget.ts):
+//   lianWorld(t) = clipWorld(t) * clipRestWorld^-1 * lianRestWorld
+// because the clip was made for Mixamo's default character, whose bones rest at
+// slightly different orientations. Playing the raw rotations folds her in half.
+const HIPS = "mixamorigHips", PREFIX = "mixamorig";
+const find = (root, n) => { const o = root.getObjectByName(n); if (!o) throw new Error("no bone " + n); return o; };
+const skelHeight = (root) => { root.updateMatrixWorld(true);
+  const y = (n) => new THREE.Vector3().setFromMatrixPosition(find(root, n).matrixWorld).y;
+  return y("mixamorigHead") - Math.min(y("mixamorigLeftFoot"), y("mixamorigRightFoot")); };
+
+function bake(character, loadedOriginal) {
+  const ref = SkeletonUtils.clone(character); ref.updateMatrixWorld(true);
+  const lianH = skelHeight(ref);
+  const depth = (o) => { let d = 0; for (let p = o.parent; p; p = p.parent) d++; return d; };
+  const mapped = []; ref.traverse((o) => { if (o.name.startsWith(PREFIX)) mapped.push(o.name); });
+  mapped.sort((x, y) => depth(find(ref, x)) - depth(find(ref, y)));
+  const refWorld = new Map(); ref.traverse((o) => refWorld.set(o.name, o.getWorldQuaternion(new THREE.Quaternion())));
+  const hipsRest = find(ref, HIPS).position.clone();
+
+  const source = loadedOriginal.animations[0];
+  const loaded = SkeletonUtils.clone(loadedOriginal); loaded.updateMatrixWorld(true);
+  const heightScale = lianH / skelHeight(loaded);
+  const srcBones = new Map(), srcRestInv = new Map();
+  for (const n of mapped) { const o = loaded.getObjectByName(n); if (!o) continue; srcBones.set(n, o); srcRestInv.set(n, o.getWorldQuaternion(new THREE.Quaternion()).invert()); }
+  const srcHips = find(loaded, HIPS);
+  const mx = new THREE.AnimationMixer(loaded); mx.clipAction(source).play();
+
+  const duration = source.duration, FPS = 30;
+  const frames = Math.ceil(duration * FPS) + 1;
+  const times = new Float32Array(frames);
+  const rot = new Map(mapped.map((n) => [n, new Float32Array(frames * 4)]));
+  const hipPos = new Float32Array(frames * 3);
+  const animWorld = new Map(), local = new THREE.Quaternion(), hp = new THREE.Vector3();
+  for (let f = 0; f < frames; f++) {
+    const t = (f / (frames - 1)) * duration; times[f] = t;
+    mx.setTime(t); loaded.updateMatrixWorld(true); animWorld.clear();
+    for (const n of mapped) {
+      const src = srcBones.get(n);
+      const parentName = find(ref, n).parent.name;
+      const parentWorld = animWorld.get(parentName) ?? refWorld.get(parentName) ?? new THREE.Quaternion();
+      const world = src ? src.getWorldQuaternion(new THREE.Quaternion()).multiply(srcRestInv.get(n)).multiply(refWorld.get(n)) : refWorld.get(n).clone();
+      animWorld.set(n, world);
+      local.copy(parentWorld).invert().multiply(world).toArray(rot.get(n), f * 4);
+    }
+    hp.setFromMatrixPosition(srcHips.matrixWorld);
+    hp.set(hipsRest.x, hp.y * heightScale, hipsRest.z).toArray(hipPos, f * 3);
+  }
+  const tracks = mapped.map((n) => new THREE.QuaternionKeyframeTrack(n + ".quaternion", times, rot.get(n)));
+  tracks.push(new THREE.VectorKeyframeTrack(HIPS + ".position", times, hipPos));
+  return new THREE.AnimationClip("taichi", duration, tracks);
+}
+
+const clip = bake(lian, tai);
+const duration = clip.duration;
+$("time").max = duration.toFixed(2);
+
+// Size her to a person and stand her on the grid, from her pose at the start.
+const mixer = new THREE.AnimationMixer(lian);
+const action = mixer.clipAction(clip); action.play(); action.paused = true;
+action.time = 0; mixer.update(0); lian.updateMatrixWorld(true);
+const box = new THREE.Box3().setFromObject(lian, true);
+const k = 1.75 / (box.max.y - box.min.y);
+lian.scale.multiplyScalar(k);
+lian.position.y = -box.min.y * k;
+scene.add(lian);
+
+let playing = true, speed = 1, loop = null, gameSpeed = false, t = 0;
+const setT = (v) => { t = v; action.time = t; mixer.update(0); };
+
+function select(i) {
+  loop = i === null ? null : { i, a: MOVES[i][1], p: MOVES[i][2], b: MOVES[i][3], ws: MOVES[i][4] };
+  [...document.querySelectorAll(".move")].forEach((e, n) => e.classList.toggle("on", n === i));
+  if (loop) { setT(loop.a); playing = true; $("play").textContent = "Pause"; $("play").classList.add("on"); }
+}
+MOVES.forEach((m, i) => {
+  const e = document.createElement("div"); e.className = "move";
+  const ts = ((m[2] - m[1]) / (m[4] / 1000)).toFixed(2);
+  e.innerHTML = `<b>${m[0]}</b><span>${ts}× in game</span><small>start ${m[1]}s · strike ${m[2]}s · end ${m[3]}s · wind-up ${m[4]} ms</small>`;
+  e.onclick = () => select(i);
+  $("moves").append(e);
+});
+
+window.__viewer = { lian, setT, THREE, renderer, scene, camera, controls };
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; $("play").classList.toggle("on", playing); };
+$("rest").onclick = () => { select(null); setT(0); };
+$("mode").onclick = () => { gameSpeed = !gameSpeed; $("mode").textContent = gameSpeed ? "Mode: game speed" : "Mode: natural speed"; };
+$("time").oninput = (e) => { select(null); setT(parseFloat(e.target.value)); };
+$("speed").oninput = (e) => { speed = parseFloat(e.target.value); $("speedv").textContent = speed.toFixed(1) + "×"; };
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (playing) {
+    let s = speed;
+    if (loop && gameSpeed) s *= (loop.p - loop.a) / (loop.ws / 1000);
+    t += dt * s;
+    if (loop) { if (t > loop.b) t = loop.a; }
+    else if (t > duration) t = 0;
+    action.time = t;
+  }
+  mixer.update(0);
+  $("time").value = t;
+  $("hud").textContent = `t = ${t.toFixed(2)} s` + (loop ? `   ${MOVES[loop.i][0]}  (strike at ${loop.p}s)` : "");
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

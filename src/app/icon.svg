@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Elemental Benders">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6e2a8"/>
+      <stop offset="0.5" stop-color="#d9a648"/>
+      <stop offset="1" stop-color="#8f6420"/>
+    </linearGradient>
+  </defs>
+  <!-- The frame: a diamond, gold on deep navy. -->
+  <path d="M60 3 L117 60 L60 117 L3 60 Z" fill="#0f1522" stroke="url(#gold)" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M60 11 L109 60 L60 109 L11 60 Z" fill="none" stroke="#d9a648" stroke-opacity="0.35" stroke-width="1"/>
+  <!-- Four arms, one per element, each cut into a light and a dark facet. -->
+  <!-- fire (up) -->
+  <path d="M60 17 L52.5 52.5 L60 60 Z" fill="#f08a4b"/>
+  <path d="M60 17 L67.5 52.5 L60 60 Z" fill="#b8381f"/>
+  <!-- water (right) -->
+  <path d="M103 60 L67.5 52.5 L60 60 Z" fill="#6cb4ec"/>
+  <path d="M103 60 L67.5 67.5 L60 60 Z" fill="#225f9c"/>
+  <!-- earth (down) -->
+  <path d="M60 103 L67.5 67.5 L60 60 Z" fill="#4f7a31"/>
+  <path d="M60 103 L52.5 67.5 L60 60 Z" fill="#8fbc5f"/>
+  <!-- air (left) -->
+  <path d="M17 60 L52.5 67.5 L60 60 Z" fill="#9aa9b1"/>
+  <path d="M17 60 L52.5 52.5 L60 60 Z" fill="#e8eef1"/>
+  <!-- The centre: where the four meet. -->
+  <path d="M60 49 L71 60 L60 71 L49 60 Z" fill="url(#gold)" stroke="#0f1522" stroke-width="1.5"/>
+  <path d="M60 55 L65 60 L60 65 L55 60 Z" fill="#0f1522"/>
+</svg>

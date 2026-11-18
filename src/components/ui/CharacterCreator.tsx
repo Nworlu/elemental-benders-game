@@ -1,0 +1,425 @@
+"use client";
+
+import { useCallback, useMemo, useState } from "react";
+import type { Element, MeleeAbility } from "@/game/core/abilities";
+import { CLOTH_COLOURS, HAIR_COLOURS, SKIN_TONES, BODIES, RIGGED_BODIES } from "@/game/custom/bodies";
+import {
+  BODY_IDS, CHAIN_LENGTH, COMBO_NAME_MAX, GEAR, NAME_MAX, STATS, STAT_MAX, chainsOf, customPool, generateStyle, newCustom, pointsLeft,
+} from "@/game/custom/customCharacter";
+import type { BodyId, CustomChain, CustomCharacter, Look, Stat } from "@/game/custom/customCharacter";
+import { getCustomFighter } from "@/game/custom/customRegistry";
+import { deleteFighter, saveFighter } from "@/game/custom/customSaves";
+import { ELEMENT_DEFAULT_STYLE, STYLES } from "@/game/data/styles";
+import { matchActions, useMatch } from "@/game/match/matchStore";
+import { ELEMENT_COLOUR } from "@/game/match/roster";
+import { FighterPreview } from "./FighterPreview";
+import type { ComboDemo } from "./FighterPreview";
+
+type Tab = "look" | "element" | "combos" | "stats";
+
+const BODY_LABEL: Record<BodyId, string> = {
+  "lean-m": "Lean · masculine", "strong-m": "Strong · masculine", "lean-f": "Lean · feminine", "strong-f": "Strong · feminine",
+};
+const CHAIN_LABEL: Record<CustomChain, { input: string; label: string }> = {
+  light: { input: "Left click", label: "Combo" },
+  heavy: { input: "Right click", label: "Heavy" },
+  forward: { input: "W + Left click", label: "Advancing" },
+  back: { input: "S + Left click", label: "Retreating" },
+  side: { input: "D + Left click", label: "Moving right" },
+  sideLeft: { input: "A + Left click", label: "Moving left" },
+};
+const STAT_LABEL: Record<Stat, { name: string; what: string }> = {
+  power: { name: "Power", what: "How hard every move hits" },
+  speed: { name: "Speed", what: "How fast every move comes out" },
+  reach: { name: "Reach", what: "How far strikes and shots carry" },
+};
+const ELEMENTS: readonly Element[] = ["fire", "water", "earth", "air"];
+const styleFor = (e: Element) => STYLES[ELEMENT_DEFAULT_STYLE[e]!];
+
+/** Make a fighter of your own, or change one: body, colours, gear, element, combos and stats. */
+export function CharacterCreator() {
+  const { editing } = useMatch();
+  const [draft, setDraft] = useState<CustomCharacter>(() => {
+    const existing = editing ? getCustomFighter(editing) : undefined;
+    if (existing) return structuredClone(existing);
+    const fresh = newCustom("fire", styleFor("fire"), STYLES); // a style of its own, not a hero's
+    return { ...fresh, look: { ...fresh.look, skin: BODIES[fresh.look.body].skin } }; // the body's own skin to start
+  });
+  const [tab, setTab] = useState<Tab>("look");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const style = STYLES[draft.style];
+  const pool = useMemo(() => customPool(draft.element, STYLES), [draft.element]);
+  const [reroll, setReroll] = useState(0);
+  /** The combo being shown on the fighter, and which of its moves is playing. */
+  const [demo, setDemo] = useState<(ComboDemo & { chain: CustomChain }) | null>(null);
+  const [demoStep, setDemoStep] = useState(-1);
+  const onStep = useCallback((i: number) => {
+    setDemoStep(i);
+    if (i < 0) setDemo(null);
+  }, []);
+  const showCombo = (chain: CustomChain) => {
+    const byId = new Map(pool.map((m) => [m.id, m]));
+    const moves = (draft.chains[chain] ?? []).flatMap((id) => byId.get(id) ?? []);
+    setDemo({ chain, moves, seq: Date.now() });
+  };
+  const newStyle = () => {
+    const next = reroll + 1;
+    setReroll(next);
+    const g = generateStyle(draft.id, draft.element, styleFor(draft.element), STYLES, next);
+    setDraft((d) => ({ ...d, chains: g.chains, comboNames: g.comboNames }));
+  };
+
+  const patchLook = (p: Partial<Look>) => setDraft((d) => ({ ...d, look: { ...d.look, ...p } }));
+  const setElement = (e: Element) => {
+    if (e === draft.element) return;
+    // A new element brings its own martial art and a fresh style of moves in it.
+    const g = generateStyle(draft.id, e, styleFor(e), STYLES, reroll);
+    setDraft((d) => ({ ...d, element: e, style: styleFor(e).id, chains: g.chains, comboNames: g.comboNames }));
+  };
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await saveFighter(draft);
+      if (r.ok) matchActions.leaveCreator(r.fighter.id);
+      else setError(r.errors.join(" "));
+    } catch {
+      setError("Could not save. Check the connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!editing || !window.confirm(`Delete ${draft.name}? This cannot be undone.`)) return;
+    await deleteFighter(editing);
+    matchActions.leaveCreator();
+  };
+
+  return (
+    <div className="absolute inset-0 grid grid-cols-[minmax(0,1fr)_minmax(0,30rem)] bg-[#0b0d12] text-white max-lg:grid-cols-1 max-lg:grid-rows-[45vh_1fr]">
+      <div className="relative min-h-0">
+        <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} demo={demo} onStep={onStep} />
+        {demo && (
+          <div className="pointer-events-none absolute inset-x-0 top-16 text-center">
+            <p className="font-display text-2xl tracking-wide text-[#f1d89a] drop-shadow">{draft.comboNames[demo.chain] || style?.comboNames?.[demo.chain] || CHAIN_LABEL[demo.chain].label}</p>
+            <p className="mt-1 text-sm text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length} · ${demo.moves[demoStep]?.name}` : "…"}</p>
+          </div>
+        )}
+        <button type="button" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
+          ← Back
+        </button>
+        {!RIGGED_BODIES.has(draft.look.body) && (
+          <p className="absolute bottom-4 left-6 max-w-sm text-[11px] leading-snug text-white/45">
+            This body is still being rigged: for now it borrows a hero&apos;s model, and the colours show once its own model is in.
+          </p>
+        )}
+      </div>
+
+      <div className="flex min-h-0 flex-col border-l border-white/10 bg-[#0e1119] max-lg:border-t max-lg:border-l-0">
+        <div className="px-6 pt-6">
+          <p className="text-[10px] tracking-[0.3em] text-[#e3c27a] uppercase">{editing ? "Change your fighter" : "Create a fighter"}</p>
+          <input
+            value={draft.name}
+            onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+            maxLength={NAME_MAX}
+            aria-label="Fighter name"
+            className="mt-2 w-full border-b border-white/15 bg-transparent pb-1 font-display text-3xl outline-none focus:border-[#e3c27a]"
+          />
+          <p className="mt-1 text-[11px] tracking-[0.2em] text-white/55 uppercase">
+            <span style={{ color: ELEMENT_COLOUR[draft.element] }}>{draft.element}</span> · {style?.name}
+          </p>
+          <nav className="mt-5 flex gap-1 border-b border-white/10">
+            {(["look", "element", "combos", "stats"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`-mb-px border-b-2 px-3 py-2 text-xs tracking-[0.2em] uppercase ${tab === t ? "border-[#e3c27a] text-white" : "border-transparent text-white/50 hover:text-white"}`}
+              >
+                {t}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {tab === "look" && <LookTab look={draft.look} onChange={patchLook} />}
+          {tab === "element" && <ElementTab element={draft.element} onChange={setElement} />}
+          {tab === "combos" && style && (
+            <CombosTab
+              draft={draft} pool={pool} chains={chainsOf(style)} styleNames={style.comboNames ?? {}} onChange={setDraft}
+              onPreview={showCombo} playing={demo?.chain ?? null} onNewStyle={newStyle}
+            />
+          )}
+          {tab === "stats" && <StatsTab stats={draft.stats} onChange={(stats) => setDraft((d) => ({ ...d, stats }))} />}
+        </div>
+
+        <footer className="flex items-center gap-3 border-t border-white/10 px-6 py-4">
+          {error && <p className="flex-1 text-xs text-red-300">{error}</p>}
+          {!error && editing && (
+            <button type="button" onClick={() => void remove()} className="text-xs tracking-[0.2em] text-white/45 uppercase hover:text-red-300">
+              Delete
+            </button>
+          )}
+          <span className="flex-1" />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void save()}
+            className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-2.5 font-display text-base tracking-widest text-[#14110a] transition hover:bg-[#f1d89a] disabled:opacity-60"
+          >
+            {busy ? "Saving…" : "Save fighter"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// --- look -------------------------------------------------------------------------
+
+function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) => void }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <Section title="Body">
+        <div className="grid grid-cols-2 gap-2">
+          {BODY_IDS.map((b) => (
+            <Choice key={b} on={look.body === b} onClick={() => onChange({ body: b, skin: BODIES[b].skin })}>
+              {BODY_LABEL[b]}
+            </Choice>
+          ))}
+        </div>
+      </Section>
+      {/* Colours need the body's own model (its texture is made for recolouring); a stand-in only takes the gear. */}
+      {!RIGGED_BODIES.has(look.body) && (
+        <p className="rounded-sm border border-[#e3c27a]/30 bg-[#e3c27a]/5 px-3 py-2 text-xs leading-relaxed text-[#f1d89a]/90">
+          This body&apos;s own model is still being rigged, so the preview borrows a hero&apos;s. Colours switch on when it arrives; gear works now (it takes the belt colour below).
+        </p>
+      )}
+      <div className={RIGGED_BODIES.has(look.body) ? "contents" : "pointer-events-none flex flex-col gap-6 opacity-35"} aria-disabled={!RIGGED_BODIES.has(look.body)}>
+        <Swatches title="Skin" value={look.skin} options={SKIN_TONES} onChange={(skin) => onChange({ skin })} />
+        <Swatches title="Hair" value={look.hair} options={HAIR_COLOURS} onChange={(hair) => onChange({ hair })} />
+        <Swatches title="Top" value={look.outfit} options={CLOTH_COLOURS} onChange={(outfit) => onChange({ outfit })} />
+        <Swatches title="Trousers" value={look.trousers} options={CLOTH_COLOURS} onChange={(trousers) => onChange({ trousers })} />
+      </div>
+      <Swatches title="Belt, shoes and gear" value={look.trim} options={CLOTH_COLOURS} onChange={(trim) => onChange({ trim })} />
+      {(Object.keys(GEAR) as (keyof typeof GEAR)[]).map((slot) => (
+        <Section key={slot} title={slot === "head" ? "Head" : slot === "arms" ? "Arms" : "Waist"}>
+          <div className="flex flex-wrap gap-2">
+            {GEAR[slot].map((g) => (
+              <Choice key={g} on={look.gear[slot] === g} onClick={() => onChange({ gear: { ...look.gear, [slot]: g } })}>
+                {g === "none" ? "None" : g[0].toUpperCase() + g.slice(1)}
+              </Choice>
+            ))}
+          </div>
+        </Section>
+      ))}
+    </div>
+  );
+}
+
+function Swatches({ title, value, options, onChange }: { title: string; value: string; options: readonly string[]; onChange: (v: string) => void }) {
+  return (
+    <Section title={title}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {options.map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-label={`${title} ${c}`}
+            onClick={() => onChange(c)}
+            className={`h-7 w-7 rounded-full border-2 transition ${value === c ? "scale-110 border-[#e3c27a]" : "border-white/15 hover:border-white/50"}`}
+            style={{ background: c }}
+          />
+        ))}
+        <label className="relative ml-1 h-7 w-7 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-white/30 hover:border-white/70" title="Any colour">
+          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+          <span className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-white/60">+</span>
+        </label>
+      </div>
+    </Section>
+  );
+}
+
+// --- element ------------------------------------------------------------------------
+
+function ElementTab({ element, onChange }: { element: Element; onChange: (e: Element) => void }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs leading-relaxed text-white/55">Your element sets your martial art, your specials and the moves you can build combos from. Changing it starts the combos fresh.</p>
+      {ELEMENTS.map((e) => {
+        const s = styleFor(e);
+        return (
+          <button
+            key={e}
+            type="button"
+            onClick={() => onChange(e)}
+            className={`flex items-center gap-4 rounded-sm border p-3 text-left transition ${element === e ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/emblems/${e}.svg`} alt="" className="h-14 w-14 rounded-sm" />
+            <span className="flex-1">
+              <span className="block font-display text-lg capitalize" style={{ color: element === e ? ELEMENT_COLOUR[e] : undefined }}>{e}</span>
+              <span className="block text-[11px] tracking-[0.15em] text-white/50 uppercase">{s.name}</span>
+              <span className="mt-1 block text-xs leading-snug text-white/60">{s.summary}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// --- combos -------------------------------------------------------------------------
+
+function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playing, onNewStyle }: {
+  draft: CustomCharacter; pool: MeleeAbility[]; chains: CustomChain[]; styleNames: Partial<Record<string, string>>;
+  onChange: (f: (d: CustomCharacter) => CustomCharacter) => void;
+  onPreview: (chain: CustomChain) => void; playing: CustomChain | null; onNewStyle: () => void;
+}) {
+  const byId = useMemo(() => new Map(pool.map((m) => [m.id, m])), [pool]);
+  const setChain = (chain: CustomChain, ids: string[]) => onChange((d) => ({ ...d, chains: { ...d.chains, [chain]: ids } }));
+  const setName = (chain: CustomChain, name: string) => onChange((d) => ({ ...d, comboNames: { ...d.comboNames, [chain]: name } }));
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-start gap-3">
+        <p className="flex-1 text-xs leading-relaxed text-white/55">
+          Your fighter has a style of its own: moves from every martial art, recast in your element. Change any combo ({CHAIN_LENGTH.min} to {CHAIN_LENGTH.max} hits, in the order they play), name it, and press ▶ to see it. Your air combo, shots and specials come with your element.
+        </p>
+        <button
+          type="button"
+          onClick={onNewStyle}
+          className="shrink-0 rounded-sm border border-[#e3c27a]/50 px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase transition hover:bg-[#e3c27a]/10"
+          title="Draw a whole new set of combos"
+        >
+          ↻ New style
+        </button>
+      </div>
+      {chains.map((chain) => {
+        const ids = draft.chains[chain] ?? [];
+        return (
+          <section key={chain} className="rounded-sm border border-white/10 p-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <input
+                value={draft.comboNames[chain] ?? ""}
+                placeholder={styleNames[chain] ?? CHAIN_LABEL[chain].label}
+                onChange={(e) => setName(chain, e.target.value)}
+                maxLength={COMBO_NAME_MAX}
+                aria-label={`${CHAIN_LABEL[chain].label} combo name`}
+                className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none placeholder:text-white/80 focus:placeholder:text-white/30"
+              />
+              <span className="font-mono text-[10px] whitespace-nowrap text-white/45">{CHAIN_LABEL[chain].input}</span>
+              <button
+                type="button"
+                onClick={() => onPreview(chain)}
+                aria-label={`Preview ${CHAIN_LABEL[chain].label} combo`}
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] transition ${
+                  playing === chain ? "border-[#e3c27a] bg-[#e3c27a] text-[#14110a]" : "border-white/25 text-white/80 hover:border-[#e3c27a] hover:text-[#f1d89a]"
+                }`}
+              >
+                ▶
+              </button>
+            </div>
+            <ol className="mt-2 flex flex-col gap-1">
+              {ids.map((id, i) => (
+                <li key={`${id}-${i}`} className="flex items-center gap-2 rounded-sm bg-white/[0.03] px-2 py-1 text-xs">
+                  <span className="w-4 text-white/35">{i + 1}</span>
+                  <span className="flex-1">{byId.get(id)?.name ?? id}</span>
+                  <IconButton label="Earlier" disabled={i === 0} onClick={() => setChain(chain, swap(ids, i, i - 1))}>↑</IconButton>
+                  <IconButton label="Later" disabled={i === ids.length - 1} onClick={() => setChain(chain, swap(ids, i, i + 1))}>↓</IconButton>
+                  <IconButton label="Remove" disabled={ids.length <= CHAIN_LENGTH.min} onClick={() => setChain(chain, ids.filter((_, k) => k !== i))}>×</IconButton>
+                </li>
+              ))}
+            </ol>
+            {ids.length < CHAIN_LENGTH.max && (
+              <select
+                value=""
+                onChange={(e) => e.target.value && setChain(chain, [...ids, e.target.value])}
+                className="mt-2 w-full rounded-sm border border-white/12 bg-[#151a24] px-2 py-1.5 text-xs text-white/75"
+                aria-label={`Add a move to ${CHAIN_LABEL[chain].label}`}
+              >
+                <option value="">+ Add a move…</option>
+                {pool.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </select>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function swap<T>(list: readonly T[], a: number, b: number): T[] {
+  const out = [...list];
+  [out[a], out[b]] = [out[b], out[a]];
+  return out;
+}
+
+// --- stats --------------------------------------------------------------------------
+
+function StatsTab({ stats, onChange }: { stats: Record<Stat, number>; onChange: (s: Record<Stat, number>) => void }) {
+  const left = pointsLeft(stats);
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-xs leading-relaxed text-white/55">
+        Everyone has the same points, so a build is a choice, not an advantage. Two in a stat is the standard; each point moves it 4%.
+        <span className="mt-1 block text-white/80">{left === 0 ? "All points spent." : `${left} point${left === 1 ? "" : "s"} left to spend.`}</span>
+      </p>
+      {STATS.map((k) => (
+        <div key={k} className="flex items-center gap-4 rounded-sm border border-white/10 p-3">
+          <div className="flex-1">
+            <div className="font-display text-base">{STAT_LABEL[k].name}</div>
+            <div className="text-[11px] text-white/50">{STAT_LABEL[k].what}</div>
+          </div>
+          <IconButton label={`Less ${k}`} disabled={stats[k] <= 0} onClick={() => onChange({ ...stats, [k]: stats[k] - 1 })}>−</IconButton>
+          <div className="flex gap-1">
+            {Array.from({ length: STAT_MAX }, (_, i) => (
+              <span key={i} className={`h-3 w-5 rounded-[2px] ${i < stats[k] ? "bg-[#e3c27a]" : "bg-white/10"}`} />
+            ))}
+          </div>
+          <IconButton label={`More ${k}`} disabled={stats[k] >= STAT_MAX || left <= 0} onClick={() => onChange({ ...stats, [k]: stats[k] + 1 })}>+</IconButton>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// --- bits ---------------------------------------------------------------------------
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/50 uppercase">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : "border-white/12 text-white/75 hover:border-white/40"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function IconButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="grid h-6 w-6 place-items-center rounded-sm border border-white/10 text-sm text-white/70 transition hover:border-white/40 hover:text-white disabled:opacity-25"
+    >
+      {children}
+    </button>
+  );
+}

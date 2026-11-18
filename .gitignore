@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# source assets (Mixamo/Meshy originals, old models) and screen recordings
+/assets-src/
+*.mov

@@ -1,0 +1,658 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useLoader } from "@react-three/fiber";
+import * as THREE from "three";
+import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
+import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { AIR_FLIP, BRAKE_PUSH, CLIP_FILES, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
+import { KNOCKDOWN_MS } from "../combat/combatState";
+import type { ClipName } from "../animation/clips";
+import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
+import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { combat } from "../combat/combatState";
+import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
+import type { IceShell } from "../combat/effectsState";
+import type { Ability } from "../core/abilities";
+import type { Kit, StyleClips } from "../core/kit";
+import { dressGear, recolourBody } from "../custom/applyLook";
+import { BODIES, bodyRecolours } from "../custom/bodies";
+import { bindFighter, getFighter } from "../fighters/fighter";
+import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
+import { playerState } from "./playerState";
+
+export const HERO_MODEL = "/models/kael/kael.fbx";
+
+// The capsule is 2 * (halfHeight + radius) tall; the model is scaled to
+// that height and its feet are placed on the capsule's bottom.
+const CAPSULE_HEIGHT = 2 * (PLAYER.halfHeight + PLAYER.radius);
+
+const FADE = 0.18; // seconds to cross-fade between clips
+const ATTACK_FADE = 0.06; // attacks cut in faster
+const RUN_TIMESCALE = 0.95; // run clip speed at walkSpeed
+const SPRINT_TIMESCALE = 1.45; // and at sprintSpeed
+const LAND_MIN_SECONDS = 0.12; // landing time before running off
+const LAND_MAX_SECONDS = 0.55; // landing time when standing still
+const LAND_TIMESCALE = 1.5; // the landing clip is slow; play it quicker
+const DIVE_HOLD = 0.12; // a dive holds this far (seconds of clip) before its impact until it reaches the ground
+
+// Time the physics jump takes to reach its apex: v / g.
+const RISE_SECONDS = JUMP_SPEED / -GRAVITY;
+
+const CLIP_NAMES = Object.keys(CLIP_FILES) as ClipName[];
+
+/** A clip or layer name: a locomotion clip, a move id, "<move id>:upper", or a lower-body layer. */
+type ActionKey = string;
+type LowerKey = "idleLower" | "runLower" | "walkLower" | "fallLower";
+
+/** Playback speed that lands a move's strike at the end of its wind-up. */
+function cutTimeScale(a: Ability): number {
+  return a.anim ? (a.anim.peak - a.anim.start) / (a.windupMs / 1000) : 1;
+}
+
+const _world = new THREE.Vector3();
+const _hand2 = new THREE.Vector3();
+
+// Arms that swing out to the sides while flying (blended toward the rest pose,
+// which is a T-pose, so the jets burn from both sides of the body).
+const ARM_BONES = ["mixamorigLeftArm", "mixamorigRightArm", "mixamorigLeftForeArm", "mixamorigRightForeArm"] as const;
+const ARM_SPREAD = 0.15; // arms hang almost relaxed in flight, only a little out
+
+// Lower body = hips and legs. In the air, hand strikes are layered: the strike
+// plays on the upper body while the legs hang straight in a hover, so he does
+// not fight in a ground stance with nothing under his feet.
+const LOWER_BONE = /^mixamorig(Hips|(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End))$/;
+
+function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, name: string): THREE.AnimationClip {
+  const tracks = clip.tracks.filter((t) => keep(t.name.split(".")[0])).map((t) => t.clone());
+  return new THREE.AnimationClip(name, clip.duration, tracks);
+}
+
+const isHandStrike = (a: Ability) => !!a.limb?.bone.includes("Hand");
+
+const PALM = /palm|gust|push|lash|wave|cast|tide/i;
+const PUNCH = /jab|cross|hook|uppercut|punch|fist|haymaker|smash|claw|strike|blow/i;
+/**
+ * How closed the hands are (0 open, 1 a fist): a palm strike opens them, a
+ * punch closes them; otherwise fire and earth fighters keep fists and air and
+ * water fighters keep their hands relaxed.
+ */
+function handClosure(kit: Kit, a: Ability | undefined): number {
+  const label = a ? `${a.id} ${a.name}` : "";
+  if (a && PALM.test(label)) return 0.12;
+  if (a && PUNCH.test(label)) return 1;
+  return kit.element === "fire" || kit.element === "earth" ? 1 : 0.4;
+}
+
+export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit }) {
+  // The character and the locomotion clips are used as they are (same
+  // skeleton). The combat strikes are cut from long mocap files made for
+  // Mixamo's default character and retargeted onto Kael.
+  const scene = useLoader(FBXLoader, kit.model ?? HERO_MODEL);
+  // (a style with its own stance, like Aera's ginga, uses it instead of the shared fighting stance)
+  // (and a style with footwork, like Aera's ginga, loads its three footwork clips after the shared ones)
+  const footFiles = kit.footwork ? [kit.footwork.forward, kit.footwork.back, kit.footwork.side] : [];
+  // (and a style's own body clips, like Aera's kip-up, replace the shared ones)
+  const clipFile = (n: ClipName) =>
+    n === "fightIdle" && kit.stance ? kit.stance : (kit.clips?.[n as keyof StyleClips]?.file ?? CLIP_FILES[n]);
+  const fbx = useLoader(FBXLoader, [...CLIP_NAMES.map(clipFile), ...footFiles]);
+
+  // The moves of the active kit (a character, a style): whatever has an
+  // animation gets a clip. Swapping the kit rebuilds them.
+  const moves = useMemo(() => [...kit.abilities.values()].filter((a) => a.anim), [kit]);
+  const animFiles = useMemo(() => [...new Set(moves.map((m) => m.anim!.file))], [moves]);
+  const combatFbx = useLoader(FBXLoader, animFiles);
+
+  const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
+    const object = clone(scene);
+    object.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        // Skinned bounds don't follow the pose; never cull the character.
+        o.frustumCulled = false;
+      }
+    });
+    // A player-made fighter: its colours on the body, and its gear on the bones.
+    if (kit.look) {
+      if (bodyRecolours(kit.look.body)) recolourBody(object, BODIES[kit.look.body], kit.look);
+      dressGear(object, kit.look);
+    }
+
+    // This rig rests centred on the hips, but its animation stands on the
+    // ground. So size and place the model from the idle clip's first frame,
+    // not from the rest pose.
+    // Every clip's hip heights are converted to this character's skeleton
+    // (rigs come in centimetres or metres, and in different sizes).
+    const charHeight = skeletonHeight(clone(scene));
+    const scaleOf = (g: THREE.Group) => {
+      const h = skeletonHeight(clone(g));
+      return h > 0 ? charHeight / h : 1;
+    };
+    const idleIndex = CLIP_NAMES.indexOf("idle");
+    const standingHipsY = firstFrameHipsY(fbx[idleIndex]) * scaleOf(fbx[idleIndex]);
+    const clips: Record<ActionKey, THREE.AnimationClip> = {};
+    CLIP_NAMES.forEach((name, i) => {
+      clips[name] = prepareClip(object, fbx[i], name, standingHipsY, scaleOf(fbx[i]));
+    });
+    (["footForward", "footBack", "footSide"] as const).forEach((name, j) => {
+      const g = fbx[CLIP_NAMES.length + j];
+      if (g) clips[name] = prepareClip(object, g, name as unknown as ClipName, standingHipsY, scaleOf(g));
+    });
+
+    // Combat strikes. Retargeting reads the rest pose, so do it before the
+    // probe below poses the model.
+    const retarget = createWindowRetargeter(scene);
+    for (const m of moves) {
+      const anim = m.anim!;
+      clips[m.id] = retarget(
+        combatFbx[animFiles.indexOf(anim.file)], m.id, anim.start, anim.end,
+        anim.hips ? { mode: anim.hips, standingY: standingHipsY } : undefined,
+      );
+      if (m.mirrorWhen) {
+        clips[`${m.id}:mirror`] = retarget(
+          combatFbx[animFiles.indexOf(anim.file)], `${m.id}:mirror`, anim.start, anim.end,
+          anim.hips ? { mode: anim.hips, standingY: standingHipsY } : undefined, true,
+        );
+      }
+    }
+
+    // Upper-body versions of the hand strikes, played over separate legs.
+    for (const m of moves) {
+      if (isHandStrike(m)) clips[`${m.id}:upper`] = splitClip(clips[m.id], (b) => !LOWER_BONE.test(b), `${m.id}:upper`);
+    }
+    clips.idleLower = splitClip(clips.idle, (b) => LOWER_BONE.test(b), "idleLower");
+    // In the air the legs hang loose (the falling pose), not planted as if on the ground.
+    clips.fallLower = splitClip(clips.fall, (b) => LOWER_BONE.test(b), "fallLower");
+    // Slowing a fall: the arms and body push the air down while the legs hang in the falling pose.
+    clips.brakeUpper = splitClip(clips.brake, (b) => !LOWER_BONE.test(b), "brakeUpper");
+    clips.runLower = splitClip(clips.run, (b) => LOWER_BONE.test(b), "runLower");
+    clips.walkLower = splitClip(clips.walk, (b) => LOWER_BONE.test(b), "walkLower");
+
+    // Rest rotations of the arm bones (before anything poses the model).
+    const armRest = new Map<string, THREE.Quaternion>();
+    for (const n of ARM_BONES) {
+      const b = object.getObjectByName(n);
+      if (b) armRest.set(n, b.quaternion.clone());
+    }
+
+    // The finger joints, measured in the rest pose (before anything poses the model).
+    const hands = createHands(object);
+    // Clips that move the fingers themselves (their hands are kept as they are).
+    const fingerClips = new Set(Object.keys(clips).filter((k) => clipMovesFingers(clips[k])));
+
+    const probe = new THREE.AnimationMixer(object);
+    probe.clipAction(clips.idle).play();
+    probe.update(0);
+    object.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(object, true);
+    probe.stopAllAction();
+    probe.uncacheRoot(object);
+
+    const height = box.max.y - box.min.y;
+    const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
+    return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look]);
+
+  // Bones that carry fire, looked up once.
+  const bones = useMemo(() => {
+    const names = new Set<string>([
+      ...moves.flatMap((m) => (m.limb?.also ? [m.limb.also] : [])),
+      "mixamorigRightHand", "mixamorigLeftHand", "mixamorigLeftFoot", "mixamorigRightFoot", "mixamorigHips",
+      ...ARM_BONES,
+      ...moves.flatMap((m) => (m.limb ? [m.limb.bone] : [])),
+    ]);
+    const map = new Map<string, THREE.Object3D>();
+    for (const n of names) {
+      const b = object.getObjectByName(n);
+      if (b) map.set(n, b);
+    }
+    return map;
+  }, [object, moves]);
+
+  const mixer = useRef<THREE.AnimationMixer | null>(null);
+  const actions = useRef<Partial<Record<ActionKey, THREE.AnimationAction>>>({});
+  const current = useRef<ActionKey | null>(null);
+  const currentSeq = useRef(-1);
+  const landedAt = useRef(0);
+  /** When the last move's clip ends (performance.now() ms), so it can finish after the move. */
+  const clipTail = useRef(0);
+  /** Cartwheel ice blocks: which action they belong to, which hands have planted, and each hand's last height. */
+  const cartwheel = useRef({
+    seq: -1, planted: new Set<string>(), lastY: new Map<string, number>(),
+    /** The block under each hand while it is planted, and when it was planted. */
+    under: new Map<string, { shell: IceShell; at: number; h: number }>(),
+  });
+  const wasGrounded = useRef(true);
+  const flightBlend = useRef(0);
+  /** When the last ring of wind went out under an air bender braking her fall. */
+  const brakeRing = useRef(0);
+  const extra = useRef<THREE.AnimationAction | null>(null); // the lower-body layer of an air strike
+  /** The dive whose landing has been played (its action seq), so the jump to the impact happens once. */
+  const diveLanded = useRef(-1);
+
+  const moveIds = useMemo(() => new Set(moves.map((m) => m.id)), [moves]);
+
+  useEffect(() => {
+    const m = new THREE.AnimationMixer(object);
+    const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
+    for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
+    for (const name of Object.keys(clips) as ActionKey[]) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
+        a[name]!.setLoop(THREE.LoopOnce, 1);
+        a[name]!.clampWhenFinished = true;
+      }
+    }
+    mixer.current = m;
+    actions.current = a;
+    current.current = null;
+    return () => {
+      m.stopAllAction();
+      m.uncacheRoot(object);
+      mixer.current = null;
+    };
+  }, [object, clips, moveIds]);
+
+  /** `seq` makes a repeated attack restart even though its clip name is unchanged. */
+  function play(name: ActionKey, timeScale = 1, startAt = 0, fade = FADE, seq = -1) {
+    const next = actions.current[name];
+    if (!next) return;
+    next.timeScale = timeScale;
+    if (current.current === name && currentSeq.current === seq) return;
+    extra.current?.fadeOut(fade);
+    extra.current = null;
+    const prev = current.current ? actions.current[current.current] : null;
+    next.reset().fadeIn(fade).play();
+    next.time = startAt;
+    if (prev && prev !== next) prev.fadeOut(fade);
+    current.current = name;
+    currentSeq.current = seq;
+  }
+
+  /**
+   * A hand strike on the upper body over a separate lower body: hovering legs in
+   * the air, stepping legs when the move lunges, planted legs otherwise. The
+   * upper layer only restarts for a new move; the lower layer can change at once.
+   */
+  function playLayered(key: ActionKey, timeScale: number, seq: number, lowerKey: LowerKey, lowerScale: number, startAt = 0) {
+    const upper = actions.current[key];
+    const lower = actions.current[lowerKey];
+    if (!upper || !lower) return;
+    upper.timeScale = timeScale;
+    if (current.current !== key || currentSeq.current !== seq) {
+      const prev = current.current ? actions.current[current.current] : null;
+      upper.reset().fadeIn(ATTACK_FADE).play();
+      upper.time = startAt;
+      if (prev && prev !== upper) prev.fadeOut(ATTACK_FADE);
+      current.current = key;
+      currentSeq.current = seq;
+    }
+    if (extra.current !== lower) {
+      extra.current?.fadeOut(ATTACK_FADE);
+      lower.reset().fadeIn(ATTACK_FADE).play();
+      extra.current = lower;
+    }
+    lower.timeScale = lowerScale;
+  }
+
+  useFrame(({ clock }, delta) => {
+    const m = mixer.current;
+    const fighter = getFighter(fighterId);
+    if (!m || !fighter) return;
+    bindFighter(fighter);
+    const s = playerState;
+    const now = clock.elapsedTime;
+
+    const justLanded = s.grounded && !wasGrounded.current;
+    wasGrounded.current = s.grounded;
+    if (justLanded) landedAt.current = now;
+
+    const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+
+    const tNow = performance.now();
+    if (combat.down) {
+      // Knocked out: falls back (or collapses) and stays down.
+      play(knockoutClip(combat.downAt).name, 1, 0, 0.1, Math.floor(combat.downAt));
+    } else if (tNow < combat.knockedDownAt + KNOCKDOWN_MS) {
+      // Knocked down by a long combo: onto the floor, then back up.
+      const t = tNow - combat.knockedDownAt;
+      // (on her back by then; an acrobat kips up off it instead of standing up slowly)
+      const up = kit.clips?.gettingUp;
+      if (t < 1100) play("knockedDown", 1.15, 0, 0.08, Math.floor(combat.knockedDownAt));
+      else play("gettingUp", up?.speed ?? 1.55, up?.start ?? 0.25, 0.15, Math.floor(combat.knockedDownAt) + 1);
+    } else if (tNow < combat.hitUntil && tNow - combat.stunnedAt < 1600) {
+      // Stunned (parried, or the guard broken): reeling, slowed down, held before it would collapse.
+      play("stunned", 0.55, 0, 0.08, Math.floor(combat.stunnedAt));
+      const st = actions.current.stunned;
+      if (st && st.time > 0.5) st.time = 0.5;
+    } else if (tNow < combat.hitUntil) {
+      play("hit", 1, 0, 0.05, combat.hitSeq);
+    } else if (performance.now() < combat.parryEndsAt || combat.guardMode !== "none") {
+      // The guard: snapped up fast (the clip raises it over 0.4 s; this takes 0.15),
+      // and held up while blocking (the clip holds its guard from 0.45 s to 1.2 s).
+      play("parry", 2.6, 0.05, 0.05, combat.parrySeq);
+      const g = actions.current.parry;
+      if (g && combat.guardMode !== "none" && g.time > 0.8) g.time = 0.8;
+    } else if (performance.now() < combat.rollUntil) {
+      // Landing roll: the Falling To Roll clip (Player.tsx carries him along the ground).
+      play("roll", 1, ROLL.startAt, 0.08, Math.floor(combat.rollStartedAt));
+    } else if (ability?.kind === "dash") {
+      if (ability.anim) {
+        // The jets: the horizontal part of a dive, played over the whole jet.
+        const span = ability.anim.end - ability.anim.start;
+        const secs = Math.max(0.1, (ability.activeMs + ability.recoveryMs) / 1000);
+        // A held slide holds its low, leaning pose until it is let go.
+        const sinceStart = performance.now() - combat.actionStartedAt;
+        const holding = combat.actionExtraMs > 0 && performance.now() < combat.dashUntil && sinceStart > ability.activeMs * 0.5;
+        play(ability.id, holding ? 0 : span / secs, 0, ATTACK_FADE, combat.actionSeq);
+      } else {
+        play("fall", 1, 0, ATTACK_FADE, combat.actionSeq); // no pose of its own: a falling pose
+      }
+    } else if (ability?.anim && ability.anim.hips === "clamp" && (combat.slamming || combat.slamLandedAt >= combat.actionStartedAt)) {
+      // A dive (a flip down into a landing): it turns over on the way down and
+      // holds just before its feet touch until the ground comes; then the impact
+      // and the landing play out over the rest of the move.
+      const cutAnim = ability.anim;
+      const act = actions.current[ability.id];
+      const impact = cutAnim.peak - cutAnim.start;
+      if (combat.slamming) {
+        play(ability.id, cutTimeScale(ability), 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
+        if (act && act.time > impact - DIVE_HOLD) act.time = impact - DIVE_HOLD;
+      } else if (act) {
+        if (diveLanded.current !== combat.actionSeq) {
+          diveLanded.current = combat.actionSeq;
+          act.time = Math.max(act.time, impact - 0.04);
+        }
+        const rest = Math.max(0.05, (ability.activeMs + ability.recoveryMs) / 1000);
+        act.timeScale = (cutAnim.end - cutAnim.peak) / rest;
+        clipTail.current = combat.slamLandedAt + rest * 1000;
+      }
+    } else if (ability?.anim) {
+      // Two speeds: the wind-up is fitted so the strike lands exactly when the hit
+      // does; the follow-through (strike to the end of the cut) is stretched over
+      // the rest of the move, so the clip ends as the move ends and flows into the
+      // next one, instead of finishing early and freezing on its last pose.
+      const sinceStart = performance.now() - combat.actionStartedAt;
+      const windupTs = cutTimeScale(ability);
+      const restSec = Math.max(0.05, (ability.activeMs + ability.recoveryMs + combat.actionExtraMs) / 1000);
+      const followTs = Math.min(windupTs * 1.8, Math.max(0.35, (ability.anim.end - ability.anim.peak) / restSec));
+      const ts = sinceStart < ability.windupMs ? windupTs : followTs;
+      clipTail.current = combat.actionStartedAt + ability.windupMs + ((ability.anim.end - ability.anim.peak) / followTs) * 1000;
+      const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= 3 || (ability.stepSide ?? 0) >= 3);
+      // (a move with its own leap plays whole: its legs are part of it, like the fold of a jump smash)
+      // (a dive slam built as a full-body jump attack, hips clamped, plays whole; any other hand strike in the air is layered)
+      // (and a move drawn whole-body in the air, hips held by the physics, like a flip, plays whole)
+      if (isHandStrike(ability) && !s.grounded && !(ability.kind === "melee" && ability.leap) && ability.anim.hips !== "clamp") {
+        playLayered(`${ability.id}:upper`, ts, combat.actionSeq, "fallLower", 1); // airborne: the strike on the upper body, the legs hanging loose
+      } else if (isHandStrike(ability) && stepping) {
+        // A lunge: the legs step while the strike plays. Running steps for a
+        // lunge forward or a slip sideways, walking backward for a retreat.
+        const back = ability.kind === "melee" && ability.stepSpeed < 0;
+        const moving = combat.phase === "windup";
+        playLayered(`${ability.id}:upper`, ts, combat.actionSeq, !moving ? "idleLower" : back ? "walkLower" : "runLower", back ? -1.3 : 0.95);
+      } else {
+        // Drawn moving one way; mirrored when she moves the other way.
+        const id = ability.mirrorWhen && combat.strafeSign === ability.mirrorWhen ? `${ability.id}:mirror` : ability.id;
+        play(id, ts, 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
+      }
+    } else if (vortex.alive) {
+      // Riding the water spout: standing on it in her fighting stance.
+      play("fightIdle");
+    } else if (combat.flightOn && kit.traits.levitate) {
+      // Levitating: calm and upright when hovering, flying level and head first at speed.
+      play(s.soaring ? "fly" : "idle", 1, 0, 0.3);
+    } else if (combat.flightOn) {
+      // Upright and calm, legs straight over the jets (the lean is in Player.tsx).
+      play("idle");
+    } else if (s.braking && !s.grounded) {
+      // Slowing a fall: both hands thrown up, then driven down at the ground and
+      // held there, pumping a little as they push the air (or the fire) down; the
+      // legs hang in the falling pose.
+      playLayered("brakeUpper", BRAKE_PUSH.speed, -1, "fallLower", 1, BRAKE_PUSH.from);
+      const up = actions.current.brakeUpper;
+      if (up && up.time > BRAKE_PUSH.hold) up.time = BRAKE_PUSH.hold - 0.05 * (0.5 + 0.5 * Math.sin(now * 7));
+    } else if (!s.grounded) {
+      const sinceAirJump = performance.now() - s.airJumpAt;
+      if (s.airJumpAt > 0) {
+        // The double jump: a front flip off the burst of wind, then the falling pose.
+        if (sinceAirJump < ((AIR_FLIP.to - AIR_FLIP.from) / AIR_FLIP.speed) * 1000) {
+          play("airFlip", AIR_FLIP.speed, AIR_FLIP.from, 0.06, Math.floor(s.airJumpAt));
+        } else {
+          play("fall", 1, 0, 0.25);
+        }
+      } else if (s.vy > 0.5) {
+        // Start at the push-off and fit the clip's rise to the physics rise.
+        const rise = Math.max(0.1, jumpWindow.apex - jumpWindow.start);
+        play("jump", Math.min(3, Math.max(0.8, rise / RISE_SECONDS)), jumpWindow.start);
+      } else {
+        play("fall");
+      }
+    } else if (justLanded) {
+      const land = kit.clips?.land;
+      play("land", land?.speed ?? LAND_TIMESCALE, land?.start ?? 0);
+    } else if (
+      current.current === "land" &&
+      now - landedAt.current < (s.moving ? LAND_MIN_SECONDS : LAND_MAX_SECONDS)
+    ) {
+      // Landing still playing: hold it a moment, shorter if the player runs off.
+    } else if (performance.now() < clipTail.current && (!s.moving || s.speed < 0.5)) {
+      // The move is over but its clip is not (a cartwheel, a spinning kick):
+      // let it finish rather than snapping back to the stance mid-motion.
+      // Moving or attacking again cuts it short, so combos stay quick.
+    } else if (s.footwork && kit.footwork) {
+      // Footwork in the style's own steps (the ginga), timed to the pace she moves at.
+      const name = s.footwork === "forward" ? "footForward" : s.footwork === "back" ? "footBack" : "footSide";
+      play(name, s.footwork === "side" ? 1.3 : Math.max(0.8, kit.footwork.speed / 1.1), 0, 0.25);
+    } else if (!s.moving || s.speed < 0.5) {
+      // Standing: the fighting stance while a fight is on, the calm idle otherwise.
+      play("fightIdle"); // always ready: the fighting stance, never the calm idle
+    } else {
+      play("run", s.sprinting ? SPRINT_TIMESCALE : RUN_TIMESCALE);
+    }
+
+    if (hands) resetHands(hands);
+    m.update(delta);
+    // Hands: a fist for punches and for fire and earth fighters, relaxed and open for palms
+    // (unless the clip moves the fingers itself).
+    if (hands) applyHands(hands, handClosure(kit, ability), delta, !!current.current && fingerClips.has(current.current));
+    if (process.env.NODE_ENV !== "production" && fighter.human) {
+      (window as unknown as { __model?: THREE.Object3D }).__model = object;
+      // Development only: which clip is playing and how far through it, for test scripts.
+      const a = current.current ? actions.current[current.current] : undefined;
+      (window as unknown as { __anim?: unknown }).__anim = a
+        ? { name: current.current, t: +a.time.toFixed(3), dur: +a.getClip().duration.toFixed(3), ts: +a.timeScale.toFixed(2), action: combat.actionId, phase: combat.phase }
+        : null;
+    }
+
+    // Flight: swing both arms out to the sides (blended in and out smoothly).
+    flightBlend.current += ((combat.flightOn && !s.soaring ? 1 : 0) - flightBlend.current) * Math.min(1, 9 * delta);
+    if (flightBlend.current > 0.01) {
+      for (const [name, rest] of armRest) {
+        bones.get(name)?.quaternion.slerp(rest, ARM_SPREAD * flightBlend.current);
+      }
+    }
+
+    // Fireballs leave from the limb that is striking (a hand, or a foot for a kick).
+    const muzzleLimb = ability?.limb;
+    const muzzleBone = bones.get(muzzleLimb ? muzzleLimb.bone : "mixamorigRightHand");
+    if (muzzleBone) {
+      muzzleBone.getWorldPosition(_world);
+      // A two-handed move releases from midway between the hands.
+      const other = muzzleLimb?.also ? bones.get(muzzleLimb.also) : undefined;
+      if (other) {
+        other.getWorldPosition(_hand2);
+        _world.add(_hand2).multiplyScalar(0.5);
+      }
+      combat.muzzleX = _world.x;
+      combat.muzzleY = _world.y;
+      combat.muzzleZ = _world.z;
+    }
+
+    // Ember Jet: fire streams backward from his hands and feet.
+    if (ability?.kind === "dash" && performance.now() < combat.dashUntil) {
+      const t = performance.now();
+      for (const [name, size, rate] of [["mixamorigLeftFoot", 0.55, 1], ["mixamorigRightFoot", 0.55, 1], ["mixamorigLeftHand", 0.4, 0.6], ["mixamorigRightHand", 0.4, 0.6]] as const) {
+        const bone = bones.get(name);
+        if (!bone) continue;
+        if (Math.random() > rate) continue;
+        bone.getWorldPosition(_world);
+        const speed = 7 + Math.random() * 3;
+        spawnJet(
+          t, _world.x, _world.y, _world.z,
+          -combat.dashDirX * speed + (Math.random() - 0.5) * 1.6,
+          -combat.dashDirY * speed + (Math.random() - 0.5) * 1.6,
+          -combat.dashDirZ * speed + (Math.random() - 0.5) * 1.6,
+          size * (0.8 + Math.random() * 0.4), 240 + Math.random() * 140,
+        );
+        if (Math.random() < 0.4) {
+          spawnSpark(t, _world.x, _world.y, _world.z, -combat.dashDirX * 9 + (Math.random() - 0.5) * 3, -combat.dashDirY * 9 + Math.random() * 2, -combat.dashDirZ * 9 + (Math.random() - 0.5) * 3, 0.09, 450);
+        }
+      }
+    }
+
+    // Fire flight: thrusters. Each foot has a big jet, each hand a smaller one, all
+    // burning along the body's own axis: straight down when he hovers upright,
+    // trailing behind when he leans into a movement. A boost doubles them and
+    // points them back along the burst.
+    if (combat.flightOn && kit.traits.levitate) {
+      // Levitation: no jets. Wind spirals round her body, and streams off her when she flies fast.
+      const t = performance.now();
+      const hips = bones.get("mixamorigHips");
+      if (hips) {
+        hips.getWorldPosition(_world);
+        // No jets, no trails: only now and then a faint wisp of wind stirring round her legs.
+        if (!s.soaring && Math.random() < 0.25) {
+          const a = t * 0.004 + Math.random() * Math.PI * 2;
+          const r = 0.5 + Math.random() * 0.2;
+          spawnJet(t, _world.x + Math.cos(a) * r, _world.y - 0.7 + Math.random() * 0.5, _world.z + Math.sin(a) * r, -Math.sin(a) * 1.6, 0.3, Math.cos(a) * 1.6, 0.18, 260);
+        }
+      }
+    } else if (combat.flightOn || performance.now() < combat.boostUntil) {
+      const t = performance.now();
+      const boosting = t < combat.boostUntil;
+      const pitch = combat.bodyPitch;
+      const fx = Math.sin(combat.bodyYaw);
+      const fz = Math.cos(combat.bodyYaw);
+      // The body's "down" direction, or straight back along a boost.
+      const ax = boosting ? -combat.boostDirX : -fx * Math.sin(pitch);
+      const ay = boosting ? -combat.boostDirY : -Math.cos(pitch);
+      const az = boosting ? -combat.boostDirZ : -fz * Math.sin(pitch);
+      const reps = boosting ? 3 : 1;
+      for (const [name, size, rate] of [
+        ["mixamorigLeftFoot", 0.6, 1], ["mixamorigRightFoot", 0.6, 1],
+        ["mixamorigLeftHand", 0.36, 0.7], ["mixamorigRightHand", 0.36, 0.7],
+      ] as const) {
+        const bone = bones.get(name);
+        if (!bone) continue;
+        bone.getWorldPosition(_world);
+        for (let r = 0; r < reps; r++) {
+          if (Math.random() > rate) continue;
+          const speed = (boosting ? 15 : 9) + Math.random() * 4;
+          const w = boosting ? 1.8 : 1.3; // how fast the cone widens
+          spawnJet(
+            t, _world.x + ax * 0.05, _world.y + ay * 0.05, _world.z + az * 0.05,
+            ax * speed + (Math.random() - 0.5) * w, ay * speed + (Math.random() - 0.5) * w, az * speed + (Math.random() - 0.5) * w,
+            size * (0.85 + Math.random() * 0.35) * (boosting ? 1.35 : 1), (boosting ? 320 : 280) + Math.random() * 140,
+          );
+        }
+        if (Math.random() < (boosting ? 0.8 : 0.35)) {
+          spawnSpark(t, _world.x, _world.y, _world.z, ax * 7 + (Math.random() - 0.5) * 4, ay * 7 + (Math.random() - 0.5) * 4, az * 7 + (Math.random() - 0.5) * 4, 0.08, 480);
+        }
+      }
+    }
+
+    // Slowing a fall: the element blasts straight down from both hands (fire for
+    // a fire bender, wind for an air bender: the look follows the fighter).
+    if (s.braking) {
+      const t = performance.now();
+      const air = kit.element === "air";
+      for (const name of ["mixamorigLeftHand", "mixamorigRightHand"]) {
+        const b = bones.get(name);
+        if (!b) continue;
+        b.getWorldPosition(_world);
+        // Air: a thick downdraft of wind from each palm, spreading as it goes; fire: a jet of flame.
+        for (let r = 0; r < (air ? 4 : 2); r++) {
+          spawnJet(t, _world.x, _world.y - 0.05, _world.z,
+            (Math.random() - 0.5) * (air ? 2.4 : 1.4), -9 - Math.random() * 4, (Math.random() - 0.5) * (air ? 2.4 : 1.4),
+            air ? 0.8 + Math.random() * 0.35 : 0.42, air ? 420 + Math.random() * 200 : 260 + Math.random() * 120);
+        }
+      }
+      // Air: a ring of wind pulses out under her feet as she pushes off the air.
+      if (air && t - brakeRing.current > 220) {
+        brakeRing.current = t;
+        const hips = bones.get("mixamorigHips");
+        if (hips) {
+          hips.getWorldPosition(_world);
+          spawnShockwave(t, _world.x, _world.y - 1.1, _world.z, 1.4, 360);
+        }
+      }
+    }
+
+    // Cartwheel (water): her hands do not reach the ground, so a block of ice
+    // rises under each hand as it plants, and she cartwheels off it.
+    if (waterLook && ability?.anim && ability.id.includes("cartwheel")) {
+      const cw = cartwheel.current;
+      if (cw.seq !== combat.actionSeq) { cw.seq = combat.actionSeq; cw.planted.clear(); cw.lastY.clear(); cw.under.clear(); }
+      const t = ability.anim.start + ((performance.now() - combat.actionStartedAt) / 1000) * cutTimeScale(ability);
+      const root = object.parent?.parent;
+      if (root && t > 0.95 && t < 1.85) {
+        root.getWorldPosition(_hand2);
+        const ground = _hand2.y - CAPSULE_HEIGHT / 2;
+        for (const name of ["mixamorigLeftHand", "mixamorigRightHand"]) {
+          const b = bones.get(name);
+          if (!b) continue;
+          b.getWorldPosition(_world);
+          // A planted hand keeps its block under it (she is still travelling) until it lifts off.
+          const held = cw.under.get(name);
+          if (held) {
+            if (performance.now() - held.at < 320 && _world.y - ground < held.h + 0.2) {
+              held.shell.x = _world.x;
+              held.shell.z = _world.z;
+            } else {
+              cw.under.delete(name);
+            }
+          }
+          if (cw.planted.has(name)) continue;
+          const prev = cw.lastY.get(name);
+          cw.lastY.set(name, _world.y);
+          const h = _world.y - ground;
+          // The hand has just passed its lowest point, near the ground: plant it on ice.
+          if (prev !== undefined && _world.y > prev && h > 0.05 && h < 1.0) {
+            cw.planted.add(name);
+            const shell = spawnIceShell(performance.now(), _world.x, ground + h / 2 + 0.15, _world.z, Math.max(0.12, h / 2.5), 900);
+            cw.under.set(name, { shell, at: performance.now(), h });
+          }
+        }
+      }
+    }
+
+    // Fire trails off the striking limb: from just before the strike lands
+    // until a moment after, so each move draws a flame arc in the air.
+    if (ability?.limb) {
+      const elapsed = performance.now() - combat.actionStartedAt;
+      const from = ability.windupMs * 0.45;
+      const to = ability.windupMs + ability.activeMs + 160;
+      const limb = ability.limb;
+      if (elapsed >= from && elapsed <= to) {
+        // Both hands trace the circle in fire for a two-handed move.
+        for (const name of limb.also ? [limb.bone, limb.also] : [limb.bone]) {
+          const bone = bones.get(name);
+          if (!bone) continue;
+          bone.getWorldPosition(_world);
+          if (waterLook) {
+            // Water: the held stream does the lashing (WaterEffects); the limb only sheds spray.
+            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.7);
+          } else {
+            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size);
+            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.8);
+          }
+        }
+      }
+    }
+  });
+
+  return (
+    <group position={[0, offsetY, 0]} scale={scale}>
+      <primitive object={object} />
+    </group>
+  );
+}

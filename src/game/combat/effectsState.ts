@@ -1,0 +1,523 @@
+// Pooled visual effects. Plain mutable data: the combat system fills it,
+// Effects.tsx draws it. Nothing is allocated per shot, hit or frame.
+
+export type ProjectileFx = {
+  alive: boolean;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  bornAt: number;
+  radius: number;
+  lifetimeMs: number;
+  damage: number;
+  homing: boolean;
+  /** An ice spear: drawn as a shard, and its hit freezes. */
+  ice: boolean;
+  freezeMs: number;
+  /** A water snake: a weaving serpent of water. */
+  snake: boolean;
+  /** A rock or boulder (earth): drawn as tumbling stone. */
+  rock: boolean;
+  /** The element it was thrown with (0 fire, 1 water, 2 earth): how it is drawn. */
+  elem: number;
+  /** Which fighter threw it: only that fighter's combat system moves it, and it never hits its owner. */
+  owner: string;
+};
+
+export const PROJECTILE_COUNT = 16;
+export const projectiles: ProjectileFx[] = Array.from({ length: PROJECTILE_COUNT }, () => ({
+  alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, bornAt: 0, radius: 0.35, lifetimeMs: 1500, damage: 0, homing: false, ice: false, freezeMs: 0, snake: false, rock: false, elem: 0, owner: "",
+}));
+
+export function spawnProjectile(
+  now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number,
+  speed: number, radius: number, lifetimeMs: number, damage: number, homing = false,
+  opts: { ice?: boolean; freezeMs?: number; snake?: boolean; owner?: string } = {},
+): void {
+  const p = projectiles.find((q) => !q.alive);
+  if (!p) return;
+  p.alive = true; p.x = x; p.y = y; p.z = z;
+  p.vx = dx * speed; p.vy = dy * speed; p.vz = dz * speed;
+  p.bornAt = now; p.radius = radius; p.lifetimeMs = lifetimeMs; p.damage = damage; p.homing = homing;
+  p.ice = opts.ice ?? false; p.freezeMs = opts.freezeMs ?? 0; p.snake = opts.snake ?? false;
+  p.rock = earthLook;
+  p.elem = lookElem();
+  p.owner = opts.owner ?? fxOwner;
+}
+
+// --- particles ------------------------------------------------------------
+
+/** 0 = flame puff, 1 = spark, 2 = jet flame (cooler: tops out at yellow, so overlapping jets never blow out to white). */
+export type ParticleKind = 0 | 1 | 2;
+
+export type Particle = {
+  alive: boolean;
+  kind: ParticleKind;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  /** Extra vertical acceleration: flames rise (positive), sparks fall (negative). */
+  rise: number;
+  bornAt: number;
+  lifeMs: number;
+  size: number;
+  seed: number;
+  /** 0 fire, 1 water, 2 earth: the look of whoever made it (two fighters can bend different elements). */
+  elem: number;
+};
+
+export const PARTICLE_COUNT = 900;
+
+export const particles: Particle[] = Array.from({ length: PARTICLE_COUNT }, () => ({
+  alive: false, kind: 0 as ParticleKind, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+  rise: 0, bornAt: 0, lifeMs: 500, size: 0.5, seed: Math.random(), elem: 0,
+}));
+
+/** True while the fighter being updated is a water bender: effects spawn as water, not flame. */
+export let waterLook = false;
+/** True while the fighter being updated is an earth bender: effects spawn as stone and dust. */
+export let earthLook = false;
+/** True while the fighter being updated is an air bender: effects spawn as pale streaks of wind. */
+export let airLook = false;
+
+/** 0 fire, 1 water, 2 earth: the current look as a number (stored on each particle). */
+export function lookElem(): number {
+  return waterLook ? 1 : earthLook ? 2 : airLook ? 3 : 0;
+}
+
+/** Which fighter is making effects right now (projectiles and waves remember it). */
+let fxOwner = "";
+
+/**
+ * Called when a fighter's frame begins: effects spawned from now on take its
+ * element's look, belong to it, and its spout and water ring are the current ones.
+ */
+export function bindFx(owner: string, element: string, fx: FighterFx): void {
+  fxOwner = owner;
+  waterLook = element === "water";
+  earthLook = element === "earth";
+  airLook = element === "air";
+  vortex = fx.vortex;
+  waterRing = fx.waterRing;
+}
+
+let next = 0;
+
+function spawn(
+  now: number, kind: ParticleKind, x: number, y: number, z: number,
+  vx: number, vy: number, vz: number, rise: number, size: number, lifeMs: number,
+): void {
+  const p = particles[next++ % PARTICLE_COUNT];
+  p.alive = true; p.kind = kind;
+  p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
+  p.rise = rise; p.bornAt = now; p.lifeMs = lifeMs; p.size = size;
+  p.seed = Math.random();
+  p.elem = lookElem();
+}
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+/** One flame puff. */
+export function spawnFlame(
+  now: number, x: number, y: number, z: number,
+  vx = 0, vy = 0.8, vz = 0, size = 0.5, lifeMs = 420, rise = 1.6,
+): void {
+  spawn(now, 0, x, y, z, vx, vy, vz, rise, size, lifeMs);
+}
+
+/** A flame from a jet nozzle (hands and feet). Cooler than a strike flame. */
+export function spawnJet(
+  now: number, x: number, y: number, z: number,
+  vx: number, vy: number, vz: number, size = 0.4, lifeMs = 280,
+): void {
+  spawn(now, 2, x, y, z, vx, vy, vz, 0, size, lifeMs);
+}
+
+export function spawnSpark(now: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size = 0.1, lifeMs = 500): void {
+  spawn(now, 1, x, y, z, vx, vy, vz, -9, size, lifeMs);
+}
+
+/** A small puff of fire at a limb tip, so a strike leaves a flame arc behind it. */
+export function emitLimbFlame(now: number, x: number, y: number, z: number, size: number): void {
+  if (airLook) {
+    // Wind off the limb: now and then a thin, short-lived wisp left in the air behind it.
+    if (Math.random() < 0.5) spawnFlame(now, x, y, z, rand(-0.4, 0.4), rand(-0.1, 0.3), rand(-0.4, 0.4), size * rand(0.3, 0.45), rand(180, 260), 0);
+    return;
+  }
+  if (waterLook) {
+    // Water clings to the hand: a faint mist and the odd droplet shaken off.
+    spawnFlame(now, x, y, z, rand(-0.3, 0.3), rand(-0.2, 0.3), rand(-0.3, 0.3), size * rand(0.9, 1.3), rand(320, 460), 0);
+    spawnFlame(now, x, y, z, rand(-1.5, 1.5), rand(-0.5, 1.5), rand(-1.5, 1.5), size * rand(0.6, 0.9), rand(260, 380), 0);
+    if (Math.random() < 0.7) spawnSpark(now, x, y, z, rand(-2.2, 2.2), rand(0.2, 2.2), rand(-2.2, 2.2), 0.07, rand(320, 560));
+    return;
+  }
+  const j = 0.06;
+  spawnFlame(now, x + rand(-j, j), y + rand(-j, j), z + rand(-j, j), rand(-0.3, 0.3), rand(0.3, 0.9), rand(-0.3, 0.3), size * rand(0.8, 1.2), rand(260, 380), 1.2);
+  if (Math.random() < 0.25) spawnSpark(now, x, y, z, rand(-1.5, 1.5), rand(0.5, 2), rand(-1.5, 1.5), 0.07, rand(300, 500));
+}
+
+/** Fire thrown outwards by an impact. */
+export function burst(now: number, x: number, y: number, z: number, heavy: boolean): void {
+  if (airLook) {
+    // A blast of air: wisps flung outward in a ring, and a puff at the centre.
+    const n = heavy ? 18 : 10;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.3;
+      const sp = rand(4, heavy ? 9 : 6);
+      spawnFlame(now, x, y, z, Math.cos(a) * sp, rand(-1, 2), Math.sin(a) * sp, rand(0.3, heavy ? 0.55 : 0.45), rand(200, 340), 0);
+    }
+    if (heavy) spawnShockwave(now, x, y - 0.3, z, 2.2, 320);
+    return;
+  }
+  if (earthLook) {
+    // Stone striking: a puff of dust and chips of rock thrown out.
+    dust(now, x, y, z, heavy ? 12 : 7, heavy ? 1.0 : 0.6);
+    return;
+  }
+  if (waterLook) {
+    // A splash: fine droplets thrown out and falling fast, and a few streaks of water.
+    const drops = heavy ? 34 : 16;
+    for (let i = 0; i < drops; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const sp = rand(2, heavy ? 8 : 5.5);
+      spawnSpark(now, x, y, z, Math.cos(theta) * sp, rand(1.5, heavy ? 7 : 5), Math.sin(theta) * sp, rand(0.05, 0.1), rand(380, 700));
+    }
+    const streaks = heavy ? 9 : 5;
+    for (let i = 0; i < streaks; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const sp = rand(3, heavy ? 6.5 : 4.5);
+      spawnFlame(now, x, y, z, Math.cos(theta) * sp, rand(1.5, 4), Math.sin(theta) * sp, rand(0.5, heavy ? 0.9 : 0.7), rand(260, 420), 1.2);
+    }
+    spawnFlame(now, x, y, z, 0, 0, 0, heavy ? 1.1 : 0.7, 150, 0); // a soft burst of mist
+    spawnSplash(now, x, y, z, heavy ? 1.3 : 0.8);
+    return;
+  }
+  // A short white-yellow flash at the point of contact.
+  spawnFlame(now, x, y, z, 0, 0, 0, heavy ? 2.1 : 1.3, heavy ? 170 : 120, 0);
+  const flames = heavy ? 16 : 9;
+  for (let i = 0; i < flames; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(rand(-0.3, 1));
+    const sp = rand(1.5, heavy ? 5 : 3.4);
+    spawnFlame(
+      now, x, y, z,
+      Math.sin(phi) * Math.cos(theta) * sp, Math.cos(phi) * sp * 0.8 + 0.5, Math.sin(phi) * Math.sin(theta) * sp,
+      rand(0.45, heavy ? 1.0 : 0.75), rand(320, heavy ? 560 : 440), 2,
+    );
+  }
+  const sparks = heavy ? 16 : 7;
+  for (let i = 0; i < sparks; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const sp = rand(2.5, 8);
+    spawnSpark(now, x, y, z, Math.cos(theta) * sp, rand(1.5, 6), Math.sin(theta) * sp, rand(0.07, 0.14), rand(380, 750));
+  }
+}
+
+// --- water surfaces ------------------------------------------------------------
+// Ribbons: a trail of points drawn as a flowing strip (a hand's trail, a thrown
+// stream). Splashes: a crown of water at an impact.
+
+export const RIBBON_COUNT = 40;
+export const RIBBON_POINTS = 48;
+export const RIBBON_LIFE_MS = 560;
+export type RibbonPoint = { x: number; y: number; z: number; t: number };
+export type Ribbon = { key: string; alive: boolean; width: number; lastT: number; pts: RibbonPoint[] };
+export const ribbons: Ribbon[] = Array.from({ length: RIBBON_COUNT }, () => ({ key: "", alive: false, width: 0.2, lastT: 0, pts: [] }));
+
+/** Add a point to the ribbon named `key` (it is created on first use and fades once points stop coming). */
+export function pushRibbon(key: string, now: number, x: number, y: number, z: number, width: number): void {
+  let r = ribbons.find((q) => q.alive && q.key === key);
+  if (!r) {
+    r = ribbons.find((q) => !q.alive) ?? ribbons.reduce((a, b) => (a.lastT < b.lastT ? a : b));
+    r.key = key; r.alive = true; r.pts.length = 0;
+  }
+  r.width = width; r.lastT = now;
+  r.pts.push({ x, y, z, t: now });
+  if (r.pts.length > RIBBON_POINTS) r.pts.shift();
+}
+
+export const SPLASH_COUNT = 8;
+export const SPLASH_LIFE_MS = 520;
+export type Splash = { alive: boolean; x: number; y: number; z: number; bornAt: number; size: number };
+export const splashes: Splash[] = Array.from({ length: SPLASH_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, bornAt: 0, size: 1 }));
+let nextSplash = 0;
+export function spawnSplash(now: number, x: number, y: number, z: number, size: number): void {
+  const s = splashes[nextSplash++ % SPLASH_COUNT];
+  s.alive = true; s.x = x; s.y = y; s.z = z; s.bornAt = now; s.size = size;
+}
+
+// --- ice ---------------------------------------------------------------------
+/** A shell of ice frozen around a target, which shatters when it ends. */
+export const ICE_SHELL_COUNT = 24;
+export type IceShell = { alive: boolean; x: number; y: number; z: number; r: number; bornAt: number; ms: number };
+export const iceShells: IceShell[] = Array.from({ length: ICE_SHELL_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, r: 0.6, bornAt: 0, ms: 1000 }));
+let nextShell = 0;
+export function spawnIceShell(now: number, x: number, y: number, z: number, r: number, ms: number): IceShell {
+  // Refreezing the same target just restarts its shell.
+  const same = iceShells.find((q) => q.alive && Math.hypot(q.x - x, q.z - z) < 0.3);
+  const s = same ?? iceShells[nextShell++ % ICE_SHELL_COUNT];
+  s.alive = true; s.x = x; s.y = y; s.z = z; s.r = r; s.bornAt = now; s.ms = ms;
+  return s;
+}
+
+/** Ice left on the ground (the Ice Slide's path). */
+export const ICE_TILE_COUNT = 110;
+export const ICE_TILE_LIFE_MS = 4200;
+export type IceTile = { alive: boolean; x: number; y: number; z: number; rot: number; bornAt: number; size: number; dx: number; dy: number; dz: number };
+export const iceTiles: IceTile[] = Array.from({ length: ICE_TILE_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, rot: 0, bornAt: 0, size: 1, dx: 0, dy: 0, dz: 1 }));
+let nextTile = 0;
+let lastTileX = 1e9, lastTileY = 1e9, lastTileZ = 1e9;
+/** `d*`: the direction of the slide, so a plate tilts with it (a ramp when she slides upward). */
+export function spawnIceTile(now: number, x: number, y: number, z: number, dx = 0, dy = 0, dz = 1): void {
+  if (Math.hypot(x - lastTileX, y - lastTileY, z - lastTileZ) < 0.45) return; // one plate per step
+  lastTileX = x; lastTileY = y; lastTileZ = z;
+  const t = iceTiles[nextTile++ % ICE_TILE_COUNT];
+  t.alive = true; t.x = x; t.y = y; t.z = z; t.rot = Math.random() * Math.PI; t.bornAt = now; t.size = rand(0.95, 1.3);
+  t.dx = dx; t.dy = dy; t.dz = dz;
+}
+
+/** A wall of water raised from the ground that rolls forward (Tidal Wave, Great Tide). */
+export const WAVE_COUNT = 4;
+export const WAVE_RISE_MS = 280;
+export const WAVE_TRAVEL_MS = 950;
+export const WAVE_FALL_MS = 300;
+export const WAVE_SPEED = 9.5; // metres per second while it rolls
+export type Wave = {
+  alive: boolean; x: number; y: number; z: number; dx: number; dz: number;
+  bornAt: number; width: number; height: number; damage: number; hit: Set<string>; owner: string;
+};
+export const waves: Wave[] = Array.from({ length: WAVE_COUNT }, () => ({
+  alive: false, x: 0, y: 0, z: 0, dx: 0, dz: 1, bornAt: 0, width: 5, height: 2.5, damage: 0, hit: new Set<string>(), owner: "",
+}));
+let nextWave = 0;
+export function spawnWave(now: number, x: number, y: number, z: number, dx: number, dz: number, width: number, height: number, damage: number): void {
+  const w = waves[nextWave++ % WAVE_COUNT];
+  w.alive = true; w.x = x; w.y = y; w.z = z; w.dx = dx; w.dz = dz; w.bornAt = now;
+  w.width = width; w.height = height; w.damage = damage; w.hit.clear(); w.owner = fxOwner;
+}
+/** How far the wave has rolled from where it rose, in metres. */
+export function waveDistance(w: Wave, now: number): number {
+  return (Math.max(0, Math.min(now - w.bornAt, WAVE_RISE_MS + WAVE_TRAVEL_MS) - WAVE_RISE_MS) / 1000) * WAVE_SPEED;
+}
+
+/**
+ * A water spout: a spinning column of water raised under her that lifts her
+ * high into the air and carries her while she fights from it. It grinds
+ * whatever is near its base, then collapses and drops her.
+ */
+export const VORTEX_GATHER_MS = 520; // a circle of water swirls in before the column rises
+export const VORTEX_MS = 4000;
+export const VORTEX_RADIUS = 2.6;
+export const VORTEX_LIFT = 5; // metres above the ground she rides at
+export function createVortex() {
+  return { alive: false, bornAt: 0, x: 0, y: 0, z: 0, groundY: 0, damage: 0, lastTick: 0 };
+}
+export type Vortex = ReturnType<typeof createVortex>;
+/** The spout of the fighter being updated (each fighter has its own). */
+export let vortex: Vortex = createVortex();
+export function spawnVortex(now: number, damage: number, x: number, groundY: number, z: number): void {
+  vortex.alive = true; vortex.bornAt = now; vortex.damage = damage; vortex.lastTick = 0;
+  vortex.x = x; vortex.z = z; vortex.groundY = groundY; vortex.y = groundY;
+}
+
+/**
+ * A ring of water held around her waist (not the spout): for a while it fires
+ * small blasts of water out of the ring at whatever is in front of her.
+ */
+export const RING_MS = 2400;
+export const RING_SHOT_MS = 160;
+export function createWaterRing() {
+  return { alive: false, bornAt: 0, lastShot: 0, damage: 3, angle: 0 };
+}
+export type WaterRing = ReturnType<typeof createWaterRing>;
+/** The water ring of the fighter being updated (each fighter has its own). */
+export let waterRing: WaterRing = createWaterRing();
+
+/** A fighter's own effects that follow him around. */
+export type FighterFx = { vortex: Vortex; waterRing: WaterRing };
+export function createFighterFx(): FighterFx {
+  return { vortex: createVortex(), waterRing: createWaterRing() };
+}
+
+export function spawnWaterRing(now: number, damage: number): void {
+  waterRing.alive = true; waterRing.bornAt = now; waterRing.lastShot = now; waterRing.damage = damage; waterRing.angle = 0;
+}
+
+// --- earth -----------------------------------------------------------------------
+/**
+ * Stone torn out of the ground: a pillar (a hexagonal column), a spike, or a
+ * slab. It bursts up out of the ground, holds, then sinks back into it.
+ */
+export type StoneKind = 0 | 1 | 2; // 0 pillar, 1 spike, 2 slab
+export const STONE_COUNT = 40;
+export const STONE_RISE_MS = 140;
+export const STONE_SINK_MS = 320;
+export type Stone = {
+  alive: boolean; kind: StoneKind; x: number; y: number; z: number;
+  h: number; r: number; tilt: number; yaw: number; bornAt: number; ms: number;
+};
+export const stones: Stone[] = Array.from({ length: STONE_COUNT }, () => ({
+  alive: false, kind: 0 as StoneKind, x: 0, y: 0, z: 0, h: 1, r: 0.5, tilt: 0, yaw: 0, bornAt: 0, ms: 1000,
+}));
+let nextStone = 0;
+/** A stone rising from the ground at (x, groundY, z): `h` tall, `r` wide, held for `ms`. */
+export function spawnStone(now: number, kind: StoneKind, x: number, groundY: number, z: number, h: number, r: number, ms: number, tilt = 0): void {
+  const s = stones[nextStone++ % STONE_COUNT];
+  s.alive = true; s.kind = kind; s.x = x; s.y = groundY; s.z = z; s.h = h; s.r = r; s.ms = ms;
+  s.tilt = tilt; s.yaw = Math.random() * Math.PI * 2; s.bornAt = now;
+  dust(now, x, groundY + 0.1, z, 6 + Math.round(r * 6), r + 0.4);
+}
+
+/** A ring of dust thrown out along the ground, and a few pebbles. */
+export function dust(now: number, x: number, y: number, z: number, n: number, spread: number): void {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(1.2, 3.2) * spread;
+    spawnFlame(now, x + Math.cos(a) * spread * 0.4, y, z + Math.sin(a) * spread * 0.4, Math.cos(a) * sp, rand(0.4, 1.6), Math.sin(a) * sp, rand(0.6, 1.1), rand(420, 700), 0.4);
+  }
+  for (let i = 0; i < Math.ceil(n / 2); i++) {
+    const a = Math.random() * Math.PI * 2;
+    spawnSpark(now, x, y + 0.2, z, Math.cos(a) * rand(2, 5), rand(2, 5), Math.sin(a) * rand(2, 5), rand(0.07, 0.12), rand(450, 750));
+  }
+}
+
+/** Ice breaking: white shards thrown out. */
+export function shatter(now: number, x: number, y: number, z: number, big: boolean): void {
+  const n = big ? 26 : 14;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(2, big ? 7 : 5);
+    spawnSpark(now, x, y + rand(-0.4, 0.4), z, Math.cos(a) * sp, rand(1, 5), Math.sin(a) * sp, rand(0.07, 0.13), rand(400, 700));
+  }
+}
+
+/** A column of flame rising from the ground. */
+export function pillarFx(now: number, x: number, y: number, z: number): void {
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 0.55;
+    spawnFlame(
+      now, x + Math.cos(a) * r, y + Math.random() * 0.4, z + Math.sin(a) * r,
+      rand(-0.4, 0.4), rand(4, 9), rand(-0.4, 0.4), rand(0.9, 1.5), rand(550, 900), 3,
+    );
+  }
+  for (let i = 0; i < 10; i++) {
+    spawnSpark(now, x, y + 0.5, z, rand(-2.5, 2.5), rand(3, 9), rand(-2.5, 2.5), 0.1, 700);
+  }
+}
+
+/** The finale of a big special: a ring of fire thrown outward, pillars, and sparks. */
+export function explosionFx(now: number, x: number, y: number, z: number, dirX: number, dirZ: number): void {
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2 + Math.random() * 0.2;
+    const sp = rand(9, 14);
+    spawnFlame(now, x, y - 0.5, z, Math.cos(a) * sp, rand(0.6, 2), Math.sin(a) * sp, rand(0.8, 1.3), rand(450, 700), 1.5);
+  }
+  pillarFx(now, x + dirX * 1.5, y - 0.6, z + dirZ * 1.5);
+  pillarFx(now, x, y - 0.6, z);
+  for (let i = 0; i < 24; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(4, 14);
+    spawnSpark(now, x, y, z, Math.cos(a) * sp, rand(2, 10), Math.sin(a) * sp, 0.1, 800);
+  }
+}
+
+/** The flight boost: a blast of jets behind him and a ring of fire around him. */
+export function boostFx(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+  for (let i = 0; i < 34; i++) {
+    const sp = rand(9, 18);
+    spawnJet(
+      now, x + rand(-0.2, 0.2), y + rand(-0.4, 0.2), z + rand(-0.2, 0.2),
+      -dx * sp + rand(-1.8, 1.8), -dy * sp + rand(-1.8, 1.8), -dz * sp + rand(-1.8, 1.8),
+      rand(0.7, 1.1), rand(320, 520),
+    );
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    spawnFlame(now, x, y, z, Math.cos(a) * 7, rand(-1, 1), Math.sin(a) * 7, rand(0.5, 0.8), rand(260, 420), 0.5);
+  }
+  spawnFlame(now, x, y, z, 0, 0, 0, 2.4, 170, 0); // a flash as it ignites
+  for (let i = 0; i < 22; i++) {
+    spawnSpark(now, x, y, z, -dx * rand(4, 12) + rand(-4, 4), -dy * rand(4, 12) + rand(-2, 5), -dz * rand(4, 12) + rand(-4, 4), rand(0.07, 0.13), rand(400, 750));
+  }
+}
+
+/** The jets hit the ground below him: fire splashes outward along the floor. */
+export function groundBlast(now: number, x: number, y: number, z: number, count: number): void {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(3, 7);
+    spawnFlame(now, x, y + 0.1, z, Math.cos(a) * sp, rand(0.4, 1.6), Math.sin(a) * sp, rand(0.45, 0.8), rand(260, 430), 1.2);
+  }
+  if (Math.random() < 0.6) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(3, 9);
+    spawnSpark(now, x, y + 0.1, z, Math.cos(a) * sp, rand(1, 4), Math.sin(a) * sp, rand(0.06, 0.11), rand(350, 650));
+  }
+}
+
+/** Clear every effect in flight (a new round, a new match). */
+export function clearEffects(): void {
+  for (const p of projectiles) p.alive = false;
+  for (const p of particles) p.alive = false;
+  for (const r of ribbons) { r.alive = false; r.pts.length = 0; }
+  for (const x of splashes) x.alive = false;
+  for (const x of iceShells) x.alive = false;
+  for (const x of iceTiles) x.alive = false;
+  for (const x of waves) x.alive = false;
+  for (const x of stones) x.alive = false;
+  for (const x of shockwaves) x.alive = false;
+  for (const x of tornadoes) x.alive = false;
+}
+
+/** A parry: a flash of white and gold sparks where the blow was turned aside. */
+export function parryFx(now: number, x: number, y: number, z: number): void {
+  for (let i = 0; i < 22; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(4, 9);
+    spawnSpark(now, x, y, z, Math.cos(a) * sp, rand(-1, 4), Math.sin(a) * sp, rand(0.06, 0.11), rand(220, 420));
+  }
+}
+
+// --- air ---------------------------------------------------------------------------
+
+/** A ring of wind expanding outward (a gust landing, a slam, a double jump). */
+export const SHOCKWAVE_COUNT = 10;
+export type Shockwave = { alive: boolean; x: number; y: number; z: number; bornAt: number; radius: number; ms: number };
+export const shockwaves: Shockwave[] = Array.from({ length: SHOCKWAVE_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, bornAt: 0, radius: 2, ms: 400 }));
+let nextShock = 0;
+export function spawnShockwave(now: number, x: number, y: number, z: number, radius: number, ms: number): void {
+  const w = shockwaves[nextShock++ % SHOCKWAVE_COUNT];
+  w.alive = true; w.x = x; w.y = y; w.z = z; w.bornAt = now; w.radius = radius; w.ms = ms;
+}
+
+/**
+ * A tornado: it tears across the ground along its path, catching whatever it
+ * passes and throwing it up, a few times a second, until it blows itself out.
+ */
+export const TORNADO_COUNT = 4;
+export const TORNADO_MS = 2800;
+export const TORNADO_SPEED = 7; // m/s along its path
+export const TORNADO_RADIUS = 1.7;
+export type Tornado = {
+  alive: boolean; x: number; z: number; groundY: number; dx: number; dz: number;
+  bornAt: number; damage: number; owner: string; lastTick: number;
+};
+export const tornadoes: Tornado[] = Array.from({ length: TORNADO_COUNT }, () => ({
+  alive: false, x: 0, z: 0, groundY: 0, dx: 0, dz: 1, bornAt: 0, damage: 0, owner: "", lastTick: 0,
+}));
+let nextTornado = 0;
+export function spawnTornado(now: number, x: number, groundY: number, z: number, dx: number, dz: number, damage: number): void {
+  const t = tornadoes[nextTornado++ % TORNADO_COUNT];
+  t.alive = true; t.x = x; t.z = z; t.groundY = groundY; t.dx = dx; t.dz = dz;
+  t.bornAt = now; t.damage = damage; t.owner = fxOwner; t.lastTick = 0;
+}
+
+/** A gust: a cone of wind streaming forward from (x, y, z) along (dx, dz). */
+export function gustFx(now: number, x: number, y: number, z: number, dx: number, dz: number, reach: number): void {
+  for (let i = 0; i < 34; i++) {
+    const spread = (Math.random() - 0.5) * 0.7;
+    const c = Math.cos(spread), s = Math.sin(spread);
+    const vx = dx * c - dz * s, vz = dx * s + dz * c;
+    const sp = rand(reach * 1.6, reach * 2.6);
+    spawnFlame(now, x + vx * 0.3, y + rand(-0.4, 0.4), z + vz * 0.3, vx * sp, rand(-0.6, 0.8), vz * sp, rand(0.3, 0.55), rand(220, 360), 0);
+  }
+}
