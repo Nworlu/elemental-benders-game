@@ -3,6 +3,7 @@
 import { setQuality, useQuality } from "@/game/graphics";
 import { BUFFER_LABEL, BUFFER_SETTINGS, setBuffer, useBuffer } from "@/game/inputBuffer";
 import { markTutorialSeen, skipStep } from "@/game/tutorial/tutorial";
+import { setVolumes, useVolumes } from "@/game/audio/audio";
 import { useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { matchActions, useMatch } from "@/game/match/matchStore";
@@ -21,6 +22,7 @@ export function PauseOverlay() {
   const { locked, screen, phase, round, banner, online, trying, tutorial } = useMatch();
   const quality = useQuality();
   const buffer = useBuffer();
+  const volumes = useVolumes();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
   if (screen === "versus" && phase === "over") return null; // the result screen has its own buttons
@@ -54,6 +56,9 @@ export function PauseOverlay() {
             />
           )}
           <SmallButton onClick={() => setQuality(quality === "high" ? "low" : "high")} label={`Graphics: ${quality === "high" ? "High" : "Low"}`} />
+          {/* Sound and music volume. */}
+          <VolumeSlider label="Sound" value={volumes.sfx} onChange={(sfx) => setVolumes({ sfx })} />
+          <VolumeSlider label="Music" value={volumes.music} onChange={(music) => setVolumes({ music })} />
           {/* How long an early press is remembered: Short, Normal or Long (cycles). */}
           <SmallButton
             onClick={() => setBuffer(BUFFER_SETTINGS[(BUFFER_SETTINGS.indexOf(buffer) + 1) % BUFFER_SETTINGS.length])}
@@ -100,5 +105,20 @@ function SmallButton({ label, onClick }: { label: string; onClick: () => void })
     <button type="button" onClick={onClick} className="border border-white/25 px-5 py-2.5 text-xs tracking-[0.25em] uppercase hover:border-white/70">
       {label}
     </button>
+  );
+}
+
+function VolumeSlider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="flex items-center gap-3 border border-white/20 px-4 py-2 text-xs tracking-[0.2em] text-white/75 uppercase">
+      <span className="w-12">{label}</span>
+      <input
+        type="range" min={0} max={1} step={0.05} value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="h-1 w-28 cursor-pointer accent-[#e3c27a]"
+        aria-label={`${label} volume`}
+      />
+      <span className="w-8 text-right tabular-nums">{Math.round(value * 100)}</span>
+    </label>
   );
 }

@@ -32,6 +32,7 @@ import { SunkenRuins } from "./world/SunkenRuins";
 import { TrainingDummy } from "./world/TrainingDummy";
 import { TUTORIAL_DUMMY, TutorialDirector } from "./tutorial/TutorialDirector";
 import { NetSync } from "./net/NetSync";
+import { AudioDirector } from "./audio/AudioDirector";
 
 /**
  * Render resolution. By default the canvas renders at the screen's pixel ratio up
@@ -122,6 +123,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
         <ThirdPersonCamera />
         <LockOnMarker />
         <MatchDirector />
+        <AudioDirector />
         {match.online && <NetSync />}
       </Physics>
       <Effects />
