@@ -17,7 +17,7 @@ import type { MatchSnapshot } from "../net/net";
 import { DIFFICULTIES } from "./difficulty";
 import type { Difficulty } from "./difficulty";
 
-export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training";
+export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account";
 export type Phase = "intro" | "fight" | "ko" | "over";
 export type Side = "p1" | "cpu";
 
@@ -45,6 +45,9 @@ export type MatchState = {
   /** An online match: which side this player is. The host runs the rounds; "cpu" is the other player. */
   online: { role: "host" | "guest" } | null;
   error: string | null;
+  /** The creator: the fighter being edited (its id), or null for a new one; and the screen to go back to. */
+  editing: string | null;
+  returnTo: "title" | "select";
 };
 
 export const ROUND_SECONDS = 99;
@@ -69,6 +72,8 @@ let state: MatchState = {
   intent: "versus",
   online: null,
   error: null,
+  editing: null,
+  returnTo: "title",
 };
 
 const listeners = new Set<() => void>();
@@ -176,6 +181,26 @@ export const matchActions = {
       setup: { ...state.setup, p1: mine, cpu: theirs, arena: arenaId }, wins: { p1: 0, cpu: 0 }, result: null,
     });
     startRound(1);
+  },
+
+  /** The fighter creator: a new fighter, or one of the player's to change. */
+  goCreator(editing: string | null = null): void {
+    const returnTo = state.screen === "select" ? "select" : "title";
+    set({ screen: "creator", editing, returnTo, error: null });
+  },
+
+  /** Back from the creator; a fighter just saved becomes the player's pick. */
+  leaveCreator(saved?: string): void {
+    set({ screen: state.returnTo, editing: null, ...(saved ? { setup: { ...state.setup, p1: saved } } : {}) });
+  },
+
+  /** Signing in, creating an account, or the signed-in player's details. */
+  goAccount(): void {
+    set({ screen: "account", returnTo: state.screen === "select" ? "select" : "title" });
+  },
+
+  leaveAccount(): void {
+    set({ screen: state.returnTo });
   },
 
   /** The other player left mid-match. */

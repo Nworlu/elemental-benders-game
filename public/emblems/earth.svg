@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="earth">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#6f9a46" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#6f9a46" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#0b0d12"/>
+    </radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d6ebb8"/>
+      <stop offset="1" stop-color="#4f7a31"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" fill="#0b0d12"/>
+  <rect width="200" height="200" fill="url(#bg)"/>
+  <path d="M100 8 L192 100 L100 192 L8 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M100 22 L178 100 L100 178 L22 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.15" stroke-width="1"/>
+  <g transform="translate(100 96) scale(0.82) translate(-100 -95)">
+    <path d="M100 40 L138 64 L100 86 L62 64 Z" fill="#cfe6ad"/>
+    <path d="M62 64 L100 86 L100 140 L62 116 Z" fill="#8fbc5f"/>
+    <path d="M138 64 L138 116 L100 140 L100 86 Z" fill="#4f7a31"/>
+    <path d="M100 40 L138 64 L138 116 L100 140 L62 116 L62 64 Z" fill="none" stroke="#1b2a10" stroke-opacity="0.5" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+</svg>

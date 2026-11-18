@@ -31,6 +31,9 @@ import { CombatHud } from "@/components/ui/CombatHud";
 import { MatchHud } from "@/components/ui/MatchHud";
 import { PauseOverlay } from "@/components/ui/PauseOverlay";
 import { TitleScreen } from "@/components/ui/TitleScreen";
+import { AccountScreen } from "@/components/ui/AccountScreen";
+import { CharacterCreator } from "@/components/ui/CharacterCreator";
+import { startFighterSaves } from "./custom/customSaves";
 
 /**
  * Render resolution. By default the canvas renders at the screen's pixel ratio up
@@ -46,6 +49,8 @@ function initialDpr(): number | [number, number] {
 export default function GameCanvas() {
   const match = useMatch();
   useEffect(() => attachInput(), []);
+  // The player's own fighters, from their account (or this browser for a guest).
+  useEffect(() => startFighterSaves(), []);
 
   // The pointer locked to the canvas means playing; released (Esc) means paused.
   useEffect(() => {
@@ -82,6 +87,8 @@ export default function GameCanvas() {
       {match.screen === "title" && <TitleScreen />}
       {match.screen === "select" && <CharacterSelect />}
       {match.screen === "online" && <OnlineLobby />}
+      {match.screen === "creator" && <CharacterCreator />}
+      {match.screen === "account" && <AccountScreen />}
       {match.screen === "loading" && (
         <div className="absolute inset-0 grid place-items-center text-sm tracking-[0.3em] text-white/70 uppercase">Entering the arena…</div>
       )}

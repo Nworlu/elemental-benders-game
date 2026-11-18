@@ -2,6 +2,11 @@
 // (data/characters.ts or public/characters/<id>.json); this is only what the
 // menus show.
 
+import { BODIES } from "../custom/bodies";
+import { isCustomId } from "../custom/customCharacter";
+import { getCustomFighter } from "../custom/customRegistry";
+import { STYLES } from "../data/styles";
+
 export type Element = "fire" | "water" | "earth" | "air";
 
 export type RosterEntry = {
@@ -13,6 +18,8 @@ export type RosterEntry = {
   tagline: string;
   /** False while the character's moves are still being built. */
   ready: boolean;
+  /** A player-made fighter. */
+  custom?: boolean;
 };
 
 export const ROSTER: readonly RosterEntry[] = [
@@ -41,6 +48,13 @@ export const ELEMENT_COLOUR: Readonly<Record<Element, string>> = {
   air: "#e3b85c",
 };
 
+/** A fighter's card, a built-in one or a player-made one (shown with its element's emblem). */
 export function rosterEntry(id: string): RosterEntry | undefined {
-  return ROSTER.find((r) => r.id === id);
+  if (!isCustomId(id)) return ROSTER.find((r) => r.id === id);
+  const c = getCustomFighter(id);
+  if (!c) return undefined;
+  return {
+    id: c.id, name: c.name, element: c.element, style: STYLES[c.style]?.name ?? c.style, portrait: `/emblems/${c.element}.svg`,
+    tagline: `A ${BODIES[c.look.body].name.toLowerCase()} ${c.element} bender of your own making.`, ready: true, custom: true,
+  };
 }

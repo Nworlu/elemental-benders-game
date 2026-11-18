@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="fire">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#e0532f" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#e0532f" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#0b0d12"/>
+    </radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd59a"/>
+      <stop offset="1" stop-color="#e0532f"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" fill="#0b0d12"/>
+  <rect width="200" height="200" fill="url(#bg)"/>
+  <path d="M100 8 L192 100 L100 192 L8 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M100 22 L178 100 L100 178 L22 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.15" stroke-width="1"/>
+  <g transform="translate(100 96) scale(0.82) translate(-100 -95)">
+    <path d="M100 40 C112 62 132 72 130 102 C129 126 114 142 100 146 C86 142 71 126 70 102 C69 84 80 74 86 62 C88 76 94 82 98 84 C96 66 98 52 100 40 Z" fill="url(#g)"/>
+    <path d="M100 92 C108 104 116 112 114 124 C112 136 106 140 100 141 C94 140 88 136 86 124 C85 114 92 106 100 92 Z" fill="#fff3d6" fill-opacity="0.85"/>
+  </g>
+</svg>

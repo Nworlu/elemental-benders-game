@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
+import { useMyFighters } from "@/game/custom/customRegistry";
 import { getNet, hostRoom, joinRoom, leaveRoom, onNetMessage, send, setLocalCharacter, useNet } from "@/game/net/net";
 import { ARENAS } from "@/game/world/arenas";
 import type { ArenaId } from "@/game/world/arenas";
@@ -16,7 +17,8 @@ export function OnlineLobby() {
   const net = useNet();
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
-  const mine = setup.p1;
+  const mine = useMyFighters();
+  const myPick = setup.p1;
 
   // The guest starts when the host does.
   useEffect(
@@ -36,8 +38,8 @@ export function OnlineLobby() {
   const start = () => {
     const theirs = getNet().remoteCharacter;
     if (!theirs) return;
-    send({ t: "start", arena: setup.arena, hostCharacter: mine, guestCharacter: theirs });
-    void matchActions.startOnline("host", setup.arena, mine, theirs);
+    send({ t: "start", arena: setup.arena, hostCharacter: myPick, guestCharacter: theirs });
+    void matchActions.startOnline("host", setup.arena, myPick, theirs);
   };
   const back = () => {
     leaveRoom();
@@ -60,14 +62,14 @@ export function OnlineLobby() {
         <section>
           <h2 className="mb-2 text-xs tracking-[0.3em] text-white/50 uppercase">Your fighter</h2>
           <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
-            {ROSTER.map((r) => (
+            {[...mine.flatMap((c) => { const r = rosterEntry(c.id); return r ? [r] : []; }), ...ROSTER].map((r) => (
               <button
                 key={r.id}
                 type="button"
                 disabled={!r.ready}
                 onClick={() => pick(r.id)}
                 className={`relative aspect-[5/4] overflow-hidden rounded-sm border text-left transition ${
-                  !r.ready ? "cursor-not-allowed border-white/5 opacity-40 grayscale" : mine === r.id ? "border-[#4aa3ff]" : "border-white/15 hover:border-white/60"
+                  !r.ready ? "cursor-not-allowed border-white/5 opacity-40 grayscale" : myPick === r.id ? "border-[#4aa3ff]" : "border-white/15 hover:border-white/60"
                 }`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -84,7 +86,7 @@ export function OnlineLobby() {
             <div className="flex flex-col gap-3 rounded-sm border border-white/12 p-5">
               <h3 className="font-display text-xl">Host a game</h3>
               <p className="text-xs leading-relaxed text-white/55">Get a room code and send it to your friend.</p>
-              <button type="button" onClick={() => void hostRoom(mine)} className="mt-auto border border-[#e3c27a] bg-[#e3c27a] px-6 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+              <button type="button" onClick={() => void hostRoom(myPick)} className="mt-auto border border-[#e3c27a] bg-[#e3c27a] px-6 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
                 Host
               </button>
             </div>
@@ -92,7 +94,7 @@ export function OnlineLobby() {
               className="flex flex-col gap-3 rounded-sm border border-white/12 p-5"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (code.trim().length >= 4) void joinRoom(code, mine);
+                if (code.trim().length >= 4) void joinRoom(code, myPick);
               }}
             >
               <h3 className="font-display text-xl">Join a game</h3>
