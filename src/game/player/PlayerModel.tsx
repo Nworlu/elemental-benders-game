@@ -21,6 +21,8 @@ import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
+import { getMatch } from "../match/matchStore";
+import { victoryPoseOf } from "../progress/wear";
 
 
 // The capsule is 2 * (halfHeight + radius) tall; the model is scaled to
@@ -83,6 +85,13 @@ function handClosure(kit: Kit, a: Ability | undefined): number {
   return kit.element === "fire" || kit.element === "earth" ? 1 : 0.4;
 }
 
+/** This fighter's side has just won the round or the match (the knockout or result is showing). */
+function wonJustNow(human: boolean): boolean {
+  const m = getMatch();
+  if (m.screen !== "versus" || (m.phase !== "ko" && m.phase !== "over")) return false;
+  return m.banner?.tone === (human ? "win" : "lose");
+}
+
 export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit }) {
   // The character and the locomotion clips are used as they are (same
   // skeleton). The combat strikes are cut from long mocap files made for
@@ -98,6 +107,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const moves = useMemo(() => [...kit.abilities.values()].filter((a) => a.anim), [kit]);
   const animFiles = files.moves;
   const combatFbx = useFbxs(animFiles);
+  // The victory pose this fighter plays when it wins a round or the match (its player's choice; the stance plays nothing).
+  const pose = useMemo(() => victoryPoseOf(fighterId, kit), [fighterId, kit]);
+  const poseFbx = useFbxs(useMemo(() => (pose.anim ? [pose.anim.file] : []), [pose]));
 
   const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
     const object = clone(scene);
@@ -154,6 +166,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
 
+    // The victory pose (its own hip height kept, so a flip rises and lands; it stays in place).
+    if (pose.anim && poseFbx[0]) clips.victory = retarget(poseFbx[0], "victory", pose.anim.start, pose.anim.end);
+
     // Upper-body versions of the hand strikes, played over separate legs.
     for (const m of moves) {
       if (isHandStrike(m)) clips[`${m.id}:upper`] = splitClip(clips[m.id], (b) => !LOWER_BONE.test(b), `${m.id}:upper`);
@@ -189,7 +204,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx]);
 
   // Bones that carry fire, looked up once.
   const bones = useMemo(() => {
@@ -235,7 +250,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
     for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
     for (const name of Object.keys(clips) as ActionKey[]) {
-      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
         a[name]!.setLoop(THREE.LoopOnce, 1);
         a[name]!.clampWhenFinished = true;
       }
@@ -324,6 +339,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       if (st && st.time > 0.5) st.time = 0.5;
     } else if (tNow < combat.hitUntil) {
       play("hit", 1, 0, 0.05, combat.hitSeq);
+    } else if (actions.current.victory && !combat.actionId && wonJustNow(fighter.human)) {
+      // Won the round or the match: the victory pose, once, held at its end.
+      play("victory", 1, 0, 0.25, getMatch().round);
     } else if (performance.now() < combat.parryEndsAt || combat.guardMode !== "none") {
       // The guard: snapped up fast (the clip raises it over 0.4 s; this takes 0.15),
       // and held up while blocking (the clip holds its guard from 0.45 s to 1.2 s).

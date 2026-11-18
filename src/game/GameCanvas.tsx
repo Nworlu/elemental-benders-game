@@ -17,11 +17,13 @@ import { PauseOverlay } from "@/components/ui/PauseOverlay";
 import { TitleScreen } from "@/components/ui/TitleScreen";
 import { AccountScreen } from "@/components/ui/AccountScreen";
 import { CharacterCreator } from "@/components/ui/CharacterCreator";
+import { ProgressScreen } from "@/components/ui/ProgressScreen";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
 import { FEATURES } from "./features";
 import { accountActions, getAccount } from "./account/account";
 import { myFighters } from "./custom/customRegistry";
 import { loadArenaCode } from "./arenaCode";
+import { getProgress, progressActions, startProgressSaves } from "./progress/progressStore";
 
 // The fight's 3D scene and physics engine, loaded apart from the menus (see arenaCode.ts).
 const ArenaCanvas = lazy(loadArenaCode);
@@ -34,6 +36,8 @@ export default function GameCanvas() {
   useEffect(() => {
     if (FEATURES.customFighters) startFighterSaves();
   }, []);
+  // The player's levels, mastery and challenges (from their account, or this browser for a guest).
+  useEffect(() => startProgressSaves(), []);
 
   // The pointer locked to the canvas means playing; released (Esc) means paused.
   useEffect(() => {
@@ -62,6 +66,7 @@ export default function GameCanvas() {
       w.__particles = particles;
       w.__fx = { spawnIceWall, iceWalls };
       w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
+      w.__progress = { get: getProgress, actions: progressActions };
     }
   }, []);
 
@@ -79,6 +84,7 @@ export default function GameCanvas() {
       {match.screen === "online" && <OnlineLobby />}
       {match.screen === "creator" && FEATURES.customFighters && <CharacterCreator />}
       {match.screen === "account" && FEATURES.accounts && <AccountScreen />}
+      {match.screen === "progress" && <ProgressScreen />}
       {match.screen === "loading" && <LoadingScreen progress={match.loadProgress} />}
       {inArena && (
         <>

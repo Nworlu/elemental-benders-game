@@ -8,6 +8,10 @@ import type { RosterEntry } from "@/game/match/roster";
 import { ARENAS } from "@/game/world/arenas";
 import { useMyFighters } from "@/game/custom/customRegistry";
 import { FEATURES } from "@/game/features";
+import { masteryOf } from "@/game/progress/progress";
+import { useProgress } from "@/game/progress/progressStore";
+import { badgeFor } from "@/game/progress/unlocks";
+import { BadgeMark } from "./ProgressScreen";
 
 type Side = "p1" | "cpu";
 
@@ -164,6 +168,10 @@ export function CharacterSelect() {
 }
 
 function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: string[]; onClick: () => void; onEdit?: () => void }) {
+  // Its mastery, once it has fought: the level and its badge.
+  const { progress } = useProgress();
+  const fought = !!progress.fighters[r.id];
+  const badge = badgeFor(progress, r.id);
   return (
     <div className="relative">
       <button
@@ -178,7 +186,11 @@ function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: st
         <img src={r.portrait} alt={r.name} className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105" />
         <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 45%, ${ELEMENT_COLOUR[r.element]}cc 100%)` }} />
         <div className="absolute inset-x-0 bottom-0 p-3">
-          <div className="font-display text-lg leading-none">{r.name}</div>
+          <div className="flex items-center gap-2">
+            <span className="font-display text-lg leading-none">{r.name}</span>
+            {badge && <BadgeMark badge={badge} />}
+            {fought && <span className="text-[10px] text-white/70 tabular-nums">M{masteryOf(progress, r.id).level}</span>}
+          </div>
           <div className="mt-1 text-[10px] tracking-[0.2em] text-white/75 uppercase">
             {r.ready ? `${r.element} · ${r.style}` : "Coming soon"}
           </div>

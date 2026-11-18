@@ -14,6 +14,10 @@ import type { DataConnection, Peer } from "peerjs";
 import { isCustomId, parseCustom } from "../custom/customCharacter";
 import { getCustomFighter, registerOpponentFighter } from "../custom/customRegistry";
 import { STYLES } from "../data/styles";
+import { rosterEntry } from "../match/roster";
+import { poseById } from "../progress/poses";
+import { getProgress } from "../progress/progressStore";
+import { equippedOf } from "../progress/unlocks";
 
 export type NetStatus = "idle" | "opening" | "waiting" | "connecting" | "connected" | "error";
 export type NetRole = "host" | "guest";
@@ -26,15 +30,21 @@ export type NetState = {
   error: string | null;
   /** The other player's chosen character, once they have said hello. */
   remoteCharacter: string | null;
+  /** What the other player's fighter wears: its title (as shown) and its victory pose. */
+  remoteWear: Wear;
   /** Round trip time in ms. */
   ping: number | null;
   /** How the two are connected: straight to each other, or through this game's server. */
   link: "direct" | "relay" | null;
 };
 
+/** A fighter's title (as shown, or null) and victory pose (an id), from its player's progress. */
+export type Wear = { title: string | null; pose: string };
+const NO_WEAR: Wear = { title: null, pose: "stance" };
+
 /** Messages between the two players. */
 export type NetMessage =
-  | { t: "hello"; character: string; custom?: unknown }
+  | { t: "hello"; character: string; custom?: unknown; wear?: unknown }
   | { t: "start"; arena: string; hostCharacter: string; guestCharacter: string }
   | { t: "state"; s: RemoteState }
   | { t: "press"; k: PressKind }
@@ -75,7 +85,7 @@ export type MatchSnapshot = {
 
 const PREFIX = "elemental-benders-";
 
-let state: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null };
+let state: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, remoteWear: NO_WEAR, ping: null, link: null };
 const listeners = new Set<() => void>();
 function set(patch: Partial<NetState>): void {
   state = { ...state, ...patch };
@@ -124,7 +134,17 @@ export function isOnline(): boolean {
 /** This side's hello: its character, and the fighter's data if the player made it. */
 function hello(character: string): NetMessage {
   const custom = isCustomId(character) ? getCustomFighter(character) : undefined;
-  return custom ? { t: "hello", character, custom } : { t: "hello", character };
+  const element = rosterEntry(character)?.element;
+  const wear: Wear = element ? equippedOf(getProgress().progress, character, element) : NO_WEAR;
+  return custom ? { t: "hello", character, custom, wear } : { t: "hello", character, wear };
+}
+
+/** The other side's title and pose, checked: a title is short plain text, a pose one the game has. */
+function readWear(raw: unknown): Wear {
+  const w = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const title = typeof w.title === "string" && /^[\p{L}\p{N} '’-]{1,24}$/u.test(w.title) ? w.title : null;
+  const pose = typeof w.pose === "string" && poseById(w.pose).id === w.pose ? w.pose : "stance";
+  return { title, pose };
 }
 
 /** A short code that is easy to read out: no 0/O or 1/I. */
@@ -158,7 +178,7 @@ function handleData(m: NetMessage): void {
       if (!r.ok || r.value.id !== m.character) return; // a fighter that does not check out is ignored
       registerOpponentFighter(r.value);
     }
-    set({ remoteCharacter: m.character });
+    set({ remoteCharacter: m.character, remoteWear: readWear(m.wear) });
   }
   for (const h of handlers) h(m);
 }
@@ -289,7 +309,7 @@ function opened(c: DataConnection, ms: number): Promise<boolean> {
 export async function hostRoom(character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
-  set({ status: "opening", role: "host", code: null, error: null, remoteCharacter: null, ping: null, link: null });
+  set({ status: "opening", role: "host", code: null, error: null, remoteCharacter: null, remoteWear: NO_WEAR, ping: null, link: null });
   const code = makeCode();
   // Open the room both ways at once: directly (the fast way), and on this game's server where it has a relay.
   const [direct, relay] = await Promise.all([
@@ -320,7 +340,7 @@ export async function joinRoom(code: string, character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
   const clean = code.trim().toUpperCase();
-  set({ status: "opening", role: "guest", code: clean, error: null, remoteCharacter: null, ping: null, link: null });
+  set({ status: "opening", role: "guest", code: clean, error: null, remoteCharacter: null, remoteWear: NO_WEAR, ping: null, link: null });
   armConnectTimeout();
   let directError: unknown = null;
   try {
@@ -368,7 +388,7 @@ export function leaveRoom(): void {
   hostRelay = null;
   peer?.destroy();
   peer = null;
-  set({ status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null });
+  set({ status: "idle", role: null, code: null, error: null, remoteCharacter: null, remoteWear: NO_WEAR, ping: null, link: null });
 }
 
 function friendly(e: unknown): string {

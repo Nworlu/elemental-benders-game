@@ -6,6 +6,11 @@ import { DIFFICULTIES } from "@/game/match/difficulty";
 import { WINS_NEEDED, matchActions, useMatch } from "@/game/match/matchStore";
 import { useNet } from "@/game/net/net";
 import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
+import { MatchRewards } from "./MatchRewards";
+import { BadgeMark } from "./ProgressScreen";
+import { useProgress } from "@/game/progress/progressStore";
+import { badgeFor, equippedOf } from "@/game/progress/unlocks";
+import type { Badge } from "@/game/progress/unlocks";
 
 type Bars = { p1: number; cpu: number; p1Meter: number; cpuMeter: number };
 
@@ -50,18 +55,23 @@ export function MatchHud() {
 
   const p1 = rosterEntry(setup.p1);
   const cpu = rosterEntry(setup.cpu);
+  // What each wears: the player's own title and badge, and online the other player's title.
+  const { progress } = useProgress();
+  const myTitle = p1 ? equippedOf(progress, p1.id, p1.element).title : null;
+  const myBadge = p1 ? badgeFor(progress, p1.id) : null;
+  const theirTitle = online ? net.remoteWear.title : null;
   const toneColour = banner?.tone === "win" ? "#f1d89a" : banner?.tone === "lose" ? "#ff8a80" : "#ffffff";
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none text-white">
       {/* Top bar: you on the left, the CPU on the right, the clock between. */}
       <div className="absolute inset-x-0 top-0 flex items-start justify-center gap-4 px-4 pt-3">
-        <SideBar name={p1?.name ?? "You"} tag="YOU" portrait={p1?.portrait} colour={p1 ? ELEMENT_COLOUR[p1.element] : "#888"} health={bars.p1} meter={bars.p1Meter} wins={wins.p1} />
+        <SideBar name={p1?.name ?? "You"} title={myTitle} badge={myBadge} tag="YOU" portrait={p1?.portrait} colour={p1 ? ELEMENT_COLOUR[p1.element] : "#888"} health={bars.p1} meter={bars.p1Meter} wins={wins.p1} />
         <div className="flex w-20 shrink-0 flex-col items-center">
           <div className="font-display text-4xl leading-none tabular-nums drop-shadow-[0_2px_6px_rgba(0,0,0,0.7)]">{timeLeft}</div>
           <div className="mt-1 text-[10px] tracking-[0.25em] text-white/70 uppercase">Round {round}</div>
         </div>
-        <SideBar name={cpu?.name ?? "CPU"} tag={foeTag} portrait={cpu?.portrait} colour={cpu ? ELEMENT_COLOUR[cpu.element] : "#888"} health={bars.cpu} meter={bars.cpuMeter} wins={wins.cpu} mirrored />
+        <SideBar name={cpu?.name ?? "CPU"} title={theirTitle} tag={foeTag} portrait={cpu?.portrait} colour={cpu ? ELEMENT_COLOUR[cpu.element] : "#888"} health={bars.cpu} meter={bars.cpuMeter} wins={wins.cpu} mirrored />
       </div>
 
       {/* Round banners. */}
@@ -77,7 +87,7 @@ export function MatchHud() {
       {/* The result. */}
       {phase === "over" && result && (
         <div className="pointer-events-auto absolute inset-0 grid place-items-center bg-black/55 backdrop-blur-[2px]">
-          <div className="fade-up flex flex-col items-center gap-6 text-center">
+          <div className="fade-up flex max-h-full flex-col items-center gap-5 overflow-y-auto py-6 text-center">
             <div className="text-xs tracking-[0.4em] text-white/60 uppercase">
               {wins.p1} – {wins.cpu}
             </div>
@@ -93,6 +103,7 @@ export function MatchHud() {
                     ? `${cpu?.name ?? "The CPU"} wins this one. Try again, or try an easier difficulty.`
                     : "Neither of you could finish it."}
             </p>
+            <MatchRewards fighterName={p1?.name ?? "Fighter"} />
             <div className="mt-2 flex gap-3">
               {online?.role === "guest" ? (
                 <span className="self-center px-4 text-xs tracking-[0.2em] text-white/55 uppercase">The host can start a rematch</span>
@@ -122,8 +133,8 @@ export function MatchHud() {
   );
 }
 
-function SideBar({ name, tag, portrait, colour, health, meter, wins, mirrored }: {
-  name: string; tag: string; portrait?: string; colour: string; health: number; meter: number; wins: number; mirrored?: boolean;
+function SideBar({ name, title, badge, tag, portrait, colour, health, meter, wins, mirrored }: {
+  name: string; title?: string | null; badge?: Badge | null; tag: string; portrait?: string; colour: string; health: number; meter: number; wins: number; mirrored?: boolean;
 }) {
   const low = health < 0.25;
   return (
@@ -134,7 +145,11 @@ function SideBar({ name, tag, portrait, colour, health, meter, wins, mirrored }:
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className={`flex items-baseline justify-between gap-2 ${mirrored ? "flex-row-reverse" : ""}`}>
-          <span className="truncate font-display text-lg leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">{name}</span>
+          <span className={`flex min-w-0 items-baseline gap-2 ${mirrored ? "flex-row-reverse" : ""}`}>
+            <span className="truncate font-display text-lg leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">{name}</span>
+            {badge && <BadgeMark badge={badge} />}
+            {title && <span className="truncate text-[11px] text-[#f1d89a] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">{title}</span>}
+          </span>
           <span className="text-[10px] tracking-[0.2em] text-white/70 uppercase">{tag}</span>
         </div>
         {/* Health drains from the inside edge toward the portrait. */}
