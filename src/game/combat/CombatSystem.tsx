@@ -97,6 +97,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     parryPressedAt: -1e9,
     lastFurrow: 0,
     fired: false,
+    /** Holding a charging move (heavy kept down). */
+    charging: false,
     lastBoostFx: 0,
     dashHit: new Set<string>(), // targets the current Ember Jet has already burned
     queue: [] as Ability[], // the rest of a special, played back to back
@@ -112,6 +114,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     combat.actionSeq++;
     combat.actionStartedAt = now;
     combat.actionExtraMs = 0;
+    combat.chargeMs = 0;
     if (a.landFx) { combat.landFxId = a.id; combat.landFxArmedAt = now; }
     // Launched by a pillar of rock bursting up under his feet (at the take-off, after the crouch).
     if (earthLook && a.landFx && a.kind === "melee" && a.leap) {
@@ -198,6 +201,10 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
     if (a.kind === "melee") {
       let hitAny = false;
+      // A charged move hits harder the longer it was held; a full charge breaks a guard and bursts into flame.
+      const share = a.charge ? Math.min(1, combat.chargeMs / a.charge.maxMs) : 0;
+      const full = !!a.charge && share >= 0.999;
+      const damage = a.charge ? Math.round(a.damage * (1 + (a.charge.damageMul - 1) * share)) : a.damage;
       const center = { x: p.x + dir.x * a.range * 0.55, y: p.y + 0.1, z: p.z + dir.z * a.range * 0.55 };
       for (const t of allTargets()) {
         if (!t.isAlive()) continue;
@@ -206,7 +213,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (horizontal > a.range + t.radius) continue;
         if (!spheresOverlap(center, a.radius, tc, t.radius)) continue;
         const point = { x: (center.x + tc.x) / 2, y: (center.y + tc.y) / 2, z: (center.z + tc.z) / 2 };
-        const heavy = a.damage >= 12;
+        const heavy = damage >= 12;
         hitAny = true;
         // A wall of ice between them takes the blow.
         if (iceWallBetween(p, tc)) {
@@ -214,11 +221,12 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           emitHit({ point, damage: 0, element: "water", heavy: false, label: "Ice blocks it" });
           continue;
         }
-        if (t.onHit(a.damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true }) === false) continue; // dodged or parried
-        gainSpecial(a.damage);
-        emitHit({ point, damage: a.damage, element: a.element, heavy });
+        if (t.onHit(damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true, guardBreak: full || a.guardBreak }) === false) continue; // dodged or parried
+        gainSpecial(damage);
+        emitHit({ point, damage, element: a.element, heavy });
         burst(now, point.x, point.y, point.z, heavy);
-        addShake(heavy ? 0.45 : 0.22);
+        if (full) spawnFlame(now, point.x, point.y, point.z, dir.x * 2, 0.5, dir.z * 2, 2.4, 260, 0);
+        addShake(full ? 0.7 : heavy ? 0.45 : 0.22);
         if (a.fx === "pillar" && !earthLook) pillarFx(now, tc.x, tc.y - 1, tc.z);
         if (a.freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, a.freezeMs);
       }
@@ -1028,6 +1036,26 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     // --- phase of the current action ------------------------------------
     const current = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+    // Kime: a move that charges stops, coiled, at its hold point for as long as
+    // heavy stays held (up to its limit). Its timing waits and its clip holds
+    // still (as in a hit pause), then it strikes the moment the key is let go.
+    if (current?.kind === "melee" && current.charge && !s.fired) {
+      const hold = current.windupMs * current.charge.holdAt;
+      const over = now - combat.actionStartedAt - hold;
+      if (over > 0 && input.heavyHeld && combat.chargeMs < current.charge.maxMs && now >= combat.hitUntil) {
+        const add = Math.min(over, current.charge.maxMs - combat.chargeMs);
+        combat.actionStartedAt += add;
+        combat.chargeMs += add;
+        combat.hitstopUntil = Math.max(combat.hitstopUntil, now + 30);
+        s.charging = true;
+      }
+    }
+    // A hold that charged belongs to that strike: kept down past a full charge, it
+    // does not run on into the next heavy move. Let go, the next press is free.
+    if (s.charging) {
+      if (!input.heavyHeld) s.charging = false;
+      s.heavyPressedAt = -1e9;
+    }
     if (current) {
       const e = now - combat.actionStartedAt;
       // (a dive is not over until it reaches the ground, however high it started)

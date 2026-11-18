@@ -117,6 +117,17 @@ describe("blocking", () => {
     expect(v.combat.guardMode).toBe("none");
     expect(v.combat.hitUntil).toBeGreaterThan(performance.now() + 900);
   });
+
+  it("a guard-breaking blow (a full kime) breaks a full guard in one hit", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    v.combat.guardMode = "guard";
+    v.combat.guard = 1;
+    hitFighter(v, 12, fromFront, { melee: true, guardBreak: true });
+    expect(v.combat.guard).toBe(0);
+    expect(v.combat.guardMode).toBe("none");
+    expect(v.combat.hitUntil).toBeGreaterThan(performance.now() + 900);
+  });
 });
 
 describe("caught in a special", () => {

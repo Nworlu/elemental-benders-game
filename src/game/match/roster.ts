@@ -39,7 +39,16 @@ export const ROSTER: readonly RosterEntry[] = [
     id: "aera", name: "Aera", element: "air", style: "Baguazhang", portrait: "/portraits/aera.jpg",
     tagline: "Circling, evasive and never still. Gusts, spinning kicks, a double jump and a tornado.", ready: true,
   },
+  // The new heroes, a row at a time in element order (fire, water, earth, air), so
+  // each column of the select screen is one element.
+  {
+    id: "kenzo", name: "Kenzo", element: "fire", style: "Karate", portrait: "/portraits/kenzo.jpg",
+    tagline: "Still, then explosive. Hold heavy to charge a kime punch that breaks any guard.", ready: true,
+  },
 ];
+
+/** The four masters, one per element: the faces of the title screen. */
+export const MASTERS: readonly RosterEntry[] = ROSTER.slice(0, 4);
 
 export const ELEMENT_COLOUR: Readonly<Record<Element, string>> = {
   fire: "#e0532f",

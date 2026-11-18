@@ -209,7 +209,7 @@ describe("combo names", () => {
 describe("what a fight loads", () => {
   const heroes = () => [
     resolveKit(CHARACTERS.kael, STYLES),
-    ...["lian", "toren", "aera", "ren"].map((id) => {
+    ...["lian", "toren", "aera", "ren", "kenzo"].map((id) => {
       const def = parseCharacter(JSON.parse(readFileSync(path.join(publicDir, `characters/${id}.json`), "utf8")));
       if (!def.ok) throw new Error(`${id}: ${def.errors.join("; ")}`);
       return resolveKit(def.value, STYLES);
@@ -228,5 +228,27 @@ describe("what a fight loads", () => {
     const models = new Set([...heroes().map((k) => kitFiles(k).model), ...Object.values(BODIES).map((b) => b.model)]);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     for (const m of models) expect(readFileSync(path.join(publicDir, m)).includes(png), `${m} (shrink it: scripts/assets/fbx_textures_to_jpeg.py)`).toBe(false);
+  });
+});
+
+describe("Kenzo (fire, Karate)", () => {
+  const raw = JSON.parse(readFileSync(path.join(publicDir, "characters/kenzo.json"), "utf8"));
+  it("resolves to a valid fire kit in his own style, stance and clips", () => {
+    const r = buildKit(raw);
+    if (!r.ok) throw new Error(r.errors.join("; "));
+    expect(r.kit.styleId).toBe("karate");
+    expect(r.kit.stance).toBe("/animations/kenzo/fight-idle.fbx");
+    for (const a of r.kit.abilities.values()) expect(a.element, a.id).toBe("fire");
+    for (const slot of ["light", "heavy", "forward", "back", "side", "sideLeft", "air", "shot"] as const) expect(r.kit.slots[slot]?.length, slot).toBeGreaterThan(0);
+  });
+  it("opens his heavy chain with a kime that charges, and a special that breaks guards", () => {
+    const r = buildKit(raw);
+    if (!r.ok) throw new Error(r.errors.join("; "));
+    const kime = r.kit.slots.heavy![0] as MeleeAbility;
+    expect(kime.charge).toBeDefined();
+    expect(kime.charge!.damageMul).toBeGreaterThan(1);
+    expect(kime.charge!.holdAt).toBeGreaterThan(0);
+    expect(kime.charge!.holdAt).toBeLessThan(1);
+    expect((r.kit.slots.special as MeleeAbility).guardBreak).toBe(true);
   });
 });
