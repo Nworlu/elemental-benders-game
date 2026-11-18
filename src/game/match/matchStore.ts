@@ -25,6 +25,7 @@ import { getProgress, progressActions } from "../progress/progressStore";
 import { poseById } from "../progress/poses";
 import { equippedOf } from "../progress/unlocks";
 import { isCustomId } from "../custom/customCharacter";
+import { resetTutorial } from "../tutorial/tutorial";
 import type { Kit } from "../core/kit";
 
 export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account" | "progress";
@@ -64,6 +65,8 @@ export type MatchState = {
   trying: boolean;
   /** While the loading screen shows: how many of the fighters' files are loaded, of how many. */
   loadProgress: { done: number; total: number } | null;
+  /** Training is the first-time tutorial (one dummy, the steps on screen; see tutorial/). */
+  tutorial: boolean;
 };
 
 export const ROUND_SECONDS = 99;
@@ -93,6 +96,7 @@ let state: MatchState = {
   creatorDraft: null,
   trying: false,
   loadProgress: null,
+  tutorial: false,
 };
 
 const listeners = new Set<() => void>();
@@ -203,7 +207,7 @@ export const matchActions = {
     setEscapeHandler(null);
     lockInputs(false);
     if (document.pointerLockElement) document.exitPointerLock();
-    set({ screen: "title", locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
+    set({ tutorial: false, screen: "title", locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
   },
 
   /** The progress screen: levels, mastery, challenges, and what each fighter wears. */
@@ -218,7 +222,7 @@ export const matchActions = {
     setEscapeHandler(null);
     lockInputs(false);
     if (document.pointerLockElement) document.exitPointerLock();
-    set({ screen: "select", locked: false, online: null, fighterIds: [], banner: null, result: null, ...(intent ? { intent } : {}) });
+    set({ tutorial: false, screen: "select", locked: false, online: null, fighterIds: [], banner: null, result: null, ...(intent ? { intent } : {}) });
   },
 
   /** The online lobby: host or join a room. */
@@ -229,7 +233,7 @@ export const matchActions = {
     setEscapeHandler(null);
     lockInputs(false);
     if (document.pointerLockElement) document.exitPointerLock();
-    set({ screen: "online", locked: false, online: null, fighterIds: [], banner: null, result: null, error });
+    set({ tutorial: false, screen: "online", locked: false, online: null, fighterIds: [], banner: null, result: null, error });
   },
 
   /**
@@ -241,7 +245,7 @@ export const matchActions = {
     set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(mine), resolveCharacter(theirs)]);
     if (!a.ok || !b.ok) {
-      set({ screen: "online", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
+      set({ tutorial: false, screen: "online", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
     if (!(await loadFighters([a.kit, b.kit], "online"))) return;
@@ -256,7 +260,7 @@ export const matchActions = {
     setKit(a.kit);
     remoteReady = false;
     set({
-      screen: "versus", online: { role }, matchKey: state.matchKey + 1, fighterIds: [me.id, them.id],
+      tutorial: false, screen: "versus", online: { role }, matchKey: state.matchKey + 1, fighterIds: [me.id, them.id],
       setup: { ...state.setup, p1: mine, cpu: theirs, arena: arenaId }, wins: { p1: 0, cpu: 0 }, result: null,
     });
     startRound(1);
@@ -364,7 +368,7 @@ export const matchActions = {
     set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(setup.p1), resolveCharacter(setup.cpu)]);
     if (!a.ok || !b.ok) {
-      set({ screen: "select", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
+      set({ tutorial: false, screen: "select", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
     if (!(await loadFighters([a.kit, b.kit], "select"))) return;
@@ -376,17 +380,23 @@ export const matchActions = {
     const cpu = createFighter({ id: "cpu", human: false, kit: b.kit, spawn: arena.spawn.cpu, spawnYaw: faceYaw(arena.spawn.cpu, arena.spawn.p1), damageMul: profile.damageMul, health: profile.health, startMeter: 0 });
     unlockAll = [addFighter(p1), addFighter(cpu)];
     setKit(a.kit);
-    set({ screen: "versus", matchKey: state.matchKey + 1, fighterIds: [p1.id, cpu.id], wins: { p1: 0, cpu: 0 }, result: null });
+    set({ tutorial: false, screen: "versus", matchKey: state.matchKey + 1, fighterIds: [p1.id, cpu.id], wins: { p1: 0, cpu: 0 }, result: null });
     startRound(1);
   },
 
   /** Free practice against straw dummies in the chosen arena. */
-  async startTraining(): Promise<void> {
+  /** The first-time tutorial: training with one dummy and the steps on screen. */
+  async startTutorial(): Promise<void> {
+    resetTutorial();
+    await matchActions.startTraining(true);
+  },
+
+  async startTraining(tutorial = false): Promise<void> {
     const { setup } = state;
     set({ screen: "loading", error: null, loadProgress: null });
     const a = await resolveCharacter(setup.p1);
     if (!a.ok) {
-      set({ screen: "select", error: a.errors.join("; ") });
+      set({ tutorial: false, screen: "select", error: a.errors.join("; ") });
       return;
     }
     if (!(await loadFighters([a.kit], "select"))) return;
@@ -399,7 +409,7 @@ export const matchActions = {
     clearEffects();
     lockInputs(false);
     resetFighter(p1);
-    set({ screen: "training", matchKey: state.matchKey + 1, fighterIds: [p1.id], banner: null, result: null });
+    set({ screen: "training", matchKey: state.matchKey + 1, fighterIds: [p1.id], banner: null, result: null, tutorial });
   },
 
   /** Same fighters, same arena, from round one. */

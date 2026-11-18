@@ -18,6 +18,7 @@ import { TitleScreen } from "@/components/ui/TitleScreen";
 import { AccountScreen } from "@/components/ui/AccountScreen";
 import { CharacterCreator } from "@/components/ui/CharacterCreator";
 import { ProgressScreen } from "@/components/ui/ProgressScreen";
+import { TutorialPanel } from "@/components/ui/TutorialPanel";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
 import { FEATURES } from "./features";
 import { accountActions, getAccount } from "./account/account";
@@ -88,7 +89,8 @@ export default function GameCanvas() {
       {match.screen === "loading" && <LoadingScreen progress={match.loadProgress} />}
       {inArena && (
         <>
-          <CombatHud showName={match.screen === "training"} />
+          <CombatHud showName={match.screen === "training" && !match.tutorial} />
+          {match.screen === "training" && match.tutorial && <TutorialPanel />}
           {match.screen === "versus" && <MatchHud />}
           <PauseOverlay />
         </>

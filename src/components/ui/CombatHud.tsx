@@ -54,7 +54,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
   const [dry, setDry] = useState(false);
   const [guard, setGuard] = useState(1);
   /** The move being performed, shown by name as it happens (and a counter so the same move shows again). */
-  const [callout, setCallout] = useState<{ name: string; seq: number } | null>(null);
+  const [callout, setCallout] = useState<{ name: string; hit: number; seq: number } | null>(null);
   /** M shows the move list without pausing. */
   const [showMoves, setShowMoves] = useState(false);
   const { locked, online } = useMatch(); // paused: the pause menu has its own move list
@@ -88,7 +88,15 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
       setDry(now - combat.dryAt < 500);
       setGuard(Math.round(combat.guard * 40) / 40);
       const act = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
-      if (act) setCallout((c) => (c && c.seq === combat.actionSeq ? c : { name: act.name, seq: combat.actionSeq }));
+      if (act) {
+        // A combo's move shows under the combo's name and which hit of it this is ("Phoenix Fang ×3");
+        // anything else (a special, the evade, the ultimate) under its own name.
+        const inCombo = combat.comboActionSeq === combat.actionSeq && combat.comboChain;
+        const comboName = inCombo ? kit.comboNames?.[combat.comboChain as keyof typeof kit.comboNames] : undefined;
+        const name = comboName ?? act.name;
+        const hit = comboName ? combat.comboStep + 1 : 0;
+        setCallout((c) => (c && c.seq === combat.actionSeq ? c : { name, hit, seq: combat.actionSeq }));
+      }
       setGuarding(combat.guardMode !== "none");
     };
     raf = requestAnimationFrame(tick);
@@ -144,6 +152,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
       {callout && (
         <div key={callout.seq} className="move-callout absolute bottom-[8.2rem] left-1/2 font-display text-xl tracking-wide whitespace-nowrap text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
           {callout.name}
+          {callout.hit > 1 && <span className="ml-2 text-base text-[#f1d89a]">×{callout.hit}</span>}
         </div>
       )}
       {/* M: the move list, without pausing. */}

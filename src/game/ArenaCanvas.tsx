@@ -30,6 +30,7 @@ import { BambooGrove } from "./world/BambooGrove";
 import { DesertCanyon } from "./world/DesertCanyon";
 import { SunkenRuins } from "./world/SunkenRuins";
 import { TrainingDummy } from "./world/TrainingDummy";
+import { TUTORIAL_DUMMY, TutorialDirector } from "./tutorial/TutorialDirector";
 import { NetSync } from "./net/NetSync";
 
 /**
@@ -103,9 +104,19 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
         ))}
         {match.screen === "training" && (
           <>
-            <TrainingDummy id="dummy-1" position={[0, 0, 1]} />
-            <TrainingDummy id="dummy-2" position={[-4, 0, -1]} />
-            <TrainingDummy id="dummy-3" position={[3.5, 0, -2]} />
+            {match.tutorial ? (
+              // The tutorial: one dummy, a few steps in front of the player, which strikes back when a step asks.
+              <>
+                <TrainingDummy id={TUTORIAL_DUMMY} position={[0, 0, 6]} />
+                <TutorialDirector />
+              </>
+            ) : (
+              <>
+                <TrainingDummy id="dummy-1" position={[0, 0, 1]} />
+                <TrainingDummy id="dummy-2" position={[-4, 0, -1]} />
+                <TrainingDummy id="dummy-3" position={[3.5, 0, -2]} />
+              </>
+            )}
           </>
         )}
         <ThirdPersonCamera />

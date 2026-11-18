@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+
+const noSubscribe = () => () => {};
 import { useAccount } from "@/game/account/account";
 import { useMyFighters } from "@/game/custom/customRegistry";
 import { FEATURES } from "@/game/features";
@@ -9,6 +11,7 @@ import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
 import { Controls } from "./Controls";
 import { playerLevel } from "@/game/progress/progress";
 import { useProgress } from "@/game/progress/progressStore";
+import { tutorialSeen } from "@/game/tutorial/tutorial";
 
 /** The first screen: the four fighters, the title, and where to go. */
 export function TitleScreen() {
@@ -16,6 +19,8 @@ export function TitleScreen() {
   const account = useAccount();
   const mine = useMyFighters();
   const { progress } = useProgress();
+  // The tutorial is offered first until it has been played once (it is remembered in this browser; false on the server).
+  const newPlayer = useSyncExternalStore(noSubscribe, () => !tutorialSeen(), () => false);
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] text-white">
       {/* The four benders, side by side, each washed in their element's colour. */}
@@ -59,11 +64,13 @@ export function TitleScreen() {
         </div>
 
         <nav className="fade-up flex flex-col items-start gap-2" style={{ animationDelay: "120ms" }}>
-          <MenuButton primary onClick={() => matchActions.goSelect("versus")} label="Versus CPU" hint="Pick fighters, a difficulty and an arena" />
+          {newPlayer && <MenuButton primary onClick={() => void matchActions.startTutorial()} label="Tutorial" hint="New here? Learn to fight in two minutes" />}
+          <MenuButton primary={!newPlayer} onClick={() => matchActions.goSelect("versus")} label="Versus CPU" hint="Pick fighters, a difficulty and an arena" />
           <MenuButton onClick={() => matchActions.goOnline()} label="Play Online" hint="Fight a friend with a room code" />
           <MenuButton onClick={() => matchActions.goSelect("training")} label="Training" hint="Practise your moves on straw dummies" />
           {FEATURES.customFighters && <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />}
           <MenuButton onClick={() => matchActions.goProgress()} label="Progress" hint={`Level ${playerLevel(progress).level} · mastery, titles, challenges`} />
+          {!newPlayer && <MenuButton onClick={() => void matchActions.startTutorial()} label="Tutorial" hint="Move, combos, guard, parry, specials" />}
           <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
         </nav>
 
