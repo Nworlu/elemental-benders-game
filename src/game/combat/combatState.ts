@@ -55,6 +55,15 @@ export function createCombat(kit: Kit) {
   specialActive: false,
 
   /**
+   * Caught in a special: once another fighter's special (E) or ultimate (R)
+   * lands, this fighter cannot block, parry, dodge, jump or walk away until it
+   * is over. Who holds him, since when, and how long after the last hit.
+   */
+  heldBy: null as string | null,
+  heldSince: 0,
+  heldUntil: 0,
+
+  /**
    * Combat lock: until this time, movement keys cannot walk him (they still
    * choose which combo plays). It runs while attacking and for the combo
    * window after, so tapping a direction never drags him around mid-fight.
@@ -204,7 +213,7 @@ export function resetCombatForKit(c: CombatState, kit: Kit): void {
  * a long combo ends in a knockdown and a moment of safety, so nobody is
  * juggled forever. Returns false when the hit was dodged (invulnerable).
  */
-export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, dirZ = 0, freezeMs = 0, push = 0, lift = 0): boolean {
+export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, dirZ = 0, freezeMs = 0, push = 0, lift = 0, special = false): boolean {
   if (now < c.invulnerableUntil) return false; // dodging, rolling or mid-special: untouched
   c.actionId = null;
   c.phase = "idle";
@@ -216,7 +225,8 @@ export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, 
   c.slamming = false;
   c.hitSeq++;
   if (now - c.comboTakenAt > COMBO_RESET_MS) c.comboTaken = 0;
-  c.comboTaken++;
+  // (a special's hits do not count toward a knockdown: it plays out in full, its finisher does the throwing)
+  if (!special) c.comboTaken++;
   c.comboTakenAt = now;
   const knockdown = c.comboTaken >= KNOCKDOWN_HITS;
   const stagger = Math.max(knockdown ? KNOCKDOWN_MS : heavy ? HEAVY_STAGGER_MS : LIGHT_STAGGER_MS, freezeMs);
@@ -238,6 +248,26 @@ export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, 
 }
 
 export const HIT_STAGGER_MS = 650;
+
+/**
+ * Caught in a special: held for as long as the special runs, and AFTER_HIT_MS
+ * past its last hit (so a tornado that keeps striking keeps holding); never more
+ * than MAX_MS in all.
+ */
+export const SPECIAL_HOLD = { AFTER_HIT_MS: 650, MAX_MS: 6000 } as const;
+
+/** Hold a fighter caught by `by`'s special (see heldBy). */
+export function holdInSpecial(c: CombatState, by: string, now: number): void {
+  if (c.heldBy !== by) c.heldSince = now;
+  c.heldBy = by;
+  c.heldUntil = now + SPECIAL_HOLD.AFTER_HIT_MS;
+  c.guardMode = "none";
+  c.parryUntil = 0;
+  c.flightOn = false;
+  c.dashUntil = 0;
+  c.hitUntil = Math.max(c.hitUntil, c.heldUntil);
+  c.lockUntil = Math.max(c.lockUntil, c.heldUntil);
+}
 
 /**
  * Parry. The guard is good for WINDOW_MS after the press; a hit then does

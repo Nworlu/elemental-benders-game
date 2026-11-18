@@ -12,7 +12,7 @@ import type { RapierRigidBody } from "@react-three/rapier";
 import type { Kit } from "../core/kit";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
-import { GUARD, PARRY, bindCombat, createCombat, gainSpecialFor, receiveHit, stunFromParry } from "../combat/combatState";
+import { GUARD, PARRY, bindCombat, createCombat, gainSpecialFor, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
 import type { CombatState } from "../combat/combatState";
 import { bindFx, createFighterFx } from "../combat/effectsState";
 import type { FighterFx } from "../combat/effectsState";
@@ -160,11 +160,26 @@ function changed() {
  * damage multiplier; a dodge (invulnerable) takes nothing. A fighter brought
  * to zero is knocked out.
  */
+/** Is this fighter in the middle of a special: the E move, or the ultimate's rush and flurry? */
+export function inSpecial(f: Fighter): boolean {
+  const c = f.combat;
+  if (c.specialActive) return true;
+  const id = c.actionId;
+  if (!id) return false;
+  const s = f.kit.slots;
+  return id === s.special?.id || id === s.ultimate?.rush.id || !!s.ultimate?.flurry.some((a) => a.id === id);
+}
+
 export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo = {}): boolean {
   if (f.combat.down || isDefeated(f.health)) return false;
   const now = performance.now();
+  // A special that connects holds its victim until it is over: once caught, no
+  // parry and no guard (see heldBy in combatState).
+  const by = current && current !== f ? current : null;
+  const special = !!by && (!!info.special || inSpecial(by));
+  const held = special && f.combat.heldBy === by!.id;
   // Parried: nothing gets through, and a strike leaves its attacker reeling.
-  if (now < f.combat.parryUntil) {
+  if (now < f.combat.parryUntil && !held) {
     f.combat.parriedAt = now;
     f.combat.parryUntil = 0;
     f.combat.parryEndsAt = now + 120; // free to counter almost at once
@@ -189,7 +204,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   const fx = Math.sin(c.bodyYaw), fz = Math.cos(c.bodyYaw);
   const len = Math.hypot(from.x, from.z) || 1;
   const front = (from.x * fx + from.z * fz) / len < GUARD.FRONT; // the blow travels toward its face
-  if (c.guardMode !== "none" && front && now >= c.invulnerableUntil) {
+  if (c.guardMode !== "none" && front && now >= c.invulnerableUntil && !held) {
     const share = c.guardMode === "element" ? 0 : info.melee ? GUARD.STRIKE_SHARE : GUARD.SHOT_SHARE;
     c.guard = Math.max(0, c.guard - damage * GUARD.WEAR * (c.guardMode === "element" ? 0.6 : 1));
     c.blockedAt = now;
@@ -215,7 +230,14 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     return true; // it landed, on the guard
   }
 
-  if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0)) return false;
+  if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0, special)) return false;
+  if (special) {
+    if (!held) {
+      const p = f.body.current?.translation();
+      if (p) emitHit({ point: { x: p.x, y: p.y + 0.9, z: p.z }, damage: 0, element: by!.kit.element, heavy: true, label: "Caught!" });
+    }
+    holdInSpecial(f.combat, by!.id, now);
+  }
   // Online, each player's own game decides the hits they take: here the hit only shows.
   if (f.remote) return true;
   const dealt = Math.max(1, Math.round(damage * (current && current !== f ? current.damageMul : 1)));

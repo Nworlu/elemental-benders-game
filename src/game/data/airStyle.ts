@@ -6,22 +6,24 @@
 
 import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef } from "../core/kit";
-import { CAPOEIRA, GINGA_FOOTWORK } from "./moveLibrary";
+import { ACROBAT_CLIPS, CAPOEIRA, GINGA_FOOTWORK } from "./moveLibrary";
 
 const {
   gustPalm: GUST, twinPalm: TWIN, whirlwind: WHIRL, armada: ARMADA, martelo: MARTELO, martelo3: MARTELO_3,
   meiaLuaFrente: MEIA_FRENTE, meiaLuaCompasso: MEIA_COMPASSO, meiaLuaBack: MEIA_BACK, queshada: QUESHADA, queshada1: QUESHADA_1,
   chapa: CHAPA, chapaGiro: CHAPA_GIRO, chapaGiroLow: CHAPA_GIRO_LOW, bencao: BENCAO, pontera: PONTERA,
   marteloChao: MARTELO_CHAO, marteloSemMao: MARTELO_SEM_MAO, chapeuDeCouro: CHAPEU, hurricane: HURRICANE,
-  flyingKick: FLYING, jumpAttack: JUMP_ATTACK, rasteira: RASTEIRA, rasteira2: RASTEIRA_2, macaco: MACACO,
+  flyingKick: FLYING, rasteira: RASTEIRA, rasteira2: RASTEIRA_2, macaco: MACACO,
   esquivaSpin: ESQUIVA_SPIN, esquivaLow: ESQUIVA_LOW, dodgeLeft: DODGE_LEFT, dodgeRight: DODGE_RIGHT,
-  au: AU, backflip: BACKFLIP, flipKick: FLIP_KICK,
+  au: AU, backflip: BACKFLIP, flipKick: FLIP_KICK, cartwheel: CARTWHEEL,
+  insideCrescent: CRESCENT, butterflyTwirl: BUTTERFLY, aerialEvade: AERIAL, stylishFlip: DIVING_FLIP,
 } = CAPOEIRA;
 
 const R = (size: number): Limb => ({ bone: "mixamorigRightHand", size });
 const L = (size: number): Limb => ({ bone: "mixamorigLeftHand", size });
 const BOTH = (size: number): Limb => ({ bone: "mixamorigRightHand", also: "mixamorigLeftHand", size });
 const RF = (size: number): Limb => ({ bone: "mixamorigRightFoot", size });
+const FEET = (size: number): Limb => ({ bone: "mixamorigRightFoot", also: "mixamorigLeftFoot", size });
 const LF = (size: number): Limb => ({ bone: "mixamorigLeftFoot", size });
 
 /** Air flows: every move melts into the next. */
@@ -56,12 +58,15 @@ export const AIR_LIGHT: readonly MeleeAbility[] = [
   m("air_twin_gale", "Twin Gale", 12, 2.6, 1.2, 380, 420, TWIN, BOTH(0.6), { step: 0, cooldown: 600, fx: "gust" }),
 ];
 
-// Heavy (right mouse): spinning kicks, each bigger, ending in the hurricane.
+// Heavy (right mouse): spinning kicks, each bigger, leaving the ground at the
+// end (a jumping crescent, a butterfly twist), finishing with the hurricane.
 export const AIR_HEAVY: readonly MeleeAbility[] = [
   m("air_bencao", "Bencao", 9, 2.4, 0.95, 290, 300, BENCAO, RF(0.5), { step: 1.5 }),
   m("air_meia_lua", "Meia Lua", 10, 2.5, 1.0, 320, 320, MEIA_FRENTE, LF(0.5)),
   m("air_armada", "Armada", 12, 2.6, 1.1, 380, 340, ARMADA, LF(0.55)),
   m("air_chapeu", "Chapeu de Couro", 13, 2.6, 1.15, 420, 340, CHAPEU, LF(0.6)),
+  m("air_crescent", "Crescent Gale", 13, 2.6, 1.15, 500, 380, CRESCENT, RF(0.6), { step: 0.6 }),
+  m("air_butterfly", "Butterfly Twist", 15, 2.7, 1.3, 480, 400, BUTTERFLY, FEET(0.65), { step: 2, evade: 260, fx: "gust" }),
   m("air_hurricane", "Hurricane Kick", 16, 2.8, 1.4, 760, 380, HURRICANE, LF(0.65), { step: 1, cooldown: 900, fx: "shockwave" }),
 ];
 
@@ -70,6 +75,8 @@ export const AIR_FORWARD: readonly MeleeAbility[] = [
   m("air_chapa", "Chapa", 8, 2.4, 0.9, 260, 260, CHAPA, RF(0.5), { step: 2.6 }),
   m("air_martelo_rush", "Martelo Rush", 9, 2.4, 0.95, 300, 300, MARTELO_3, LF(0.5), { step: 2.2 }),
   m("air_martelo_sem_mao", "Martelo sem Mao", 11, 2.5, 1.05, 380, 320, MARTELO_SEM_MAO, RF(0.55), { step: 1.6 }),
+  // A cartwheel straight at them, the legs coming over the top.
+  m("air_cartwheel", "Cartwheel Gale", 10, 2.4, 1.1, 500, 340, CARTWHEEL, RF(0.55), { step: 3.2, stepAll: true, evade: 400 }),
   // A somersault: up off the ground, a kick at the top of the flip, and down.
   m("air_somersault", "Somersault Kick", 12, 2.5, 1.1, 560, 360, FLIP_KICK, RF(0.6), {
     step: 0, evade: 450, leap: { up: 5.5, forward: 2.5, ms: 450, delayMs: 140 },
@@ -97,6 +104,8 @@ export const AIR_SIDE: readonly MeleeAbility[] = [
   m("air_compasso", "Meia Lua de Compasso", 11, 2.5, 1.1, 420, 340, MEIA_COMPASSO, RF(0.55), { step: 0, side: 1.4 }),
   // A cartwheel that carries her all the way across (the clip goes left; mirrored to the right).
   m("air_au_right", "Au Breeze", 8, 2.2, 1.0, 380, 320, AU, LF(0.5), { step: 0, side: 4.2, evade: 600, stepAll: true, mirrorWhen: 1 }),
+  // A spin away and an aerial, no hands (the clip goes right; mirrored to the left).
+  m("air_aerial_right", "Aerial Drift", 11, 2.4, 1.15, 700, 340, AERIAL, FEET(0.55), { step: 0, side: 4.4, evade: 700, stepAll: true, mirrorWhen: -1 }),
   m("air_chapa_low", "Chapa Giratoria", 11, 2.5, 1.1, 400, 320, CHAPA_GIRO_LOW, RF(0.55), { step: 0.5, side: 1.2 }),
   m("air_spinning_chapa", "Spinning Chapa", 13, 2.6, 1.2, 440, 380, CHAPA_GIRO, RF(0.6), { step: 0.8, cooldown: 700, fx: "gust" }),
 ];
@@ -105,17 +114,19 @@ export const AIR_SIDE_LEFT: readonly MeleeAbility[] = [
   m("air_slip_left", "Slipping Palm", 6, 2.0, 0.85, 260, 240, DODGE_LEFT, L(0.4), { step: 0, side: 3.2, evade: 300 }),
   m("air_queshada", "Queshada", 11, 2.5, 1.1, 380, 320, QUESHADA, LF(0.55), { step: 0, side: 1.4 }),
   m("air_au_left", "Au Breeze", 8, 2.2, 1.0, 380, 320, AU, LF(0.5), { step: 0, side: 4.2, evade: 600, stepAll: true }),
+  m("air_aerial_left", "Aerial Drift", 11, 2.4, 1.15, 700, 340, AERIAL, FEET(0.55), { step: 0, side: 4.4, evade: 700, stepAll: true, mirrorWhen: -1 }),
   m("air_rasteira_spin", "Rasteira Spin", 11, 2.4, 1.1, 400, 320, RASTEIRA_2, RF(0.55), { step: 0, side: 1.2 }),
   m("air_martelo_chao", "Martelo do Chao", 14, 2.6, 1.2, 480, 400, MARTELO_CHAO, RF(0.6), { step: 0, cooldown: 800, fx: "shockwave" }),
 ];
 
 // In the air (jumping or flying): palms only, thrown over hanging legs (no ground
-// kicks up there), each one flinging air; then she dives down on the wind (also her ground slam).
+// kicks up there), each one flinging air; then she flips down out of the sky into
+// a crouched landing that bursts outward (also her ground slam, on right mouse).
 export const AIR_AIR: readonly MeleeAbility[] = [
   m("air_air_palm", "Air Palm", 6, 2.0, 0.85, 220, 220, GUST, R(0.4), { step: 1.2 }),
   m("air_air_twin", "Twin Gust", 8, 2.2, 0.95, 260, 240, TWIN, BOTH(0.5), { step: 1 }),
   m("air_air_spin_gust", "Spinning Gust", 10, 2.4, 1.1, 320, 280, WHIRL, BOTH(0.55), { step: 0.5, fx: "gust" }),
-  m("air_falling_gale", "Falling Gale", 15, 2.6, 1.2, 420, 420, JUMP_ATTACK, BOTH(0.6), { step: 0, cooldown: 800, fx: "shockwave" }),
+  m("air_falling_gale", "Falling Gale", 15, 2.6, 1.2, 520, 460, DIVING_FLIP, BOTH(0.6), { step: 0, cooldown: 800, fx: "shockwave" }),
 ];
 
 // Air blasts (Q): balls of air thrown from the palm, then a compressed gale from both.
@@ -159,6 +170,8 @@ export const baguazhang: StyleDef = {
   summary: "Circling and evasive. Palm strikes that throw gusts, spinning kicks that cut the air, a double jump, flight on the wind, a glide, and a tornado.",
   stance: "/animations/aera/fight-idle.fbx",
   footwork: GINGA_FOOTWORK,
+  // An acrobat: loose legs falling, a soft crouched landing, a kip-up off her back.
+  clips: ACROBAT_CLIPS,
   slots: {
     light: AIR_LIGHT,
     heavy: AIR_HEAVY,

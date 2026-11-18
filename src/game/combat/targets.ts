@@ -15,6 +15,8 @@ export type HitInfo = {
   /** A strong push (m/s), for a gust of wind; and a throw upward (m/s), for a tornado. */
   push?: number;
   lift?: number;
+  /** Part of a special that outlives its move (a tornado, a tidal wave): it holds whoever it catches. */
+  special?: boolean;
 };
 
 export type Target = {

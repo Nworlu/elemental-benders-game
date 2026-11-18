@@ -172,6 +172,14 @@ describe("Aera (air, Baguazhang)", () => {
     expect(existsSync(path.join(publicDir, kit.model!))).toBe(true);
     expect(existsSync(path.join(publicDir, kit.stance!))).toBe(true);
     for (const a of kit.abilities.values()) if (a.anim) expect(existsSync(path.join(publicDir, a.anim.file)), a.anim.file).toBe(true);
+    // Her acrobat's body: the fall, the landing and the kip-up.
+    expect(Object.keys(kit.clips ?? {}).sort()).toEqual(["fall", "gettingUp", "land"]);
+    for (const c of Object.values(kit.clips ?? {})) expect(existsSync(path.join(publicDir, c!.file)), c!.file).toBe(true);
+  });
+  it("finishes her air combo with a whole-body dive (so it dives to the ground like the slam)", () => {
+    if (!def.ok) return;
+    const air = resolveKit(def.value, STYLES).slots.air!;
+    expect(air[air.length - 1].anim?.hips).toBe("clamp");
   });
   it("has the shared knockout, knockdown and stun clips in public/", async () => {
     const { CLIP_FILES } = await import("../animation/clips");
