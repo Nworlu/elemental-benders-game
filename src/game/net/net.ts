@@ -1,11 +1,13 @@
 // Online play: two players, one hosting.
 //
 // The host opens a room under a short code; the guest joins with the code.
-// Messages go through this game's own server (the relay at /api/relay) when
-// both loaded the game from it, which always works; otherwise directly between
-// the two browsers (WebRTC), where PeerJS's free public server only introduces
-// them (it sees the random room code, nothing else). Some browsers and privacy
-// extensions block direct connections, hence the relay first.
+// The two browsers connect directly to each other (WebRTC) whenever they can:
+// the fastest way there is, nothing in between. PeerJS's free public server
+// only introduces them (it sees the random room code, nothing else); STUN
+// servers help them find a way through their home routers, and a TURN server
+// (if one is set, see /api/ice) relays the connection for networks that block
+// direct ones. Where the game runs on one always-on server (the dev server on
+// a LAN), its own relay (/api/relay) is the fallback; on Vercel there is none.
 
 import { useSyncExternalStore } from "react";
 import type { DataConnection, Peer } from "peerjs";
@@ -26,6 +28,8 @@ export type NetState = {
   remoteCharacter: string | null;
   /** Round trip time in ms. */
   ping: number | null;
+  /** How the two are connected: straight to each other, or through this game's server. */
+  link: "direct" | "relay" | null;
 };
 
 /** Messages between the two players. */
@@ -37,6 +41,8 @@ export type NetMessage =
   | { t: "match"; m: MatchSnapshot }
   | { t: "ping"; at: number }
   | { t: "pong"; at: number }
+  /** This side has loaded the arena and both fighters: the round can begin. */
+  | { t: "ready" }
   | { t: "bye" };
 
 export type PressKind = "attack" | "heavy" | "bolt" | "special" | "ult" | "dash" | "jump" | "parry" | `tap:${string}`;
@@ -69,7 +75,7 @@ export type MatchSnapshot = {
 
 const PREFIX = "elemental-benders-";
 
-let state: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null };
+let state: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null };
 const listeners = new Set<() => void>();
 function set(patch: Partial<NetState>): void {
   state = { ...state, ...patch };
@@ -135,12 +141,16 @@ function handleOpen(): void {
   set({ status: "connected", error: null });
   send(hello(localCharacter));
   if (pingTimer) clearInterval(pingTimer);
-  pingTimer = setInterval(() => send({ t: "ping", at: performance.now() }), 2000);
+  pingTimer = setInterval(() => send({ t: "ping", at: performance.now() }), 1000);
 }
 
 function handleData(m: NetMessage): void {
   if (m.t === "ping") { send({ t: "pong", at: m.at }); return; }
-  if (m.t === "pong") { set({ ping: Math.round(performance.now() - m.at) }); return; }
+  if (m.t === "pong") {
+    const rtt = performance.now() - m.at;
+    set({ ping: Math.round(state.ping === null ? rtt : state.ping * 0.7 + rtt * 0.3) }); // smoothed
+    return;
+  }
   if (m.t === "hello") {
     // A player-made fighter comes with its data: checked like any save before it is used.
     if (isCustomId(m.character)) {
@@ -165,15 +175,19 @@ function armConnectTimeout(): void {
     if (state.status === "connected") return;
     set({
       status: "error",
-      error: "Could not connect. Your browser or an extension may be blocking direct connections (WebRTC). " +
-        "Both players should open the game from the same server: this computer's address on your Wi-Fi, or a shared tunnel link.",
+      error: "Could not connect. One of the networks (or a browser extension) blocks direct connections. " +
+        "Try another network (a phone hotspot often works), turn off privacy extensions for this site, or set up a TURN server (see docs/ONLINE.md).",
     });
-  }, 15000);
+  }, 20000);
 }
 
 // --- the relay: through this game's server ----------------------------------------
 
-/** Open the relay stream for a room. Resolves null if this server has no relay (or no such room). */
+/**
+ * Open the relay stream for a room. Resolves null if this server has no relay
+ * (Vercel), or no such room. The relay becomes the link only if no direct
+ * connection got there first.
+ */
 function openRelay(code: string, side: NetRole): Promise<Transport | null> {
   return new Promise((resolve) => {
     if (typeof EventSource === "undefined") { resolve(null); return; }
@@ -204,11 +218,18 @@ function openRelay(code: string, side: NetRole): Promise<Transport | null> {
     es.onopen = () => { opened = true; clearTimeout(giveUp); resolve(t); };
     es.onerror = () => {
       if (!opened) { clearTimeout(giveUp); es.close(); resolve(null); }
-      else if (es.readyState === EventSource.CLOSED && !closed) handleClose();
+      else if (es.readyState === EventSource.CLOSED && !closed && transport === t) handleClose();
     };
     es.onmessage = (e) => {
       const m = JSON.parse(e.data) as NetMessage | { t: "__peer" } | { t: "__left" };
-      if (m.t === "__peer") handleOpen();
+      if (m.t === "__peer") {
+        if (transport) { t.close(); return; } // already connected directly
+        transport = t;
+        set({ link: "relay" });
+        peer?.destroy();
+        peer = null;
+        handleOpen();
+      } else if (transport !== t) return;
       else if (m.t === "__left") handleClose();
       else handleData(m as NetMessage);
     };
@@ -217,21 +238,49 @@ function openRelay(code: string, side: NetRole): Promise<Transport | null> {
 
 // --- direct: PeerJS (WebRTC) ---------------------------------------------------------
 
+let iceCache: RTCIceServer[] | null = null;
+/** STUN (and TURN, if set) servers from this game's server, or public STUN if it cannot say. */
+async function iceServers(): Promise<RTCIceServer[]> {
+  if (iceCache) return iceCache;
+  try {
+    const r = await fetch("/api/ice", { cache: "no-store" });
+    if (r.ok) iceCache = ((await r.json()) as { iceServers: RTCIceServer[] }).iceServers;
+  } catch {
+    // fall through to public STUN
+  }
+  return (iceCache ??= [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }]);
+}
+
 async function createPeer(id?: string): Promise<Peer> {
-  const { Peer: PeerCtor } = await import("peerjs");
+  const [{ Peer: PeerCtor }, ice] = await Promise.all([import("peerjs"), iceServers()]);
   return new Promise((resolve, reject) => {
-    const p = id ? new PeerCtor(id) : new PeerCtor();
+    const opts = { config: { iceServers: ice } };
+    const p = id ? new PeerCtor(id, opts) : new PeerCtor(opts);
     p.on("open", () => resolve(p));
     p.on("error", (e) => reject(e));
   });
 }
 
-function attach(c: DataConnection): void {
+/** A direct connection that has opened becomes the link (unless the relay already is). */
+function takeDirect(c: DataConnection, relay: Transport | null): void {
+  if (transport) { c.close(); return; }
   transport = { send: (m) => { if (c.open) c.send(m); }, close: () => c.close() };
-  c.on("open", handleOpen);
+  relay?.close();
+  set({ link: "direct" });
   c.on("data", (raw) => handleData(raw as NetMessage));
   c.on("close", handleClose);
   c.on("error", (e) => set({ status: "error", error: String(e) }));
+  handleOpen();
+}
+
+/** Wait for a direct connection to open, or give up after `ms`. */
+function opened(c: DataConnection, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (c.open) { resolve(true); return; }
+    const timer = setTimeout(() => resolve(false), ms);
+    c.on("open", () => { clearTimeout(timer); resolve(true); });
+    c.on("error", () => { clearTimeout(timer); resolve(false); });
+  });
 }
 
 // --- rooms -----------------------------------------------------------------------
@@ -240,53 +289,65 @@ function attach(c: DataConnection): void {
 export async function hostRoom(character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
-  set({ status: "opening", role: "host", code: null, error: null, remoteCharacter: null, ping: null });
+  set({ status: "opening", role: "host", code: null, error: null, remoteCharacter: null, ping: null, link: null });
   const code = makeCode();
-  // Through this server if it can (works even where direct connections are blocked)...
-  const relay = await openRelay(code, "host");
-  if (relay) {
-    transport = relay;
-    set({ status: "waiting", code });
+  // Open the room both ways at once: directly (the fast way), and on this game's server where it has a relay.
+  const [direct, relay] = await Promise.all([
+    createPeer(PREFIX + code).then((p) => ({ ok: true as const, p }), (e: unknown) => ({ ok: false as const, e })),
+    openRelay(code, "host"),
+  ]);
+  if (!direct.ok && !relay) {
+    set({ status: "error", error: friendly(direct.e) });
     return;
   }
-  // ...otherwise directly between the two browsers.
-  try {
-    peer = await createPeer(PREFIX + code);
-    set({ status: "waiting", code });
+  hostRelay = relay;
+  if (direct.ok) {
+    peer = direct.p;
     peer.on("connection", (c) => {
       if (transport) { c.close(); return; } // one opponent at a time
       set({ status: "connecting" });
       armConnectTimeout();
-      attach(c);
+      void opened(c, 15000).then((ok) => { if (ok) takeDirect(c, hostRelay); });
     });
-    peer.on("disconnected", () => peer?.reconnect());
-  } catch (e) {
-    set({ status: "error", error: friendly(e) });
+    peer.on("disconnected", () => { if (!transport) peer?.reconnect(); });
   }
+  set({ status: "waiting", code });
 }
+let hostRelay: Transport | null = null;
 
-/** Join the room with this code. */
+/** Join the room with this code: directly if the two can reach each other, else through the relay. */
 export async function joinRoom(code: string, character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
   const clean = code.trim().toUpperCase();
-  set({ status: "opening", role: "guest", code: clean, error: null, remoteCharacter: null, ping: null });
+  set({ status: "opening", role: "guest", code: clean, error: null, remoteCharacter: null, ping: null, link: null });
   armConnectTimeout();
+  let directError: unknown = null;
+  try {
+    const p = await createPeer();
+    peer = p;
+    set({ status: "connecting" });
+    const c = p.connect(PREFIX + clean, { reliable: true });
+    const failed = new Promise<false>((resolve) => p.on("error", (e) => { directError = e; resolve(false); }));
+    if (await Promise.race([opened(c, 9000), failed])) {
+      takeDirect(c, null);
+      return;
+    }
+    c.close();
+  } catch (e) {
+    directError = e;
+  }
+  if (state.status === "idle") return; // left meanwhile
+  // No direct way through: the relay, where this game's server has one.
+  peer?.destroy();
+  peer = null;
   const relay = await openRelay(clean, "guest");
   if (relay) {
-    transport = relay;
-    set({ status: "connecting" });
-    return; // the server says when both are there
+    set({ status: "connecting" }); // the relay says when both are there
+    return;
   }
-  try {
-    peer = await createPeer();
-    set({ status: "connecting" });
-    const c = peer.connect(PREFIX + clean, { reliable: true });
-    attach(c);
-    peer.on("error", (e) => set({ status: "error", error: friendly(e) }));
-  } catch (e) {
-    set({ status: "error", error: friendly(e) });
-  }
+  if (connectTimer) clearTimeout(connectTimer);
+  set({ status: "error", error: directError ? friendly(directError) : "Could not connect to that room." });
 }
 
 /** Tell the other player this side's character (it can change in the lobby). */
@@ -303,9 +364,11 @@ export function leaveRoom(): void {
   if (state.status === "connected") transport?.send({ t: "bye" });
   transport?.close();
   transport = null;
+  hostRelay?.close();
+  hostRelay = null;
   peer?.destroy();
   peer = null;
-  set({ status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null });
+  set({ status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null });
 }
 
 function friendly(e: unknown): string {

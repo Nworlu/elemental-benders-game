@@ -14,7 +14,10 @@ export function MatchHud() {
   const match = useMatch();
   const { setup, wins, timeLeft, round, banner, phase, result, online } = match;
   const net = useNet();
-  const foeTag = online ? `Online${net.ping !== null ? ` · ${net.ping} ms` : ""}` : `CPU · ${DIFFICULTIES[setup.difficulty].label}`;
+  // Online: how the two are linked (straight to each other, or relayed) and the round trip.
+  const foeTag = online
+    ? `Online${net.link === "relay" ? " · relayed" : net.link === "direct" ? " · direct" : ""}${net.ping !== null ? ` · ${net.ping} ms` : ""}`
+    : `CPU · ${DIFFICULTIES[setup.difficulty].label}`;
   const [bars, setBars] = useState<Bars>({ p1: 1, cpu: 1, p1Meter: 0, cpuMeter: 0 });
 
   // Health changes every hit: sample it about 15 times a second.
