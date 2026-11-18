@@ -25,7 +25,7 @@ service cloud.firestore {
 
     // users/<uid>/progress/main: the player's levels, mastery, challenges and what each fighter wears.
     match /users/{uid}/progress/{docId} {
-      allow read: if signedInAs(uid);
+      allow read, delete: if signedInAs(uid);
       allow create, update: if signedInAs(uid)
         && docId == 'main'
         && request.resource.data.keys().hasOnly(['v', 'xp', 'fighters', 'challenges', 'done', 'arenasWon', 'elementsWon', 'equipped', 'updatedAt'])
