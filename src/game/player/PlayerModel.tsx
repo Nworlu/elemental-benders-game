@@ -69,6 +69,9 @@ function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, n
   return new THREE.AnimationClip(name, clip.duration, tracks);
 }
 
+/** How long a hit flash lasts (ms). */
+const HIT_FLASH_MS = 110;
+
 const isHandStrike = (a: Ability) => !!a.limb?.bone.includes("Hand");
 
 const PALM = /palm|gust|push|lash|wave|cast|tide/i;
@@ -236,6 +239,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     under: new Map<string, { shell: IceShell; at: number; h: number }>(),
   });
   const wasGrounded = useRef(true);
+  /** The hit flash: the last hit seen, when it landed, and whether the flash is still showing. */
+  const flashSeq = useRef(0);
+  const flashAt = useRef(-Infinity);
+  const flashOn = useRef(false);
+  // This fighter's own materials (each fighter has copies of its own), lit white for an instant when hit.
+  const flashMats = useMemo(() => {
+    const out = new Set<THREE.MeshStandardMaterial>();
+    object.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshStandardMaterial && !m.userData.__gear) out.add(m);
+    });
+    return [...out];
+  }, [object]);
   const flightBlend = useRef(0);
   /** When the last ring of wind went out under an air bender braking her fall. */
   const brakeRing = useRef(0);
@@ -466,7 +482,18 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     }
 
     if (hands) resetHands(hands);
-    m.update(delta);
+    // Hit pause: the pose holds (both fighters, for a moment, when a blow lands).
+    m.update(tNow < combat.hitstopUntil ? 0 : delta);
+    // Hit flash: whoever is hit flashes white for an instant.
+    if (combat.hitSeq !== flashSeq.current) {
+      flashSeq.current = combat.hitSeq;
+      flashAt.current = tNow;
+    }
+    const flash = Math.max(0, 1 - (tNow - flashAt.current) / HIT_FLASH_MS);
+    if (flash > 0 || flashOn.current) {
+      for (const mat of flashMats) mat.emissive.setScalar(flash * 0.55);
+      flashOn.current = flash > 0;
+    }
     // Hands: a fist for punches and for fire and earth fighters, relaxed and open for palms
     // (unless the clip moves the fingers itself).
     if (hands) applyHands(hands, handClosure(kit, ability), delta, !!current.current && fingerClips.has(current.current));

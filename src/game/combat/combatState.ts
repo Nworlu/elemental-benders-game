@@ -82,6 +82,8 @@ export function createCombat(kit: Kit) {
 
   /** A hit reaction: he staggers (cannot act or walk) until this time. */
   hitUntil: 0,
+  /** Hit pause: the fighter's animation and movement hold still until then (a landed blow, on both fighters). */
+  hitstopUntil: 0,
   hitSeq: 0,
 
   /** Landing roll after a high fall. */
@@ -237,14 +239,43 @@ export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, 
   // Brief safety after a knockdown (or any hit, for the dummies' old rules), none in the middle of a combo.
   c.invulnerableUntil = knockdown ? now + stagger + 600 : now + Math.min(120, stagger * 0.3);
   if (knockdown) c.comboTaken = 0;
+  // Every blow moves its victim: a little for a light one (not so far that a combo stops reaching),
+  // more for a heavy one, and a knockdown throws them.
   const len = Math.hypot(dirX, dirZ);
-  if (len > 0 && (heavy || knockdown || push > 0)) {
+  if (len > 0) {
     c.knockDirX = dirX / len;
     c.knockDirZ = dirZ / len;
-    c.knockSpeed = Math.max(push, knockdown ? 9 : 5);
-    c.knockUntil = now + (knockdown ? 260 : push > 0 ? 240 : 150);
+    c.knockSpeed = Math.max(push, knockdown ? 9 : heavy ? 5.5 : KNOCK.lightSpeed);
+    c.knockUntil = now + (knockdown ? 260 : push > 0 ? 240 : heavy ? 170 : KNOCK.lightMs);
   }
   return true;
+}
+
+/** The push of a light hit. */
+export const KNOCK = { lightSpeed: 2.2, lightMs: 90 } as const;
+
+/**
+ * Hit pause: how long both fighters hold still when a blow lands, by how hard
+ * it was (ms). The pause is added to the timings of both, so nothing is cut short.
+ */
+export const HITSTOP = { blocked: 40, light: 55, heavy: 95, knockdown: 140, special: 60 } as const;
+
+/** Hold this fighter still for `ms` (its stagger, knockback and current move wait the same time). */
+export function holdForHitstop(c: CombatState, now: number, ms: number, victim: boolean): void {
+  const until = now + ms;
+  if (until <= c.hitstopUntil) return;
+  const added = until - Math.max(now, c.hitstopUntil);
+  c.hitstopUntil = until;
+  if (victim) {
+    // (only a stagger already running waits: a blocker holds still without flinching as if hit)
+    if (c.hitUntil > now) {
+      c.hitUntil += added;
+      c.lockUntil = Math.max(c.lockUntil, c.hitUntil);
+    }
+    if (c.knockUntil > now) c.knockUntil += added;
+  } else if (c.actionId) {
+    c.actionStartedAt += added; // (the move resumes where it was, not later in its timing)
+  }
 }
 
 export const HIT_STAGGER_MS = 650;

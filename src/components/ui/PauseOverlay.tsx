@@ -1,6 +1,7 @@
 "use client";
 
 import { setQuality, useQuality } from "@/game/graphics";
+import { BUFFER_LABEL, BUFFER_SETTINGS, setBuffer, useBuffer } from "@/game/inputBuffer";
 import { useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { matchActions, useMatch } from "@/game/match/matchStore";
@@ -18,6 +19,7 @@ const lock = () => matchActions.play();
 export function PauseOverlay() {
   const { locked, screen, phase, round, banner, online, trying } = useMatch();
   const quality = useQuality();
+  const buffer = useBuffer();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
   if (screen === "versus" && phase === "over") return null; // the result screen has its own buttons
@@ -51,6 +53,11 @@ export function PauseOverlay() {
             />
           )}
           <SmallButton onClick={() => setQuality(quality === "high" ? "low" : "high")} label={`Graphics: ${quality === "high" ? "High" : "Low"}`} />
+          {/* How long an early press is remembered: Short, Normal or Long (cycles). */}
+          <SmallButton
+            onClick={() => setBuffer(BUFFER_SETTINGS[(BUFFER_SETTINGS.indexOf(buffer) + 1) % BUFFER_SETTINGS.length])}
+            label={`Input buffer: ${BUFFER_LABEL[buffer]}`}
+          />
           {trying ? (
             <SmallButton onClick={() => matchActions.backToCreator()} label="Back to the creator" />
           ) : (

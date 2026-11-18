@@ -10,6 +10,8 @@ export function createInput() {
   keys: new Set<string>(),
   yaw: 0, // radians around Y; 0 looks down -Z
   pitch: 0.35, // radians; positive looks down at the player
+  /** When the mouse last turned the camera (performance.now() ms): the camera frames the fight only when it has not. */
+  lastLookAt: 0,
   jumpQueued: false,
   // Combat presses. "Queued" is set once per press and cleared by the combat
   // system; "held" follows the button.
@@ -123,6 +125,7 @@ export function attachInput(): () => void {
     if (!isActive()) return;
     // Locked on: the camera turns to the target by itself; the mouse only tilts it.
     if (!humanInput.lockTarget) humanInput.yaw -= e.movementX * MOUSE_SENSITIVITY;
+    if (Math.abs(e.movementX) > 1) humanInput.lastLookAt = performance.now();
     humanInput.pitch = Math.min(
       PITCH_MAX,
       Math.max(PITCH_MIN, humanInput.pitch + e.movementY * MOUSE_SENSITIVITY),

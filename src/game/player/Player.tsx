@@ -27,6 +27,9 @@ const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
 
 /** A fighter: its physics capsule, its movement, and its animated model. */
+/** Below this height a fighter has gone through the floor (the arenas' floors are at 0). */
+const FALLEN_Y = -3;
+
 export function Player({ fighterId }: { fighterId: string }) {
   const body = useRef<RapierRigidBody>(null);
   const model = useRef<THREE.Group>(null);
@@ -82,6 +85,14 @@ export function Player({ fighterId }: { fighterId: string }) {
     const moving = _dir.lengthSq() > 0;
     if (moving) _dir.normalize();
     const speed = sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+
+    // A safety net: a fighter that has somehow ended up under the floor (it should never happen) is put
+    // back on it, over its spawn's side of the arena, at once, instead of falling out of the world.
+    const below = rb.translation();
+    if (below.y < FALLEN_Y || !Number.isFinite(below.y)) {
+      rb.setTranslation({ x: f.spawn[0], y: f.spawn[1] + 0.5, z: f.spawn[2] }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    }
 
     // Ground check: a short ray from the capsule centre straight down.
     const pos = rb.translation();
@@ -324,7 +335,11 @@ export function Player({ fighterId }: { fighterId: string }) {
       vy = 4.5;
     }
     if (!combat.down) m.thrown = false;
-    if (nowMs < combat.knockUntil) {
+    if (nowMs < combat.hitstopUntil && !combat.down) {
+      // Hit pause: held still (the knockback comes after it).
+      vx = 0;
+      vz = 0;
+    } else if (nowMs < combat.knockUntil) {
       const left = (combat.knockUntil - nowMs) / 260;
       vx = combat.knockDirX * combat.knockSpeed * Math.min(1, 0.4 + left);
       vz = combat.knockDirZ * combat.knockSpeed * Math.min(1, 0.4 + left);
@@ -465,6 +480,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       colliders={false}
       lockRotations
       canSleep={false}
+      // Continuous collision: a fast dash, dive or boost never passes through the floor or a wall.
+      ccd
     >
       {/* Zero friction so the capsule never sticks to walls it slides along. */}
       <CapsuleCollider
