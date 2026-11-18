@@ -9,6 +9,7 @@ import { AIR_FLIP, BRAKE_PUSH, CLIP_FILES, firstFrameHipsY, jumpWindow, knockout
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
+import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
 import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
@@ -69,6 +70,20 @@ function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, n
 
 const isHandStrike = (a: Ability) => !!a.limb?.bone.includes("Hand");
 
+const PALM = /palm|gust|push|lash|wave|cast|tide/i;
+const PUNCH = /jab|cross|hook|uppercut|punch|fist|haymaker|smash|claw|strike|blow/i;
+/**
+ * How closed the hands are (0 open, 1 a fist): a palm strike opens them, a
+ * punch closes them; otherwise fire and earth fighters keep fists and air and
+ * water fighters keep their hands relaxed.
+ */
+function handClosure(kit: Kit, a: Ability | undefined): number {
+  const label = a ? `${a.id} ${a.name}` : "";
+  if (a && PALM.test(label)) return 0.12;
+  if (a && PUNCH.test(label)) return 1;
+  return kit.element === "fire" || kit.element === "earth" ? 1 : 0.4;
+}
+
 export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit }) {
   // The character and the locomotion clips are used as they are (same
   // skeleton). The combat strikes are cut from long mocap files made for
@@ -88,7 +103,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const animFiles = useMemo(() => [...new Set(moves.map((m) => m.anim!.file))], [moves]);
   const combatFbx = useLoader(FBXLoader, animFiles);
 
-  const { object, scale, offsetY, clips, armRest } = useMemo(() => {
+  const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
     const object = clone(scene);
     object.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -160,6 +175,11 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       if (b) armRest.set(n, b.quaternion.clone());
     }
 
+    // The finger joints, measured in the rest pose (before anything poses the model).
+    const hands = createHands(object);
+    // Clips that move the fingers themselves (their hands are kept as they are).
+    const fingerClips = new Set(Object.keys(clips).filter((k) => clipMovesFingers(clips[k])));
+
     const probe = new THREE.AnimationMixer(object);
     probe.clipAction(clips.idle).play();
     probe.update(0);
@@ -170,7 +190,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
-    return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest };
+    return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
   }, [scene, fbx, combatFbx, moves, animFiles, kit.look]);
 
   // Bones that carry fire, looked up once.
@@ -429,7 +449,11 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       play("run", s.sprinting ? SPRINT_TIMESCALE : RUN_TIMESCALE);
     }
 
+    if (hands) resetHands(hands);
     m.update(delta);
+    // Hands: a fist for punches and for fire and earth fighters, relaxed and open for palms
+    // (unless the clip moves the fingers itself).
+    if (hands) applyHands(hands, handClosure(kit, ability), delta, !!current.current && fingerClips.has(current.current));
     if (process.env.NODE_ENV !== "production" && fighter.human) {
       (window as unknown as { __model?: THREE.Object3D }).__model = object;
       // Development only: which clip is playing and how far through it, for test scripts.

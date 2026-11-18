@@ -8,6 +8,7 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { CLIP_FILES, firstFrameHipsY, prepareClip } from "@/game/animation/clips";
 import { skeletonHeight } from "@/game/animation/retarget";
+import { applyHands, clipMovesFingers, createHands, resetHands } from "@/game/animation/hands";
 import { dressGear, recolourBody } from "@/game/custom/applyLook";
 import { BODIES, bodyModel, bodyRecolours } from "@/game/custom/bodies";
 import type { Look } from "@/game/custom/customCharacter";
@@ -15,7 +16,7 @@ import type { Look } from "@/game/custom/customCharacter";
 const HEIGHT = 1.8;
 
 /** A fighter on a turntable: its body, in its fighting stance, wearing the look. Drag to turn it. */
-export function FighterPreview({ look, stance }: { look: Look; stance?: string }) {
+export function FighterPreview({ look, stance, fist = 1 }: { look: Look; stance?: string; fist?: number }) {
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 32, position: [0, 1.25, 5.2] }}>
       <color attach="background" args={["#10141c"]} />
@@ -27,19 +28,20 @@ export function FighterPreview({ look, stance }: { look: Look; stance?: string }
         <meshStandardMaterial color="#1b2130" roughness={1} />
       </mesh>
       <Suspense fallback={null}>
-        <PreviewModel look={look} stance={stance ?? CLIP_FILES.fightIdle} />
+        <PreviewModel look={look} stance={stance ?? CLIP_FILES.fightIdle} fist={fist} />
       </Suspense>
       <OrbitControls target={[0, 0.95, 0]} enablePan={false} enableZoom={false} minPolarAngle={1.1} maxPolarAngle={1.75} autoRotate autoRotateSpeed={0.8} />
     </Canvas>
   );
 }
 
-function PreviewModel({ look, stance }: { look: Look; stance: string }) {
+function PreviewModel({ look, stance, fist }: { look: Look; stance: string; fist: number }) {
   const model = useLoader(FBXLoader, bodyModel(look.body));
   const [idle, pose] = useLoader(FBXLoader, [CLIP_FILES.idle, stance]);
 
-  const { object, scale, offsetY, clip } = useMemo(() => {
+  const { object, scale, offsetY, clip, hands } = useMemo(() => {
     const object = clone(model);
+    const hands = createHands(object); // (in the rest pose, before anything poses it)
     object.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true;
@@ -64,7 +66,7 @@ function PreviewModel({ look, stance }: { look: Look; stance: string }) {
     probe.uncacheRoot(object);
     const h = box.max.y - box.min.y;
     const scale = h > 0 ? HEIGHT / h : 1;
-    return { object, scale, offsetY: -box.min.y * scale, clip };
+    return { object, scale, offsetY: -box.min.y * scale, clip, hands };
   }, [model, idle, pose]);
 
   // The look changes without rebuilding the model.
@@ -83,7 +85,11 @@ function PreviewModel({ look, stance }: { look: Look; stance: string }) {
       m.uncacheRoot(object);
     };
   }, [object, clip]);
-  useFrame((_, dt) => mixer.current?.update(Math.min(dt, 0.05)));
+  useFrame((_, dt) => {
+    if (hands) resetHands(hands);
+    mixer.current?.update(Math.min(dt, 0.05));
+    if (hands) applyHands(hands, fist, dt, clipMovesFingers(clip));
+  });
 
   return (
     <group position={[0, offsetY, 0]} scale={scale}>

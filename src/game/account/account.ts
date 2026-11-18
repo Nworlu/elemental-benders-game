@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import {
-  createUserWithEmailAndPassword, GoogleAuthProvider, onAuthStateChanged, sendPasswordResetEmail,
+  createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider, onAuthStateChanged, sendPasswordResetEmail,
   signInWithEmailAndPassword, signInWithPopup, signOut as fbSignOut, updateProfile,
 } from "firebase/auth";
 import { firebase, firebaseConfigured } from "./firebase";
@@ -70,8 +70,13 @@ export function authMessage(e: unknown): string {
     "auth/popup-blocked": "The browser blocked the Google window. Allow pop-ups for this site and try again.",
     "auth/unauthorized-domain": "This web address is not allowed to sign in yet (add it in Firebase: Authentication → Settings → Authorized domains).",
     "auth/network-request-failed": "Could not reach the sign-in service. Check the connection.",
+    // Set-up problems (the game's Firebase project), so they can be fixed rather than retried:
+    "auth/configuration-not-found": "Sign-in is not switched on yet (Firebase: Authentication → Get started).",
+    "auth/operation-not-allowed": "This way of signing in is not switched on yet (Firebase: Authentication → Sign-in method).",
+    "auth/api-key-not-valid.-please-pass-a-valid-api-key.": "The game's Firebase key is not valid (check NEXT_PUBLIC_FIREBASE_API_KEY).",
+    "auth/invalid-api-key": "The game's Firebase key is not valid (check NEXT_PUBLIC_FIREBASE_API_KEY).",
   };
-  return words[code] ?? "Something went wrong signing in. Try again.";
+  return words[code] ?? `Something went wrong signing in (${code || "unknown error"}). Try again.`;
 }
 
 function auth() {
@@ -100,5 +105,10 @@ export const accountActions = {
   },
   async signOut(): Promise<void> {
     await fbSignOut(auth());
+  },
+  /** Delete the signed-in account itself (its fighters are deleted first by the caller). */
+  async deleteAccount(): Promise<void> {
+    const u = auth().currentUser;
+    if (u) await deleteUser(u);
   },
 };
