@@ -17,6 +17,7 @@ import { DamageNumbers } from "./combat/DamageNumbers";
 import { Effects } from "./combat/Effects";
 import { Ground } from "./world/Ground";
 import { Pools } from "./world/Pools";
+import { IceWalls } from "./combat/IceWalls";
 import { Arena } from "./world/Arena";
 import { CliffTemple } from "./world/CliffTemple";
 import { EmberCaldera } from "./world/EmberCaldera";
@@ -26,7 +27,7 @@ import { CharacterSelect } from "@/components/ui/CharacterSelect";
 import { OnlineLobby } from "@/components/ui/OnlineLobby";
 import { NetSync } from "./net/NetSync";
 import { getNet } from "./net/net";
-import { particles, projectiles } from "./combat/effectsState";
+import { iceWalls, particles, projectiles, spawnIceWall } from "./combat/effectsState";
 import { CombatHud } from "@/components/ui/CombatHud";
 import { MatchHud } from "@/components/ui/MatchHud";
 import { PauseOverlay } from "@/components/ui/PauseOverlay";
@@ -82,6 +83,7 @@ export default function GameCanvas() {
       w.__net = { get: getNet };
       w.__projectiles = projectiles;
       w.__particles = particles;
+      w.__fx = { spawnIceWall, iceWalls };
       w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
     }
   }, []);
@@ -145,6 +147,7 @@ function ArenaCanvas({ match }: { match: MatchState }) {
       <Physics gravity={[0, GRAVITY, 0]}>
         <Ground visible={def.id === "ring"} />
         <Pools sources={def.water} />
+        <IceWalls />
         <Scene />
         {match.fighterIds.map((id) => (
           <FighterRig
