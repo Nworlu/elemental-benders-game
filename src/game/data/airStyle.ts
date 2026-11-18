@@ -168,6 +168,8 @@ export const baguazhang: StyleDef = {
   art: "Baguazhang, with capoeira's flow",
   element: "air",
   summary: "Circling and evasive. Palm strikes that throw gusts, spinning kicks that cut the air, a double jump, flight on the wind, a glide, and a tornado.",
+  // What each combo is called in the move list.
+  comboNames: { light: "Gale Palm", heavy: "Hurricane Ring", forward: "Wind Rush", back: "Backdraft", side: "Circling Breeze", sideLeft: "Turning Gust", air: "Sky Dance", slam: "Falling Gale", shot: "Wind Volley" },
   stance: "/animations/aera/fight-idle.fbx",
   footwork: GINGA_FOOTWORK,
   // An acrobat: loose legs falling, a soft crouched landing, a kip-up off her back.

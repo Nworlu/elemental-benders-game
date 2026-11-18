@@ -169,6 +169,8 @@ export const hungGar: StyleDef = {
   art: "Hung Gar kung fu",
   element: "earth",
   summary: "Low, rooted and heavy. Tiger claws and bridge hands, stomps that shake the ground, and stone torn from the earth: pillars, spikes and boulders.",
+  // What each combo is called in the move list.
+  comboNames: { light: "Iron Fist", heavy: "Mountain Breaker", forward: "Landslide", back: "Rooted Retreat", side: "Shifting Stone", sideLeft: "Fault Line", air: "Meteor Fist", slam: "Meteor Slam", shot: "Stone Volley" },
   slots: {
     light: EARTH_LIGHT,
     heavy: EARTH_HEAVY,

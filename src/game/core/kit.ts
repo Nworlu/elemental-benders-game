@@ -79,7 +79,12 @@ export type StyleDef = {
   footwork?: Footwork;
   /** The style's own body clips in place of the shared ones (an acrobat's kip-up instead of standing up slowly). */
   clips?: StyleClips;
+  /** What each combo is called in the move list (the moves inside keep their own names). */
+  comboNames?: ComboNames;
 };
+
+/** A name for each combo, and for the dive slam (the air combo's finisher on right click). */
+export type ComboNames = Partial<Record<ChainId | "slam", string>>;
 
 export type Footwork = { readonly forward: string; readonly back: string; readonly side: string; readonly speed: number };
 
@@ -108,6 +113,8 @@ export type CharacterDef = {
   ultimateOverrides?: Partial<Ultimate>;
   tweaks?: Tweaks;
   traits?: Traits;
+  /** The character's own names for its combos, over the style's. */
+  comboNames?: ComboNames;
 };
 
 export type Kit = {
@@ -124,6 +131,8 @@ export type Kit = {
   footwork?: Footwork;
   /** The style's own body clips, if any. */
   clips?: StyleClips;
+  /** The names of its combos (the style's, with the character's own over them). */
+  comboNames: ComboNames;
   slots: Slots;
   traits: Traits;
   /** Every move in the kit, by id. */
@@ -237,6 +246,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     stance: style.stance,
     footwork: style.footwork,
     clips: style.clips,
+    comboNames: { ...style.comboNames, ...character.comboNames },
     abilities,
   };
 }

@@ -186,3 +186,22 @@ describe("Aera (air, Baguazhang)", () => {
     for (const f of Object.values(CLIP_FILES)) expect(existsSync(path.join(publicDir, f)), f).toBe(true);
   });
 });
+
+describe("combo names", () => {
+  it("every style names each of its combos, its dive slam and its shots, with no name used twice", () => {
+    for (const style of Object.values(STYLES)) {
+      const n = style.comboNames ?? {};
+      const missing = (["light", "heavy", "forward", "back", "side", "sideLeft", "air", "spout", "shot"] as const)
+        .filter((c) => style.slots[c]?.length && !n[c]);
+      if (style.slots.air?.length && !n.slam) missing.push("slam" as never);
+      expect(missing, style.id).toEqual([]);
+      const all = Object.values(n);
+      expect(new Set(all).size, style.id).toBe(all.length);
+    }
+  });
+  it("a character can rename a combo of its style", () => {
+    const kit = resolveKit({ ...CHARACTERS.kael, comboNames: { light: "Kael's Own" } }, STYLES);
+    expect(kit.comboNames.light).toBe("Kael's Own");
+    expect(kit.comboNames.heavy).toBe(STYLES["northern-shaolin"].comboNames?.heavy);
+  });
+});

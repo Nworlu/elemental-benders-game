@@ -2,33 +2,37 @@
 
 import type { Kit } from "@/game/core/kit";
 
-/** One line of a move list: the input, what it is called, and the moves it plays in order. */
-type Row = { input: string; label: string; moves: string[] };
-
-const names = (list?: readonly { name: string }[]) => (list ? list.map((m) => m.name) : []);
+/**
+ * One line of a move list: the input, what kind of move it is, and its name. A
+ * combo shows the combo's own name and how many hits it is, not the moves inside.
+ */
+type Row = { input: string; label: string; moves: string[]; hits?: number };
 
 /** The fighter's moves, from its kit, grouped the way a fighting game's move list is. */
 export function moveRows(kit: Kit): { title: string; rows: Row[] }[] {
   const s = kit.slots;
+  const n = kit.comboNames;
   const air = s.air ?? [];
+  const combo = (input: string, label: string, chain: readonly { name: string }[] | undefined, name: string | undefined): Row[] =>
+    chain?.length ? [{ input, label, moves: [name ?? label], hits: chain.length }] : [];
   const combos: Row[] = [
-    { input: "Left click", label: "Combo", moves: names(s.light) },
-    { input: "W + Left click", label: "Advancing", moves: names(s.forward) },
-    { input: "S + Left click", label: "Retreating", moves: names(s.back) },
-    { input: "D + Left click", label: "Moving right", moves: names(s.side) },
-    { input: "A + Left click", label: "Moving left", moves: names(s.sideLeft ?? s.side) },
-    { input: "Right click", label: "Heavy", moves: names(s.heavy) },
-    { input: "In the air: Left click", label: "Air combo", moves: names(air) },
-    ...(air.length ? [{ input: "In the air: Right click", label: "Dive slam", moves: [air[air.length - 1].name] }] : []),
-  ].filter((r) => r.moves.length);
-  if (s.spout) combos.push({ input: "On the water spout: Left click", label: "Rapid palms", moves: names(s.spout) });
+    ...combo("Left click", "Combo", s.light, n.light),
+    ...combo("W + Left click", "Advancing", s.forward, n.forward),
+    ...combo("S + Left click", "Retreating", s.back, n.back),
+    ...combo("D + Left click", "Moving right", s.side, n.side),
+    ...combo("A + Left click", "Moving left", s.sideLeft ?? s.side, s.sideLeft ? n.sideLeft : n.side),
+    ...combo("Right click", "Heavy", s.heavy, n.heavy),
+    ...combo("In the air: Left click", "Air combo", air, n.air),
+    ...(air.length ? [{ input: "In the air: Right click", label: "Dive slam", moves: [n.slam ?? air[air.length - 1].name] }] : []),
+    ...combo("On the water spout: Left click", "Rapid palms", s.spout, n.spout),
+  ];
 
   const specials: Row[] = [];
-  if (s.shot?.length) specials.push({ input: "Q", label: "Shots", moves: names(s.shot) });
+  if (s.shot?.length) specials.push({ input: "Q", label: "Shots", moves: [n.shot ?? s.shot[s.shot.length - 1].name], hits: s.shot.length });
   if (s.special) specials.push({ input: "E", label: "Special", moves: [s.special.name] });
   if (s.evade) specials.push({ input: "C", label: "Evade", moves: [s.evade.name] });
   if (s.followup) specials.push({ input: "C, then Left click", label: "Follow-up", moves: [s.followup.name] });
-  if (s.ultimate) specials.push({ input: "R (meter full)", label: "Ultimate", moves: [s.ultimate.name, ...s.ultimate.flurry.map((m) => m.name)].filter((n, i, a) => a.indexOf(n) === i) });
+  if (s.ultimate) specials.push({ input: "R (meter full)", label: "Ultimate", moves: [s.ultimate.name] });
   specials.push({ input: "V (tap / hold)", label: "Parry / Guard", moves: ["Parry: turns their element back on them", "Guard"] });
   specials.push({ input: "G (hold)", label: "Element shield", moves: [shieldName(kit.element)] });
 
@@ -75,6 +79,7 @@ export function MoveList({ kit }: { kit: Kit }) {
                       {m}
                     </span>
                   ))}
+                  {r.hits && r.hits > 1 && <span className="pl-2 text-white/35">· {r.hits} hits</span>}
                 </span>
               </div>
             ))}
