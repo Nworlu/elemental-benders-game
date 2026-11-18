@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Element, MeleeAbility } from "@/game/core/abilities";
 import { CLOTH_COLOURS, HAIR_COLOURS, SKIN_TONES, BODIES, RIGGED_BODIES } from "@/game/custom/bodies";
 import {
-  BODY_IDS, CHAIN_LENGTH, COMBO_NAME_MAX, GEAR, NAME_MAX, STATS, STAT_MAX, chainsOf, movePool, newCustom, pointsLeft,
+  BODY_IDS, CHAIN_LENGTH, COMBO_NAME_MAX, GEAR, NAME_MAX, STATS, STAT_MAX, chainsOf, customPool, generateStyle, newCustom, pointsLeft,
 } from "@/game/custom/customCharacter";
 import type { BodyId, CustomChain, CustomCharacter, Look, Stat } from "@/game/custom/customCharacter";
 import { getCustomFighter } from "@/game/custom/customRegistry";
@@ -13,6 +13,7 @@ import { ELEMENT_DEFAULT_STYLE, STYLES } from "@/game/data/styles";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR } from "@/game/match/roster";
 import { FighterPreview } from "./FighterPreview";
+import type { ComboDemo } from "./FighterPreview";
 
 type Tab = "look" | "element" | "combos" | "stats";
 
@@ -41,19 +42,40 @@ export function CharacterCreator() {
   const [draft, setDraft] = useState<CustomCharacter>(() => {
     const existing = editing ? getCustomFighter(editing) : undefined;
     if (existing) return structuredClone(existing);
-    const fresh = newCustom("fire", styleFor("fire"));
+    const fresh = newCustom("fire", styleFor("fire"), STYLES); // a style of its own, not a hero's
     return { ...fresh, look: { ...fresh.look, skin: BODIES[fresh.look.body].skin } }; // the body's own skin to start
   });
   const [tab, setTab] = useState<Tab>("look");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const style = STYLES[draft.style];
+  const pool = useMemo(() => customPool(draft.element, STYLES), [draft.element]);
+  const [reroll, setReroll] = useState(0);
+  /** The combo being shown on the fighter, and which of its moves is playing. */
+  const [demo, setDemo] = useState<(ComboDemo & { chain: CustomChain }) | null>(null);
+  const [demoStep, setDemoStep] = useState(-1);
+  const onStep = useCallback((i: number) => {
+    setDemoStep(i);
+    if (i < 0) setDemo(null);
+  }, []);
+  const showCombo = (chain: CustomChain) => {
+    const byId = new Map(pool.map((m) => [m.id, m]));
+    const moves = (draft.chains[chain] ?? []).flatMap((id) => byId.get(id) ?? []);
+    setDemo({ chain, moves, seq: Date.now() });
+  };
+  const newStyle = () => {
+    const next = reroll + 1;
+    setReroll(next);
+    const g = generateStyle(draft.id, draft.element, styleFor(draft.element), STYLES, next);
+    setDraft((d) => ({ ...d, chains: g.chains, comboNames: g.comboNames }));
+  };
 
   const patchLook = (p: Partial<Look>) => setDraft((d) => ({ ...d, look: { ...d.look, ...p } }));
   const setElement = (e: Element) => {
     if (e === draft.element) return;
-    const fresh = newCustom(e, styleFor(e));
-    setDraft((d) => ({ ...d, element: e, style: fresh.style, chains: fresh.chains, comboNames: {} })); // a new element brings its own moves
+    // A new element brings its own martial art and a fresh style of moves in it.
+    const g = generateStyle(draft.id, e, styleFor(e), STYLES, reroll);
+    setDraft((d) => ({ ...d, element: e, style: styleFor(e).id, chains: g.chains, comboNames: g.comboNames }));
   };
   const save = async () => {
     setBusy(true);
@@ -77,7 +99,13 @@ export function CharacterCreator() {
   return (
     <div className="absolute inset-0 grid grid-cols-[minmax(0,1fr)_minmax(0,30rem)] bg-[#0b0d12] text-white max-lg:grid-cols-1 max-lg:grid-rows-[45vh_1fr]">
       <div className="relative min-h-0">
-        <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} />
+        <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} demo={demo} onStep={onStep} />
+        {demo && (
+          <div className="pointer-events-none absolute inset-x-0 top-16 text-center">
+            <p className="font-display text-2xl tracking-wide text-[#f1d89a] drop-shadow">{draft.comboNames[demo.chain] || style?.comboNames?.[demo.chain] || CHAIN_LABEL[demo.chain].label}</p>
+            <p className="mt-1 text-sm text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length} · ${demo.moves[demoStep]?.name}` : "…"}</p>
+          </div>
+        )}
         <button type="button" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
           ← Back
         </button>
@@ -118,7 +146,12 @@ export function CharacterCreator() {
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           {tab === "look" && <LookTab look={draft.look} onChange={patchLook} />}
           {tab === "element" && <ElementTab element={draft.element} onChange={setElement} />}
-          {tab === "combos" && style && <CombosTab draft={draft} pool={movePool(style)} chains={chainsOf(style)} styleNames={style.comboNames ?? {}} onChange={setDraft} />}
+          {tab === "combos" && style && (
+            <CombosTab
+              draft={draft} pool={pool} chains={chainsOf(style)} styleNames={style.comboNames ?? {}} onChange={setDraft}
+              onPreview={showCombo} playing={demo?.chain ?? null} onNewStyle={newStyle}
+            />
+          )}
           {tab === "stats" && <StatsTab stats={draft.stats} onChange={(stats) => setDraft((d) => ({ ...d, stats }))} />}
         </div>
 
@@ -240,18 +273,29 @@ function ElementTab({ element, onChange }: { element: Element; onChange: (e: Ele
 
 // --- combos -------------------------------------------------------------------------
 
-function CombosTab({ draft, pool, chains, styleNames, onChange }: {
+function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playing, onNewStyle }: {
   draft: CustomCharacter; pool: MeleeAbility[]; chains: CustomChain[]; styleNames: Partial<Record<string, string>>;
   onChange: (f: (d: CustomCharacter) => CustomCharacter) => void;
+  onPreview: (chain: CustomChain) => void; playing: CustomChain | null; onNewStyle: () => void;
 }) {
   const byId = useMemo(() => new Map(pool.map((m) => [m.id, m])), [pool]);
   const setChain = (chain: CustomChain, ids: string[]) => onChange((d) => ({ ...d, chains: { ...d.chains, [chain]: ids } }));
   const setName = (chain: CustomChain, name: string) => onChange((d) => ({ ...d, comboNames: { ...d.comboNames, [chain]: name } }));
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-xs leading-relaxed text-white/55">
-        Build each combo from your style&apos;s moves ({CHAIN_LENGTH.min} to {CHAIN_LENGTH.max} hits), in the order they play, and give it a name. Your air combo, shots and specials come with your element.
-      </p>
+      <div className="flex items-start gap-3">
+        <p className="flex-1 text-xs leading-relaxed text-white/55">
+          Your fighter has a style of its own: moves from every martial art, recast in your element. Change any combo ({CHAIN_LENGTH.min} to {CHAIN_LENGTH.max} hits, in the order they play), name it, and press ▶ to see it. Your air combo, shots and specials come with your element.
+        </p>
+        <button
+          type="button"
+          onClick={onNewStyle}
+          className="shrink-0 rounded-sm border border-[#e3c27a]/50 px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase transition hover:bg-[#e3c27a]/10"
+          title="Draw a whole new set of combos"
+        >
+          ↻ New style
+        </button>
+      </div>
       {chains.map((chain) => {
         const ids = draft.chains[chain] ?? [];
         return (
@@ -266,6 +310,16 @@ function CombosTab({ draft, pool, chains, styleNames, onChange }: {
                 className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none placeholder:text-white/80 focus:placeholder:text-white/30"
               />
               <span className="font-mono text-[10px] whitespace-nowrap text-white/45">{CHAIN_LABEL[chain].input}</span>
+              <button
+                type="button"
+                onClick={() => onPreview(chain)}
+                aria-label={`Preview ${CHAIN_LABEL[chain].label} combo`}
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] transition ${
+                  playing === chain ? "border-[#e3c27a] bg-[#e3c27a] text-[#14110a]" : "border-white/25 text-white/80 hover:border-[#e3c27a] hover:text-[#f1d89a]"
+                }`}
+              >
+                ▶
+              </button>
             </div>
             <ol className="mt-2 flex flex-col gap-1">
               {ids.map((id, i) => (

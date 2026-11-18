@@ -69,7 +69,7 @@ export async function resolveCharacter(id: string): Promise<LoadResult> {
     const c = getCustomFighter(id);
     const style = c && STYLES[c.style];
     if (!c || !style) return { ok: false, errors: [`no fighter "${id}"`] };
-    const built = buildKit(toCharacterDef(c, style, bodyModel(c.look.body)));
+    const built = buildKit(toCharacterDef(c, STYLES, bodyModel(c.look.body)));
     return built.ok ? { ok: true, kit: { ...built.kit, look: c.look } } : built;
   }
   let def: CharacterDef | undefined = CHARACTERS[id];

@@ -108,6 +108,145 @@ export function chainsOf(style: StyleDef): CustomChain[] {
   return CUSTOM_CHAINS.filter((c) => !!style.slots[c]?.length);
 }
 
+/** Words that name an element in a move's name, and the word each element puts in their place. */
+const ELEMENT_WORDS: Record<Element, { words: RegExp; own: string }> = {
+  fire: { words: /\b(Flame|Fire|Ember|Blaze|Phoenix|Burning|Inferno)\b/g, own: "Ember" },
+  water: { words: /\b(Water|Tidal|Tide|Ice|Frost|River|Wave|Torrent)\b/g, own: "Tide" },
+  earth: { words: /\b(Stone|Rock|Earth|Iron|Mountain|Boulder|Quake)\b/g, own: "Stone" },
+  air: { words: /\b(Gust|Wind|Gale|Air|Storm|Breeze|Whirlwind)\b/g, own: "Gale" },
+};
+/** The extra effects a move may keep in each element (others belong to their own element). */
+const OWN_FX: Record<Element, readonly string[]> = {
+  fire: ["pillar", "explosion"],
+  earth: ["quake", "spikes", "pillar"],
+  water: [],
+  air: ["gust", "shockwave"],
+};
+
+/**
+ * Another element's move, in this element: the same body movement and timing,
+ * its name in this element's words, and none of its own element's effects (a
+ * fire bender does not freeze people or throw up rock). Its id says where it
+ * came from: "<id>@<element>".
+ */
+export function recast(m: MeleeAbility, element: Element): MeleeAbility {
+  if (m.element === element) return m;
+  const out: MeleeAbility = { ...m, id: `${m.id}@${element}`, element, name: m.name.replace(ELEMENT_WORDS[m.element].words, ELEMENT_WORDS[element].own) };
+  delete out.freezeMs;
+  delete out.landFx;
+  if (out.fx && !OWN_FX[element].includes(out.fx)) delete out.fx;
+  if (out.launch) out.launch = { speed: out.launch.speed, radius: out.launch.radius, lifetimeMs: out.launch.lifetimeMs, ...(out.launch.homing ? { homing: true } : {}) };
+  if (element !== "earth" && out.leap && m.landFx) delete out.leap; // an earth bender's rock-launched leap needs the rock
+  return out;
+}
+
+/**
+ * Every ground move a fighter of this element can build combos from: its own
+ * martial art's first, then every other art's, recast in this element.
+ */
+export function customPool(element: Element, styles: Readonly<Record<string, StyleDef>>): MeleeAbility[] {
+  const all = Object.values(styles);
+  const own = all.filter((s) => s.element === element);
+  const seen = new Set<string>();
+  const out: MeleeAbility[] = [];
+  for (const s of [...own, ...all.filter((x) => x.element !== element)]) {
+    for (const m of movePool(s)) {
+      const r = recast(m, element);
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        out.push(r);
+      }
+    }
+  }
+  return out;
+}
+
+// --- a style of its own ----------------------------------------------------------------
+
+/** A small seeded random number generator, so a fighter's generated style is the same every time. */
+function seeded(text: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  };
+}
+
+const NAME_START: Record<Element, readonly string[]> = {
+  fire: ["Ember", "Cinder", "Blaze", "Scorch", "Pyre", "Flare", "Ash", "Kindling", "Sunfire"],
+  water: ["Tide", "Current", "Ripple", "Torrent", "Frost", "Mist", "Rain", "Brook", "Moonwater"],
+  earth: ["Granite", "Boulder", "Quarry", "Ridge", "Bedrock", "Basalt", "Slate", "Iron Root", "Canyon"],
+  air: ["Zephyr", "Squall", "Cyclone", "Drift", "Feather", "Monsoon", "Updraft", "Sky", "Tempest"],
+};
+const NAME_END: Record<CustomChain, readonly string[]> = {
+  light: ["Fang", "Flurry", "Edge", "Needle", "Cadence"],
+  heavy: ["Hammer", "Breaker", "Crown", "Avalanche", "Wrath"],
+  forward: ["Rush", "Charge", "Lunge", "Comet", "Onslaught"],
+  back: ["Veil", "Retreat", "Withdrawal", "Recoil", "Ebb"],
+  side: ["Weave", "Wheel", "Arc", "Crescent", "Spiral"],
+  sideLeft: ["Turn", "Orbit", "Swirl", "Coil", "Eddy"],
+};
+
+/** Whether a move suits a combo (forward combos do not step back, a retreat does not lunge, and so on). */
+function suits(chain: CustomChain, m: MeleeAbility): boolean {
+  const side = (m.stepSide ?? 0) >= 3;
+  switch (chain) {
+    case "forward": return m.stepSpeed >= 0 && !side;
+    case "back": return m.stepSpeed <= 0.5 && !side;
+    case "side":
+    case "sideLeft": return m.stepSpeed >= -0.5;
+    default: return Math.abs(m.stepSpeed) <= 2.6 && !side;
+  }
+}
+
+/**
+ * A style of its own for a new fighter: each combo drawn from the whole move
+ * library in its element (about half from its own martial art), built up from
+ * quick strikes to its strongest finisher, never the same as the heroes', each
+ * with a name of its own. The same fighter id always gives the same style;
+ * `reroll` gives another.
+ */
+export function generateStyle(
+  id: string, element: Element, style: StyleDef, styles: Readonly<Record<string, StyleDef>>, reroll = 0,
+): { chains: CustomCharacter["chains"]; comboNames: CustomCharacter["comboNames"] } {
+  const rnd = seeded(`${id}#${reroll}`);
+  const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
+  const ownIds = new Set(movePool(style).map((m) => m.id));
+  const pool = customPool(element, styles);
+  const chains: CustomCharacter["chains"] = {};
+  const comboNames: CustomCharacter["comboNames"] = {};
+  const usedStarts = new Set<string>();
+  for (const chain of chainsOf(style)) {
+    const hero = style.slots[chain]!.map((m) => m.id);
+    const fits = pool.filter((m) => suits(chain, m));
+    const own = fits.filter((m) => ownIds.has(m.id));
+    const other = fits.filter((m) => !ownIds.has(m.id));
+    const length = Math.max(CHAIN_LENGTH.min, Math.min(CHAIN_LENGTH.max, hero.length + Math.floor(rnd() * 3) - 1));
+    let ids: string[] = [];
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const chosen: MeleeAbility[] = [];
+      while (chosen.length < length) {
+        const from = (rnd() < 0.5 && own.length) || !other.length ? own : other;
+        const m = pick(from);
+        if (!chosen.includes(m)) chosen.push(m);
+        if (chosen.length >= fits.length) break;
+      }
+      // Quick strikes first, building to the strongest as the finisher.
+      chosen.sort((a, b) => a.damage - b.damage);
+      ids = chosen.map((m) => m.id);
+      if (ids.join() !== hero.join()) break;
+    }
+    chains[chain] = ids;
+    let start = pick(NAME_START[element]);
+    for (let k = 0; usedStarts.has(start) && k < 10; k++) start = pick(NAME_START[element]);
+    usedStarts.add(start);
+    comboNames[chain] = `${start} ${pick(NAME_END[chain])}`;
+  }
+  return { chains, comboNames };
+}
+
 // --- a new fighter -------------------------------------------------------------------
 
 export const DEFAULT_LOOK: Look = {
@@ -120,14 +259,14 @@ export const DEFAULT_LOOK: Look = {
   gear: { head: "none", arms: "wraps", waist: "none" },
 };
 
-/** A fresh fighter of an element: the style's own combos, standard stats. */
-export function newCustom(element: Element, style: StyleDef, now = Date.now()): CustomCharacter {
-  const chains: CustomCharacter["chains"] = {};
-  for (const c of chainsOf(style)) chains[c] = style.slots[c]!.map((m) => m.id);
+/** A fresh fighter of an element: a style of its own (see generateStyle), standard stats. */
+export function newCustom(element: Element, style: StyleDef, styles: Readonly<Record<string, StyleDef>>, now = Date.now()): CustomCharacter {
+  const id = newCustomId();
+  const { chains, comboNames } = generateStyle(id, element, style, styles);
   return {
-    v: 1, id: newCustomId(), name: "New Fighter", element, style: style.id,
+    v: 1, id, name: "New Fighter", element, style: style.id,
     look: { ...DEFAULT_LOOK, gear: { ...DEFAULT_LOOK.gear } },
-    chains, comboNames: {}, stats: { power: 2, speed: 2, reach: 2 }, createdAt: now, updatedAt: now,
+    chains, comboNames, stats: { power: 2, speed: 2, reach: 2 }, createdAt: now, updatedAt: now,
   };
 }
 
@@ -144,8 +283,9 @@ export function pointsLeft(stats: Record<Stat, number>): number {
  * (in two combos, or twice in one) gets its own copy with a numbered id, since
  * every move in a kit needs an id of its own.
  */
-export function toCharacterDef(c: CustomCharacter, style: StyleDef, model: string): CharacterDef {
-  const pool = new Map(movePool(style).map((m) => [m.id, m]));
+export function toCharacterDef(c: CustomCharacter, styles: Readonly<Record<string, StyleDef>>, model: string): CharacterDef {
+  const style = styles[c.style];
+  const pool = new Map(customPool(c.element, styles).map((m) => [m.id, m]));
   const uses = new Map<string, number>();
   const slotOverrides: Slots = {};
   for (const chain of chainsOf(style)) {
@@ -216,7 +356,7 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
   const chains: CustomCharacter["chains"] = {};
   const c = (o.chains && typeof o.chains === "object" ? o.chains : {}) as Record<string, unknown>;
   if (style) {
-    const pool = new Set(movePool(style).map((m) => m.id));
+    const pool = new Set(customPool(element, styles).map((m) => m.id));
     for (const chain of chainsOf(style)) {
       const ids = c[chain];
       if (ids === undefined) continue;
@@ -225,7 +365,7 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
         continue;
       }
       if (!ids.every((x) => typeof x === "string" && pool.has(x))) {
-        errors.push(`${chain} combo has a move this style does not have`);
+        errors.push(`${chain} combo has a move this element does not have`);
         continue;
       }
       chains[chain] = [...(ids as string[])];
