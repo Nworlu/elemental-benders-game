@@ -8,7 +8,8 @@ const SIZE = 100;
 export function Ground({ visible = true }: { visible?: boolean }) {
   return (
     <RigidBody type="fixed" colliders={false}>
-      <CuboidCollider args={[SIZE / 2, 0.5, SIZE / 2]} position={[0, -0.5, 0]} />
+      {/* (deep, so nothing moving fast, a dive or a boost, can pass through it in one physics step) */}
+      <CuboidCollider args={[SIZE / 2, 5, SIZE / 2]} position={[0, -5, 0]} />
       {visible && (
         <>
           <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>

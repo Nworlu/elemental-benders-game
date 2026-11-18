@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import type { Element, MeleeAbility } from "@/game/core/abilities";
+import type { Ability, Element, MeleeAbility } from "@/game/core/abilities";
 import { CLOTH_COLOURS, HAIR_COLOURS, SKIN_TONES, BODIES, RIGGED_BODIES } from "@/game/custom/bodies";
 import {
-  BODY_IDS, CHAIN_LENGTH, COMBO_NAME_MAX, GEAR, NAME_MAX, STATS, STAT_MAX, chainsOf, customPool, generateStyle, newCustom, pointsLeft,
+  BODY_IDS, CHAIN_LENGTH, COMBO_NAME_MAX, GEAR, NAME_MAX, STATS, STAT_MAX, chainsOf, customPool, generateStyle, movesIn, newCustom, parseCustom, pointsLeft, toCharacterDef,
 } from "@/game/custom/customCharacter";
 import type { BodyId, CustomChain, CustomCharacter, Look, Stat } from "@/game/custom/customCharacter";
 import { getCustomFighter } from "@/game/custom/customRegistry";
@@ -13,9 +13,19 @@ import { ELEMENT_DEFAULT_STYLE, STYLES } from "@/game/data/styles";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR } from "@/game/match/roster";
 import { FighterPreview } from "./FighterPreview";
+import { FORM_LEVEL, SMALL_SHOTS, SHOT_FINISHERS, SPECIALS, ULTIMATE_FORMS, ULTIMATE_FORM_INFO, generateSpecials, nameSpecial } from "@/game/custom/specials";
+import type { ShotFinisher } from "@/game/custom/specials";
+import { buildKit } from "@/game/data/kitStore";
+import { bodyModel } from "@/game/custom/bodies";
+import type { Kit } from "@/game/core/kit";
 import type { ComboDemo } from "./FighterPreview";
+import { FINISHES } from "@/game/custom/customCharacter";
+import type { Finish } from "@/game/custom/customCharacter";
+import { playerLevel } from "@/game/progress/progress";
+import { useProgress } from "@/game/progress/progressStore";
+import { lookLock, moveLock } from "@/game/progress/unlocks";
 
-type Tab = "look" | "element" | "combos" | "stats";
+type Tab = "look" | "element" | "combos" | "specials" | "stats";
 
 const BODY_LABEL: Record<BodyId, string> = {
   "lean-m": "Lean · masculine", "strong-m": "Strong · masculine", "lean-f": "Lean · feminine", "strong-f": "Strong · feminine",
@@ -38,8 +48,9 @@ const styleFor = (e: Element) => STYLES[ELEMENT_DEFAULT_STYLE[e]!];
 
 /** Make a fighter of your own, or change one: body, colours, gear, element, combos and stats. */
 export function CharacterCreator() {
-  const { editing } = useMatch();
+  const { editing, creatorDraft } = useMatch();
   const [draft, setDraft] = useState<CustomCharacter>(() => {
+    if (creatorDraft) return structuredClone(creatorDraft); // back from trying it out: as it was
     const existing = editing ? getCustomFighter(editing) : undefined;
     if (existing) return structuredClone(existing);
     const fresh = newCustom("fire", styleFor("fire"), STYLES); // a style of its own, not a hero's
@@ -51,8 +62,8 @@ export function CharacterCreator() {
   const style = STYLES[draft.style];
   const pool = useMemo(() => customPool(draft.element, STYLES), [draft.element]);
   const [reroll, setReroll] = useState(0);
-  /** The combo being shown on the fighter, and which of its moves is playing. */
-  const [demo, setDemo] = useState<(ComboDemo & { chain: CustomChain }) | null>(null);
+  /** What is being shown on the fighter (a combo or a special), and which of its moves is playing. */
+  const [demo, setDemo] = useState<(ComboDemo & { key: string; label: string }) | null>(null);
   const [demoStep, setDemoStep] = useState(-1);
   const onStep = useCallback((i: number) => {
     setDemoStep(i);
@@ -61,7 +72,40 @@ export function CharacterCreator() {
   const showCombo = (chain: CustomChain) => {
     const byId = new Map(pool.map((m) => [m.id, m]));
     const moves = (draft.chains[chain] ?? []).flatMap((id) => byId.get(id) ?? []);
-    setDemo({ chain, moves, seq: Date.now() });
+    const label = draft.comboNames[chain] || style?.comboNames?.[chain] || CHAIN_LABEL[chain].label;
+    setDemo({ key: chain, label, moves, seq: Date.now() });
+  };
+  /** The fighter as the game will build it (its specials included), for showing and trying them. */
+  const kit = useMemo(() => {
+    const r = buildKit(toCharacterDef(draft, STYLES, bodyModel(draft.look.body)));
+    return r.ok ? r.kit : null;
+  }, [draft]);
+  const showSpecial = (key: "special" | "ultimate" | "shots" | "evade") => {
+    const sl = kit?.slots;
+    if (!sl) return;
+    const moves: Ability[] =
+      key === "special" ? (sl.special ? [sl.special] : [])
+        : key === "ultimate" ? (sl.ultimate ? [sl.ultimate.rush, ...sl.ultimate.flurry] : [])
+          : key === "shots" ? [...(sl.shot ?? [])]
+            : sl.evade ? [sl.evade] : [];
+    const label = key === "special" ? sl.special?.name : key === "ultimate" ? sl.ultimate?.name : key === "shots" ? draft.shots.name : sl.evade?.name;
+    setDemo({ key, label: label ?? "", moves, seq: Date.now() });
+  };
+  const newUltimate = () => {
+    const next = reroll + 1;
+    setReroll(next);
+    const g = generateSpecials(draft.id, draft.element, movesIn(draft.chains, draft.element, STYLES), next);
+    setDraft((d) => ({ ...d, ultimate: { ...g.ultimate, form: d.ultimate.form } })); // (the form chosen stays)
+  };
+  /** Try it in training (checked first, as a save would be). */
+  const tryIt = () => {
+    const r = parseCustom(JSON.parse(JSON.stringify(draft)), STYLES);
+    if (!r.ok) {
+      setError(r.errors.join(" "));
+      return;
+    }
+    setError(null);
+    matchActions.tryFighter(r.value);
   };
   const newStyle = () => {
     const next = reroll + 1;
@@ -73,9 +117,10 @@ export function CharacterCreator() {
   const patchLook = (p: Partial<Look>) => setDraft((d) => ({ ...d, look: { ...d.look, ...p } }));
   const setElement = (e: Element) => {
     if (e === draft.element) return;
-    // A new element brings its own martial art and a fresh style of moves in it.
+    // A new element brings its own martial art, a fresh style of moves in it, and specials of its own.
     const g = generateStyle(draft.id, e, styleFor(e), STYLES, reroll);
-    setDraft((d) => ({ ...d, element: e, style: styleFor(e).id, chains: g.chains, comboNames: g.comboNames }));
+    const sp = generateSpecials(draft.id, e, movesIn(g.chains, e, STYLES), reroll);
+    setDraft((d) => ({ ...d, element: e, style: styleFor(e).id, chains: g.chains, comboNames: g.comboNames, ...sp }));
   };
   const save = async () => {
     setBusy(true);
@@ -102,7 +147,7 @@ export function CharacterCreator() {
         <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} demo={demo} onStep={onStep} />
         {demo && (
           <div className="pointer-events-none absolute inset-x-0 top-16 text-center">
-            <p className="font-display text-2xl tracking-wide text-[#f1d89a] drop-shadow">{draft.comboNames[demo.chain] || style?.comboNames?.[demo.chain] || CHAIN_LABEL[demo.chain].label}</p>
+            <p className="font-display text-2xl tracking-wide text-[#f1d89a] drop-shadow">{demo.label}</p>
             <p className="mt-1 text-sm text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length} · ${demo.moves[demoStep]?.name}` : "…"}</p>
           </div>
         )}
@@ -130,7 +175,7 @@ export function CharacterCreator() {
             <span style={{ color: ELEMENT_COLOUR[draft.element] }}>{draft.element}</span> · {style?.name}
           </p>
           <nav className="mt-5 flex gap-1 border-b border-white/10">
-            {(["look", "element", "combos", "stats"] as const).map((t) => (
+            {(["look", "element", "combos", "specials", "stats"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -149,8 +194,11 @@ export function CharacterCreator() {
           {tab === "combos" && style && (
             <CombosTab
               draft={draft} pool={pool} chains={chainsOf(style)} styleNames={style.comboNames ?? {}} onChange={setDraft}
-              onPreview={showCombo} playing={demo?.chain ?? null} onNewStyle={newStyle}
+              onPreview={showCombo} playing={(demo?.key as CustomChain) ?? null} onNewStyle={newStyle}
             />
+          )}
+          {tab === "specials" && kit && (
+            <SpecialsTab draft={draft} kit={kit} onChange={setDraft} onPreview={showSpecial} playing={demo?.key ?? null} onNewUltimate={newUltimate} onTry={tryIt} />
           )}
           {tab === "stats" && <StatsTab stats={draft.stats} onChange={(stats) => setDraft((d) => ({ ...d, stats }))} />}
         </div>
@@ -163,6 +211,14 @@ export function CharacterCreator() {
             </button>
           )}
           <span className="flex-1" />
+          <button
+            type="button"
+            onClick={tryIt}
+            title="Fight straw dummies with this fighter as it is now, then come back here"
+            className="border border-white/25 px-5 py-2.5 text-xs tracking-[0.2em] uppercase transition hover:border-white/70"
+          >
+            Try it
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -179,7 +235,20 @@ export function CharacterCreator() {
 
 // --- look -------------------------------------------------------------------------
 
+const GEAR_LABEL: Record<string, string> = { head: "Head", shoulders: "Shoulders", arms: "Arms", waist: "Waist" };
+const GEAR_NAME: Record<string, string> = { guards: "Shoulder guards" };
+const FINISH_LABEL: Record<Finish, string> = { matte: "Matte", silk: "Silk", metallic: "Metallic", glow: "Glow" };
+const FINISH_HINT: Record<Finish, string> = {
+  matte: "As made.",
+  silk: "A sheen on the top and trousers.",
+  metallic: "The belt, shoes and gear as polished metal.",
+  glow: "The belt, shoes and gear lit in their colour.",
+};
+
 function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) => void }) {
+  // New gear and finishes come with the player's level (progress/unlocks.ts); what was here before is free.
+  const level = playerLevel(useProgress().progress).level;
+  const lockOf = (at: { level: number } | null) => (at && level < at.level ? `Level ${at.level}` : undefined);
   return (
     <div className="flex flex-col gap-6">
       <Section title="Body">
@@ -204,12 +273,22 @@ function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) 
         <Swatches title="Trousers" value={look.trousers} options={CLOTH_COLOURS} onChange={(trousers) => onChange({ trousers })} />
       </div>
       <Swatches title="Belt, shoes and gear" value={look.trim} options={CLOTH_COLOURS} onChange={(trim) => onChange({ trim })} />
+      <Section title="Finish">
+        <div className="flex flex-wrap gap-2">
+          {FINISHES.map((f) => (
+            <Choice key={f} on={(look.finish ?? "matte") === f} locked={lockOf(lookLock("finish", f))} onClick={() => onChange({ finish: f })}>
+              {FINISH_LABEL[f]}
+            </Choice>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[11px] text-white/45">{FINISH_HINT[look.finish ?? "matte"]}</p>
+      </Section>
       {(Object.keys(GEAR) as (keyof typeof GEAR)[]).map((slot) => (
-        <Section key={slot} title={slot === "head" ? "Head" : slot === "arms" ? "Arms" : "Waist"}>
+        <Section key={slot} title={GEAR_LABEL[slot]}>
           <div className="flex flex-wrap gap-2">
             {GEAR[slot].map((g) => (
-              <Choice key={g} on={look.gear[slot] === g} onClick={() => onChange({ gear: { ...look.gear, [slot]: g } })}>
-                {g === "none" ? "None" : g[0].toUpperCase() + g.slice(1)}
+              <Choice key={g} on={look.gear[slot] === g} locked={lockOf(lookLock("gear", g, slot))} onClick={() => onChange({ gear: { ...look.gear, [slot]: g } })}>
+                {g === "none" ? "None" : (GEAR_NAME[g] ?? g[0].toUpperCase() + g.slice(1))}
               </Choice>
             ))}
           </div>
@@ -279,6 +358,8 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
   onPreview: (chain: CustomChain) => void; playing: CustomChain | null; onNewStyle: () => void;
 }) {
   const byId = useMemo(() => new Map(pool.map((m) => [m.id, m])), [pool]);
+  // New moves come with the player's level (progress/unlocks.ts); every other move is free.
+  const level = playerLevel(useProgress().progress).level;
   const setChain = (chain: CustomChain, ids: string[]) => onChange((d) => ({ ...d, chains: { ...d.chains, [chain]: ids } }));
   const setName = (chain: CustomChain, name: string) => onChange((d) => ({ ...d, comboNames: { ...d.comboNames, [chain]: name } }));
   return (
@@ -340,9 +421,14 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
                 aria-label={`Add a move to ${CHAIN_LABEL[chain].label}`}
               >
                 <option value="">+ Add a move…</option>
-                {pool.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
+                {pool.map((m) => {
+                  // (a move the player's level has not unlocked yet shows, greyed, with the level it needs)
+                  const lock = moveLock(m.id);
+                  const locked = !!lock && level < lock.level;
+                  return (
+                    <option key={m.id} value={m.id} disabled={locked}>{m.name}{lock ? (locked ? ` 🔒 level ${lock.level}` : " ★") : ""}</option>
+                  );
+                })}
               </select>
             )}
           </section>
@@ -356,6 +442,166 @@ function swap<T>(list: readonly T[], a: number, b: number): T[] {
   const out = [...list];
   [out[a], out[b]] = [out[b], out[a]];
   return out;
+}
+
+// --- specials -----------------------------------------------------------------------
+
+function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, onTry }: {
+  draft: CustomCharacter; kit: Kit; onChange: (f: (d: CustomCharacter) => CustomCharacter) => void;
+  onPreview: (key: "special" | "ultimate" | "shots" | "evade") => void; playing: string | null; onNewUltimate: () => void; onTry: () => void;
+}) {
+  const heroName: Record<Element, string> = { fire: "Kael", water: "Lian", earth: "Toren", air: "Aera" };
+  const level = playerLevel(useProgress().progress).level;
+  const movesById = useMemo(() => new Map(customPool(draft.element, STYLES).map((m) => [m.id, m])), [draft.element]);
+  const ult = kit.slots.ultimate;
+  const play = (key: "special" | "ultimate" | "shots" | "evade", label: string) => (
+    <button
+      type="button"
+      onClick={() => onPreview(key)}
+      aria-label={`Preview ${label}`}
+      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] transition ${
+        playing === key ? "border-[#e3c27a] bg-[#e3c27a] text-[#14110a]" : "border-white/25 text-white/80 hover:border-[#e3c27a] hover:text-[#f1d89a]"
+      }`}
+    >
+      ▶
+    </button>
+  );
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-start gap-3 rounded-sm border border-[#e3c27a]/30 bg-[#e3c27a]/5 p-3">
+        <p className="flex-1 text-xs leading-relaxed text-white/70">
+          ▶ shows the movement here. To see the fire, water, stone or wind as well, try your fighter against straw dummies, then come straight back.
+        </p>
+        <button type="button" onClick={onTry} className="shrink-0 border border-[#e3c27a] px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:bg-[#e3c27a]/10">
+          Try it
+        </button>
+      </div>
+
+      <Section title="Special · E">
+        <div className="mb-3 flex items-center gap-3 rounded-sm border border-white/10 p-3">
+          <input
+            value={draft.specialName}
+            onChange={(e) => onChange((d) => ({ ...d, specialName: e.target.value }))}
+            maxLength={COMBO_NAME_MAX}
+            aria-label="Special name"
+            className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none"
+          />
+          {play("special", draft.specialName)}
+        </div>
+        <p className="mb-2 text-[11px] text-white/45">Its technique: pick one, and your special is named after you (rename it as you like).</p>
+        <div className="flex flex-col gap-2">
+          {SPECIALS[draft.element].map((sp) => {
+            const on = draft.special === sp.id;
+            // (an alternate special waits for the player's level)
+            const locked = !!sp.at && level < sp.at.level && !on;
+            return (
+              <div
+                key={sp.id}
+                className={`flex items-center gap-3 rounded-sm border p-3 transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
+              >
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => onChange((d) => (d.special === sp.id ? d : { ...d, special: sp.id, specialName: nameSpecial(d.id, d.element, sp.id) }))}
+                  className="flex-1 text-left disabled:cursor-default"
+                >
+                  <span className={`block font-display text-base ${on ? "text-[#f1d89a]" : ""}`}>
+                    {sp.name}
+                    {sp.hero && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{heroName[draft.element]}&apos;s</span>}
+                    {sp.at && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${sp.at.level}` : "Unlocked"}</span>}
+                  </span>
+                  <span className="mt-0.5 block text-xs leading-snug text-white/55">{sp.what}</span>
+                </button>
+
+              </div>
+            );
+          })}
+        </div>
+      </Section>
+
+      <Section title="Ultimate · R">
+        <div className="rounded-sm border border-white/10 p-3">
+          <div className="flex items-center gap-3">
+            <input
+              value={draft.ultimate.name}
+              onChange={(e) => onChange((d) => ({ ...d, ultimate: { ...d.ultimate, name: e.target.value } }))}
+              maxLength={COMBO_NAME_MAX}
+              aria-label="Ultimate name"
+              className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none"
+            />
+            {play("ultimate", draft.ultimate.name)}
+          </div>
+          <div className="mt-3 flex flex-col gap-1.5">
+            {ULTIMATE_FORMS.map((f) => {
+              const on = draft.ultimate.form === f;
+              // (the newer forms wait for the player's level)
+              const need = FORM_LEVEL[f];
+              const locked = !!need && level < need && !on;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => onChange((d) => ({ ...d, ultimate: { ...d.ultimate, form: f } }))}
+                  className={`rounded-sm border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "cursor-default border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
+                >
+                  <span className={`block font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>
+                    {ULTIMATE_FORM_INFO[f].name}
+                    {need && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${need}` : "Unlocked"}</span>}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-white/55">{ULTIMATE_FORM_INFO[f].what}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] text-white/45">
+            Made of: {draft.ultimate.flurry.map((id) => kit.abilities.get(id)?.name ?? movesById.get(id)?.name ?? "").filter(Boolean).join(" › ")}
+            {" "}· finishing with {movesById.get(draft.ultimate.finisher)?.name ?? "its strongest move"}
+          </p>
+          <button type="button" onClick={onNewUltimate} className="mt-2 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:underline">
+            ↻ New ultimate
+          </button>
+        </div>
+      </Section>
+
+      <Section title="Shots · Q">
+        <div className="rounded-sm border border-white/10 p-3">
+          <div className="flex items-center gap-3">
+            <input
+              value={draft.shots.name}
+              onChange={(e) => onChange((d) => ({ ...d, shots: { ...d.shots, name: e.target.value } }))}
+              maxLength={COMBO_NAME_MAX}
+              aria-label="Volley name"
+              className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none"
+            />
+            {play("shots", draft.shots.name)}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/70">
+            <span className="text-white/45">Quick shots</span>
+            {Array.from({ length: SMALL_SHOTS.max - SMALL_SHOTS.min + 1 }, (_, i) => SMALL_SHOTS.min + i).map((n) => (
+              <Choice key={n} on={draft.shots.small === n} onClick={() => onChange((d) => ({ ...d, shots: { ...d.shots, small: n } }))}>{n}</Choice>
+            ))}
+            <span className="ml-2 text-white/45">then a</span>
+            {SHOT_FINISHERS.map((f: ShotFinisher) => (
+              <Choice key={f} on={draft.shots.finisher === f} onClick={() => onChange((d) => ({ ...d, shots: { ...d.shots, finisher: f } }))}>
+                {f === "homing" ? "homing" : f === "fast" ? "fast" : "wide"} shot
+              </Choice>
+            ))}
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Evade · C">
+        <div className="flex items-center gap-3 rounded-sm border border-white/10 p-3">
+          <div className="flex-1">
+            <div className="font-display text-base">{kit.slots.evade?.name}</div>
+            <div className="text-xs text-white/55">How your element moves you: it comes with {draft.element}.</div>
+          </div>
+          {play("evade", kit.slots.evade?.name ?? "evade")}
+        </div>
+      </Section>
+    </div>
+  );
 }
 
 // --- stats --------------------------------------------------------------------------
@@ -398,14 +644,20 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+/** `locked`: what unlocks it (it shows greyed with that, and cannot be picked). */
+function Choice({ on, onClick, children, locked }: { on: boolean; onClick: () => void; children: React.ReactNode; locked?: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : "border-white/12 text-white/75 hover:border-white/40"}`}
+      disabled={!!locked}
+      title={locked ? `Unlocked at ${locked}` : undefined}
+      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${
+        on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : locked ? "cursor-default border-white/5 text-white/30" : "border-white/12 text-white/75 hover:border-white/40"
+      }`}
     >
       {children}
+      {locked && <span className="ml-1.5 text-[10px] text-white/35">🔒 {locked}</span>}
     </button>
   );
 }

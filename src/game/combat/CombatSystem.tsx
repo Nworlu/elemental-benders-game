@@ -18,12 +18,15 @@ import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from ".
 import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
+import { ICE_WALL, iceWallColliders, iceWalls, spawnIceWall } from "./effectsState";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets } from "./targets";
+import { bufferScale } from "../inputBuffer";
 import type { Target } from "./targets";
 
+// (every buffer below is scaled by the player's input buffer setting: Short, Normal or Long, see inputBuffer.ts)
 const BUFFER_MS = 280; // a press made slightly early is remembered this long
 /** How much of a combo step's recovery plays before the next press can cut in. */
 const CANCEL_SHARE = 0.35;
@@ -37,7 +40,8 @@ const SLIDE_WATER_PER_S = 0.16;
  * instead of losing presses made during a long recovery.
  */
 function queued(pressedAt: number, now: number): boolean {
-  return now - pressedAt < BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200);
+  const k = bufferScale();
+  return now - pressedAt < BUFFER_MS * k || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1200 * k);
 }
 /**
  * The specials (Q shots, E special, R ultimate) pressed during a combo wait for
@@ -46,7 +50,8 @@ function queued(pressedAt: number, now: number): boolean {
  */
 const SPECIAL_BUFFER_MS = 700;
 function specialQueued(pressedAt: number, now: number): boolean {
-  return now - pressedAt < SPECIAL_BUFFER_MS || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1500);
+  const k = bufferScale();
+  return now - pressedAt < SPECIAL_BUFFER_MS * k || (pressedAt >= combat.actionStartedAt && now - pressedAt < 1500 * k);
 }
 const AIM_RANGE = 80; // metres the aim ray looks ahead
 const MIN_AIM_DISTANCE = 3; // closer than this and the aim ray hit something behind or beside us
@@ -203,6 +208,12 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const point = { x: (center.x + tc.x) / 2, y: (center.y + tc.y) / 2, z: (center.z + tc.z) / 2 };
         const heavy = a.damage >= 12;
         hitAny = true;
+        // A wall of ice between them takes the blow.
+        if (iceWallBetween(p, tc)) {
+          shatter(now, point.x, point.y, point.z, false);
+          emitHit({ point, damage: 0, element: "water", heavy: false, label: "Ice blocks it" });
+          continue;
+        }
         if (t.onHit(a.damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true }) === false) continue; // dodged or parried
         gainSpecial(a.damage);
         emitHit({ point, damage: a.damage, element: a.element, heavy });
@@ -233,10 +244,13 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           const cx = p.x + dir.x * 1.8 - dir.z * side * 1.1, cz = p.z + dir.z * 1.8 + dir.x * side * 1.1;
           spawnIceShell(now, cx, feet + 1.05, cz, 0.75, 2200);
         }
+        // ...and it is a real wall: solid for as long as the ice stands.
+        spawnIceWall(now, p.x + dir.x * 1.8, feet + ICE_WALL.halfHeight, p.z + dir.z * 1.8, Math.atan2(dir.x, dir.z), 2200);
         addShake(0.3);
       }
+      if (a.fx === "calldown") calldown(a, now, p.x, p.z, dir);
       // (moves with an effect of their own, like a wave or a quake, do not also throw a shot)
-      const ownFx = a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
+      const ownFx = a.fx === "calldown" || a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
         a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado";
       if (!hitAny && !combat.specialActive && !ownFx) {
         aimPoint(_aim, _pos);
@@ -246,7 +260,14 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, big ? 17 : 22, big ? 0.55 : Math.max(0.26, a.radius * 0.38), big ? 1100 : 850, a.damage * 0.7, big, { freezeMs: a.freezeMs });
       }
       // Ashen Tempest finisher: a fire explosion that hits everything around him.
-      if (a.fx === "explosion") explosion(now, p.x, p.y, p.z, dir);
+      if (a.fx === "explosion") {
+        // (the ultimate's finisher uses the ultimate's blast; any other move with one, a nova, its own)
+        // (and a blast earlier in an ultimate, as in a Detonation, one sized by its own move)
+        const flurry = getKit().slots.ultimate?.flurry;
+        const ultimatePart = !!flurry?.some((f) => f.id === a.id);
+        const finale = ultimatePart && flurry![flurry!.length - 1].id === a.id;
+        explosion(now, p.x, p.y, p.z, dir, finale ? undefined : ultimatePart ? { radius: a.radius * 2.6, damage: a.damage } : { radius: 4.5, damage: a.damage });
+      }
       // A pillar move throws a column of fire in front of him even on a miss.
       if (a.fx === "pillar" && !earthLook) {
         pillarFx(now, p.x + dir.x * 1.8, p.y - 0.6, p.z + dir.z * 1.8);
@@ -376,6 +397,52 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   }
 
   /** Nearest living target within `range` of (x, z), or null. */
+  /**
+   * The element called down on the opponent, wherever they stand: a pillar of
+   * fire under them, a freezing geyser, a stone spike tearing up, a tornado at
+   * their feet. It strikes the target itself (it can still be dodged, parried
+   * or blocked like any blow, unless they are caught in the special).
+   */
+  function calldown(a: Ability, now: number, px: number, pz: number, dir: { x: number; z: number }) {
+    const t = nearestTarget(px, pz, 28);
+    const c = t ? t.center() : { x: px + dir.x * 6, y: playerBody.current?.translation().y ?? 1, z: pz + dir.z * 6 };
+    const feet = c.y - (PLAYER.halfHeight + PLAYER.radius);
+    if (airLook) {
+      spawnTornado(now, c.x, feet, c.z, dir.x * 0.15, dir.z * 0.15, 0); // (its damage is the strike's, below)
+      spawnShockwave(now, c.x, feet + 0.2, c.z, 2.6, 420);
+    } else if (earthLook) {
+      spawnStone(now, 0, c.x, feet, c.z, 2.6, 0.7, 1500);
+      for (let i = 0; i < 5; i++) {
+        const k = (i / 5) * Math.PI * 2;
+        spawnStone(now, 1, c.x + Math.cos(k) * 1.1, feet, c.z + Math.sin(k) * 1.1, 1.0 + (i % 2) * 0.4, 0.3, 1200, (Math.random() - 0.5) * 0.5);
+      }
+      dust(now, c.x, feet + 0.1, c.z, 14, 1.6);
+    } else if (waterLook) {
+      for (let i = 0; i < 3; i++) spawnSplash(now + i * 70, c.x + (Math.random() - 0.5) * 0.6, feet + 0.1 + i * 0.6, c.z + (Math.random() - 0.5) * 0.6, 1.6 - i * 0.3);
+      spawnIceShell(now, c.x, feet + 0.4, c.z, 0.9, 700);
+    } else {
+      pillarFx(now, c.x, feet, c.z);
+      explosionFx(now, c.x, feet + 0.6, c.z, dir.x, dir.z);
+    }
+    addShake(0.55);
+    if (!t) return;
+    const from = { x: c.x - px, y: 0, z: c.z - pz };
+    if (t.onHit(a.damage, c, from, { heavy: true, special: true, freezeMs: waterLook ? 900 : 0, lift: airLook ? 6 : 0 }) === false) return;
+    gainSpecial(a.damage);
+    emitHit({ point: c, damage: a.damage, element: a.element, heavy: true });
+    burst(now, c.x, c.y, c.z, true);
+  }
+
+  /** Whether a wall of ice stands between two points (a blow from one to the other is stopped by it). */
+  function iceWallBetween(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean {
+    if (!iceWalls.some((w) => w.alive)) return false;
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return false;
+    const hit = world.castRay(new rapier.Ray(from, { x: dx / len, y: dy / len, z: dz / len }), len, true, undefined, undefined, undefined, playerBody.current ?? undefined);
+    return !!hit && iceWallColliders.has(hit.collider.handle);
+  }
+
   function nearestTarget(x: number, z: number, range: number): Target | null {
     let best: Target | null = null;
     let bestD = range;
@@ -449,10 +516,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   }
 
   /** The Ashen Tempest finale: a ring of fire thrown outward, a pillar at the centre, and big damage. */
-  function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }) {
+  /** A great blast: the ultimate's finish, or (with `own`) a special's nova, at its own size and damage. */
+  function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }, own?: { radius: number; damage: number }) {
     const u = getKit().slots.ultimate;
-    const radius = u?.explosionRadius ?? 6;
-    const baseDamage = u?.explosionDamage ?? 40;
+    const radius = own?.radius ?? u?.explosionRadius ?? 6;
+    const baseDamage = own?.damage ?? u?.explosionDamage ?? 40;
     for (const t of allTargets()) {
       if (!t.isAlive()) continue;
       const c = t.center();
@@ -732,7 +800,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
               continue; // dodged: it flies on through
             }
           }
-          burst(now, hx, hy, hz, false);
+          if (iceWallColliders.has(hit.collider.handle)) shatter(now, hx, hy, hz, pr.radius > 0.6); // stopped by a wall of ice
+          else burst(now, hx, hy, hz, false);
           pr.alive = false;
           continue;
         }
@@ -959,6 +1028,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const e = now - combat.actionStartedAt;
       // (a dive is not over until it reaches the ground, however high it started)
       if (e >= totalMs(current) + combat.actionExtraMs && !combat.slamming) {
+        // A move that ends before it struck (frames far apart, or a very quick move) strikes now:
+        // a slow frame rate must never swallow a hit or a shot.
+        if (!s.fired && current.kind !== "dash") { s.fired = true; fire(current, now); }
         combat.actionId = null;
         combat.phase = "idle";
         const nextInSpecial = s.queue.shift();
@@ -1183,6 +1255,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       tw.z += tw.dz * TORNADO_SPEED * dt;
       if (now - tw.lastTick < 280) continue;
       tw.lastTick = now;
+      if (tw.damage <= 0) continue; // a show tornado (a calldown's: its strike did the damage)
       for (const t of allTargets()) {
         if (!t.isAlive()) continue;
         const c = t.center();

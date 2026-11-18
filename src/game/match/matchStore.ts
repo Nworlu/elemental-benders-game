@@ -12,12 +12,22 @@ import type { Fighter } from "../fighters/fighter";
 import { clearPresses, humanInput, setEscapeHandler, setInputActive } from "../input/input";
 import { arenaById, faceYaw } from "../world/arenas";
 import type { ArenaId } from "../world/arenas";
-import { leaveRoom } from "../net/net";
+import { getNet, leaveRoom } from "../net/net";
 import type { MatchSnapshot } from "../net/net";
 import { DIFFICULTIES } from "./difficulty";
 import type { Difficulty } from "./difficulty";
+import type { CustomCharacter } from "../custom/customCharacter";
+import { setTrialFighter } from "../custom/customRegistry";
+import { preloadKits } from "../animation/assets";
+import { loadArenaCode } from "../arenaCode";
+import { finishMatchStats, noteRoundEnd, startMatchStats, startRoundStats } from "../progress/matchStats";
+import { getProgress, progressActions } from "../progress/progressStore";
+import { poseById } from "../progress/poses";
+import { equippedOf } from "../progress/unlocks";
+import { isCustomId } from "../custom/customCharacter";
+import type { Kit } from "../core/kit";
 
-export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account";
+export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account" | "progress";
 export type Phase = "intro" | "fight" | "ko" | "over";
 export type Side = "p1" | "cpu";
 
@@ -47,7 +57,13 @@ export type MatchState = {
   error: string | null;
   /** The creator: the fighter being edited (its id), or null for a new one; and the screen to go back to. */
   editing: string | null;
-  returnTo: "title" | "select";
+  returnTo: "title" | "select" | "online";
+  /** The creator's unsaved fighter, kept while it is tried out in training (and for going back to it). */
+  creatorDraft: CustomCharacter | null;
+  /** Training with that fighter, from the creator. */
+  trying: boolean;
+  /** While the loading screen shows: how many of the fighters' files are loaded, of how many. */
+  loadProgress: { done: number; total: number } | null;
 };
 
 export const ROUND_SECONDS = 99;
@@ -74,6 +90,9 @@ let state: MatchState = {
   error: null,
   editing: null,
   returnTo: "title",
+  creatorDraft: null,
+  trying: false,
+  loadProgress: null,
 };
 
 const listeners = new Set<() => void>();
@@ -101,6 +120,8 @@ let fightMs = 0;
 let unlockAll: (() => void)[] = [];
 /** Who took the round or match just decided (for telling the other player). */
 let lastWinner: Side | null = null;
+/** The player's pick before trying a fighter from the creator (put back when leaving the creator unsaved). */
+let pickBeforeTrying: string | null = null;
 /** Online: the other player has loaded the arena and both fighters (they said "ready"). */
 let remoteReady = false;
 
@@ -119,7 +140,51 @@ function fightersBySide(): { p1?: Fighter; cpu?: Fighter } {
   return { p1: list.find((f) => f.human), cpu: list.find((f) => !f.human) };
 }
 
+/** The player's share of the fighter's health left (0 to 1), for the round record. */
+function myHealth(): number {
+  const me = fightersBySide().p1;
+  return me ? me.health.current / me.health.max : 0;
+}
+
+/** The match is over: the player's experience and challenges (see progress/). */
+function finishMatch(result: "win" | "lose" | "draw"): void {
+  const me = fightersBySide().p1;
+  const stats = me && finishMatchStats({
+    fighterId: state.setup.p1, element: me.kit.element, custom: isCustomId(state.setup.p1), arena: state.setup.arena,
+    difficulty: state.online ? undefined : state.setup.difficulty, online: !!state.online, result,
+  });
+  if (stats) progressActions.award(stats);
+}
+
+/**
+ * Load the fighters' models and clips while the loading screen shows, so the
+ * fight opens with both of them there (not popping in after the round has
+ * begun). False, and back to `back` with the reason, if a file will not load.
+ */
+async function loadFighters(kits: Kit[], back: Screen): Promise<boolean> {
+  try {
+    // The victory poses too: the player's own (kits[0]), and online the other player's.
+    const poses = [
+      poseById(equippedOf(getProgress().progress, kits[0].characterId, kits[0].element).pose),
+      ...(back === "online" ? [poseById(getNet().remoteWear.pose)] : []),
+    ].flatMap((p) => (p.anim ? [p.anim.file] : []));
+    // (the fight's own code too, if the select screen has not fetched it already)
+    await Promise.all([preloadKits(kits, (done, total) => set({ loadProgress: { done, total } }), poses), loadArenaCode()]);
+    set({ loadProgress: null });
+    return true;
+  } catch (e) {
+    set({ screen: back, loadProgress: null, error: `Could not load the fighters (${e instanceof Error ? e.message : String(e)}). Check the connection and try again.` });
+    return false;
+  }
+}
+
 function startRound(round: number): void {
+  // (a match's first round starts the player's record of it, for progression; training has no rounds)
+  if (round === 1) {
+    startMatchStats(state.screen === "versus");
+    progressActions.clearReward();
+  }
+  startRoundStats();
   for (const f of allFighters()) resetFighter(f);
   clearEffects();
   clearPresses(humanInput);
@@ -139,6 +204,11 @@ export const matchActions = {
     lockInputs(false);
     if (document.pointerLockElement) document.exitPointerLock();
     set({ screen: "title", locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
+  },
+
+  /** The progress screen: levels, mastery, challenges, and what each fighter wears. */
+  goProgress(): void {
+    set({ screen: "progress", error: null });
   },
 
   goSelect(intent?: "versus" | "training"): void {
@@ -168,12 +238,13 @@ export const matchActions = {
    * Here "p1" is always this player and "cpu" the other one.
    */
   async startOnline(role: "host" | "guest", arenaId: ArenaId, mine: string, theirs: string): Promise<void> {
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(mine), resolveCharacter(theirs)]);
     if (!a.ok || !b.ok) {
       set({ screen: "online", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit, b.kit], "online"))) return;
     clearFighters();
     const arena = arenaById(arenaId);
     setWaterSources(arena.water);
@@ -194,17 +265,38 @@ export const matchActions = {
   /** The fighter creator: a new fighter, or one of the player's to change. */
   goCreator(editing: string | null = null): void {
     const returnTo = state.screen === "select" ? "select" : "title";
-    set({ screen: "creator", editing, returnTo, error: null });
+    set({ screen: "creator", editing, returnTo, error: null, creatorDraft: null, trying: false });
+  },
+
+  /** Try the creator's fighter (saved or not) in training, to see its moves and specials for real. */
+  tryFighter(draft: CustomCharacter): void {
+    if (!state.trying) pickBeforeTrying = state.setup.p1;
+    setTrialFighter(draft);
+    set({ creatorDraft: draft, trying: true, setup: { ...state.setup, p1: draft.id } });
+    void matchActions.startTraining();
+  },
+
+  /** From trying a fighter, back to the creator with it as it was. */
+  backToCreator(): void {
+    clearFighters();
+    setInputActive(false);
+    setEscapeHandler(null);
+    lockInputs(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    set({ screen: "creator", trying: false, locked: false, fighterIds: [], banner: null });
   },
 
   /** Back from the creator; a fighter just saved becomes the player's pick. */
   leaveCreator(saved?: string): void {
-    set({ screen: state.returnTo, editing: null, ...(saved ? { setup: { ...state.setup, p1: saved } } : {}) });
+    setTrialFighter(null);
+    const p1 = saved ?? pickBeforeTrying ?? state.setup.p1;
+    pickBeforeTrying = null;
+    set({ screen: state.returnTo, editing: null, creatorDraft: null, trying: false, setup: { ...state.setup, p1 } });
   },
 
   /** Signing in, creating an account, or the signed-in player's details. */
   goAccount(): void {
-    set({ screen: "account", returnTo: state.screen === "select" ? "select" : "title" });
+    set({ screen: "account", returnTo: state.screen === "select" || state.screen === "online" ? state.screen : "title" });
   },
 
   leaveAccount(): void {
@@ -254,15 +346,28 @@ export const matchActions = {
     if (document.pointerLockElement) document.exitPointerLock();
   },
 
+  /**
+   * Start loading a fighter's model and clips in the background (the select
+   * screens call this for each pick), so the fight opens sooner. Errors are
+   * left for the fight's own load to report.
+   */
+  warmFighter(id: string): void {
+    void loadArenaCode().catch(() => undefined);
+    void resolveCharacter(id)
+      .then((r) => (r.ok ? preloadKits([r.kit]) : undefined))
+      .catch(() => undefined);
+  },
+
   /** Player 1 against the CPU, best of three rounds. */
   async startVersus(): Promise<void> {
     const { setup } = state;
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(setup.p1), resolveCharacter(setup.cpu)]);
     if (!a.ok || !b.ok) {
       set({ screen: "select", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit, b.kit], "select"))) return;
     clearFighters();
     const arena = arenaById(setup.arena);
     setWaterSources(arena.water);
@@ -278,12 +383,13 @@ export const matchActions = {
   /** Free practice against straw dummies in the chosen arena. */
   async startTraining(): Promise<void> {
     const { setup } = state;
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const a = await resolveCharacter(setup.p1);
     if (!a.ok) {
       set({ screen: "select", error: a.errors.join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit], "select"))) return;
     clearFighters();
     const arena = arenaById(setup.arena);
     setWaterSources(arena.water);
@@ -307,6 +413,8 @@ export const matchActions = {
 /** Advance the match (called every frame from inside the canvas). */
 export function tickMatch(dtSec: number): void {
   if (state.screen !== "versus") return;
+  // Online, while the connection is being brought back, the match holds still (the clock too).
+  if (state.online && getNet().status === "reconnecting") return;
   // Online, the host runs the rounds and the guest follows (applyHostSnapshot).
   if (state.online?.role === "guest") return;
   // Paused (or not started yet): the round does not move on, even if a frame is drawn. (Online never pauses.)
@@ -350,6 +458,7 @@ export function tickMatch(dtSec: number): void {
         const wins = { ...state.wins };
         if (winner) wins[winner]++;
         lastWinner = winner;
+        noteRoundEnd(winner, state.round, myHealth());
         lockInputs(true);
         phaseMs = 0;
         const text = left === 0 && !p1Down && !cpuDown ? "Time" : p1Down && cpuDown ? "Double K.O." : "K.O.";
@@ -367,6 +476,7 @@ export function tickMatch(dtSec: number): void {
           lastWinner = result === "win" ? "p1" : result === "lose" ? "cpu" : null;
           if (document.pointerLockElement) document.exitPointerLock();
           setInputActive(false);
+          finishMatch(result);
           set({
             locked: false,
             phase: "over",
@@ -421,6 +531,7 @@ export function applyHostSnapshot(m: MatchSnapshot): void {
   }
   if (m.phase === "ko" && state.phase !== "ko") {
     lockInputs(true);
+    noteRoundEnd(mine ? "p1" : theirs ? "cpu" : null, state.round, myHealth());
     set({
       phase: "ko", wins,
       banner: { text: m.text ?? "K.O.", sub: mine ? "Round to you" : theirs ? "Round to your opponent" : "No winner", tone: mine ? "win" : theirs ? "lose" : "neutral" },
@@ -431,6 +542,7 @@ export function applyHostSnapshot(m: MatchSnapshot): void {
     const result = mine ? "win" : theirs ? "lose" : "draw";
     if (document.pointerLockElement) document.exitPointerLock();
     setInputActive(false);
+    finishMatch(result);
     set({ locked: false, phase: "over", wins, result, banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" } });
   }
 }

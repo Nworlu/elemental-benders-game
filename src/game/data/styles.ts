@@ -5,12 +5,57 @@ import {
   AIR_COMBO, BACK_COMBO, EMBER_DASH, FIRE_COMBO, FORWARD_COMBO, JET_STRIKE, RISING_PHOENIX, SHOT_CHAIN,
   SIDE_COMBO, SPECIAL, SPECIAL_FLURRY, SPECIAL_RUSH, TIGER_COMBO,
 } from "../core/abilities";
-import type { Element } from "../core/abilities";
+import type { AnimCut, Element, MeleeAbility } from "../core/abilities";
+import { CAPOEIRA } from "./moveLibrary";
 import type { StyleDef } from "../core/kit";
 import { withCut, withCuts } from "./moves";
+import { libraryMove } from "./libraryMoves";
 import { hungGar } from "./earthStyle";
 import { baguazhang } from "./airStyle";
 import { taiChi } from "./waterStyle";
+
+// --- Kael's directional combos -----------------------------------------------------
+
+/** A library move in Kael's hands, changed by `o` (a step, a dodge built in, more damage). */
+const kaelLib = (lib: string, id: string, name: string, o: Partial<MeleeAbility>): MeleeAbility => ({ ...libraryMove(lib, "fire", id, name), ...o });
+/** A move on one of the shared acrobatic cuts (a backflip, a cartwheel). */
+const kaelAcro = (id: string, name: string, damage: number, anim: AnimCut, bone: string, o: Partial<MeleeAbility>): MeleeAbility => ({
+  id, name, element: "fire", kind: "melee", damage, range: 2.4, radius: 1.1, stepSpeed: 0, cooldownMs: 700,
+  windupMs: 560, activeMs: 90, recoveryMs: 380, anim, limb: { bone: `mixamorig${bone}`, size: 0.55 }, blendMs: 120, ...o,
+});
+const byId = (list: readonly MeleeAbility[], id: string) => list.find((m) => m.id === id)!;
+
+/**
+ * Moving back (Smoke Step): strikes that give ground and hit harder as they
+ * go, a low kick, the retreating spin, and a backflip out of reach that leaves
+ * a pillar of fire where he stood.
+ */
+const KAEL_BACK: MeleeAbility[] = [
+  { ...byId(withCuts(BACK_COMBO), "back_jab"), damage: 7 },
+  { ...byId(withCuts(BACK_COMBO), "back_hook"), damage: 9 },
+  kaelLib("lib_low_kick", "fire_back_low_kick", "Retreating Low Kick", { stepSpeed: -1.6, evasionMs: 220, damage: 10 }),
+  { ...byId(withCuts(BACK_COMBO), "back_spin"), damage: 14, cooldownMs: 0 },
+  kaelAcro("fire_phoenix_backflip", "Phoenix Backflip", 16, CAPOEIRA.backflip, "RightFoot", {
+    windupMs: 590, evasionMs: 800, cooldownMs: 900, fx: "pillar", leap: { up: 5.2, forward: -5, ms: 460, delayMs: 220 },
+  }),
+];
+
+/** Moving right (Wildfire Weave): slipping strikes round the opponent, the sweep, a rising elbow, and a cartwheel of flame across. */
+const KAEL_SIDE: MeleeAbility[] = [
+  ...withCuts(SIDE_COMBO),
+  kaelLib("lib_rising_elbow", "fire_side_elbow", "Rising Elbow", { stepSpeed: 0, stepSide: 1.6, evasionMs: 200, damage: 11 }),
+  // (the cartwheel is drawn going left; mirrored when he moves right)
+  kaelAcro("fire_flame_wheel_r", "Flame Wheel", 13, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, mirrorWhen: 1 }),
+];
+
+/** Moving left (Ember Arc): its own string, the other way: a slipping jab, a looping hook, a snap kick, a whirling kick, and a cartwheel of fire. */
+const KAEL_SIDE_LEFT: MeleeAbility[] = [
+  kaelLib("lib_quick_jab", "fire_slip_jab", "Slipping Jab", { stepSpeed: 0, stepSide: 2.6, evasionMs: 250, damage: 7 }),
+  kaelLib("lib_looping_hook", "fire_arc_hook", "Arcing Hook", { stepSpeed: 0, stepSide: 2.2, damage: 10 }),
+  kaelLib("lib_snap_kick", "fire_arc_kick", "Arcing Snap Kick", { stepSpeed: 0, stepSide: 1.4, damage: 10 }),
+  kaelLib("lib_whirl_kick", "fire_arc_whirl", "Whirling Kick", { stepSpeed: 0, stepSide: 1.0, damage: 14, cooldownMs: 0 }),
+  kaelAcro("fire_comet_wheel", "Comet Wheel", 14, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, cooldownMs: 800, fx: "pillar" }),
+];
 
 /** Fire: Northern Shaolin. Long, fast, linear; big kicks; aggressive pressure. */
 export const northernShaolin: StyleDef = {
@@ -20,14 +65,16 @@ export const northernShaolin: StyleDef = {
   element: "fire",
   summary: "Long, fast and linear. Kicks, lunges, flame arcs and relentless pressure.",
   // What each combo is called in the move list.
-  comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
+  comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", sideLeft: "Ember Arc", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
   slots: {
     light: withCuts(FIRE_COMBO), // Jab, Cross, Front Kick, Roundhouse
-    heavy: withCuts(TIGER_COMBO), // Hook, Hook, Haymaker, Great Circle
+    // Hook, Hook, Haymaker, a jumping Spinning Heel, then the Great Circle
+    heavy: [...withCuts(TIGER_COMBO).slice(0, 3), libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"), ...withCuts(TIGER_COMBO).slice(3)],
     air: withCuts(AIR_COMBO),
     forward: withCuts(FORWARD_COMBO),
-    back: withCuts(BACK_COMBO),
-    side: withCuts(SIDE_COMBO),
+    back: KAEL_BACK,
+    side: KAEL_SIDE,
+    sideLeft: KAEL_SIDE_LEFT,
     shot: withCuts(SHOT_CHAIN), // rapid flame shots ending in the great flame
     special: withCut(RISING_PHOENIX, "pillar"),
     evade: withCut(EMBER_DASH), // the Ember Jet, in a dive pose

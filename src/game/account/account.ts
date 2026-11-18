@@ -6,6 +6,7 @@ import {
   createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider, onAuthStateChanged, sendPasswordResetEmail,
   signInWithEmailAndPassword, signInWithPopup, signOut as fbSignOut, updateProfile,
 } from "firebase/auth";
+import { collection, deleteDoc, doc, getDocs } from "firebase/firestore";
 import { firebase, firebaseConfigured } from "./firebase";
 
 export type Player = { uid: string; name: string; email: string | null };
@@ -107,8 +108,16 @@ export const accountActions = {
     await fbSignOut(auth());
   },
   /** Delete the signed-in account itself (its fighters are deleted first by the caller). */
+  /** Delete the account and everything it keeps (its fighters and progress), which only the player can delete. */
   async deleteAccount(): Promise<void> {
     const u = auth().currentUser;
-    if (u) await deleteUser(u);
+    if (!u) return;
+    const fb = firebase();
+    if (fb) {
+      // (each as far as the rules allow: the account itself goes even if one is refused)
+      const fighters = await getDocs(collection(fb.db, "users", u.uid, "fighters")).catch(() => null);
+      await Promise.allSettled([...(fighters?.docs ?? []).map((d) => deleteDoc(d.ref)), deleteDoc(doc(fb.db, "users", u.uid, "progress", "main"))]);
+    }
+    await deleteUser(u);
   },
 };

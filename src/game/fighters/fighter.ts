@@ -12,11 +12,11 @@ import type { RapierRigidBody } from "@react-three/rapier";
 import type { Kit } from "../core/kit";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
-import { GUARD, PARRY, bindCombat, createCombat, gainSpecialFor, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
+import { GUARD, HITSTOP, PARRY, bindCombat, createCombat, gainSpecialFor, holdForHitstop, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
 import type { CombatState } from "../combat/combatState";
 import { bindFx, createFighterFx } from "../combat/effectsState";
 import type { FighterFx } from "../combat/effectsState";
-import { addShake, bindDamageScale, emitHit } from "../combat/events";
+import { addPunch, addShake, bindDamageScale, emitHit } from "../combat/events";
 import { parryFx, spawnProjectile } from "../combat/effectsState";
 import { bindAttacker } from "../combat/targets";
 import type { HitInfo } from "../combat/targets";
@@ -27,6 +27,8 @@ import { bindPlayerState, createPlayerState } from "../player/playerState";
 import type { PlayerStateT } from "../player/playerState";
 import { bindPlayerBody } from "../player/playerBody";
 import type { Vec3 } from "../core/hits";
+import { noteBlock, noteDamageTaken, noteHitLanded, noteParry } from "../progress/matchStats";
+import type { HitKind } from "../progress/matchStats";
 
 export type Fighter = {
   id: string;
@@ -170,6 +172,15 @@ export function inSpecial(f: Fighter): boolean {
   return id === s.special?.id || id === s.ultimate?.rush.id || !!s.ultimate?.flurry.some((a) => a.id === id);
 }
 
+/** What kind of hit this is, for the player's match record (progress/matchStats.ts). */
+function hitKind(by: Fighter, info: HitInfo): HitKind {
+  const s = by.kit.slots, id = by.combat.actionId;
+  if (by.combat.specialActive || (id && (id === s.ultimate?.rush.id || s.ultimate?.flurry.some((a) => a.id === id)))) return "ultimate";
+  if (info.special || (id && id === s.special?.id)) return "special";
+  if (info.shot) return "shot";
+  return "strike";
+}
+
 export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo = {}): boolean {
   if (f.combat.down || isDefeated(f.health)) return false;
   const now = performance.now();
@@ -182,6 +193,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   if (now < f.combat.parryUntil && !held) {
     f.combat.parriedAt = now;
     f.combat.parryUntil = 0;
+    if (f.human) noteParry();
     f.combat.parryEndsAt = now + 120; // free to counter almost at once
     f.combat.invulnerableUntil = Math.max(f.combat.invulnerableUntil, now + 250);
     gainSpecialFor(f.combat, f.kit, PARRY.METER);
@@ -208,6 +220,10 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     const share = c.guardMode === "element" ? 0 : info.melee ? GUARD.STRIKE_SHARE : GUARD.SHOT_SHARE;
     c.guard = Math.max(0, c.guard - damage * GUARD.WEAR * (c.guardMode === "element" ? 0.6 : 1));
     c.blockedAt = now;
+    if (f.human) noteBlock();
+    // A short pause on the block too, for both (a strike only: a shot's thrower is elsewhere by now).
+    holdForHitstop(c, now, HITSTOP.blocked, true);
+    if (by && info.melee) holdForHitstop(by.combat, now, HITSTOP.blocked, false);
     // A little push back from the blow.
     c.knockDirX = from.x / len; c.knockDirZ = from.z / len; c.knockSpeed = heavy ? 4 : 2.5; c.knockUntil = now + 110;
     const p = f.body.current?.translation();
@@ -224,6 +240,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     const chip = Math.round(damage * share * (current && current !== f ? current.damageMul : 1));
     if (chip > 0 && !f.remote) {
       f.health = applyDamage(f.health, chip);
+      if (f.human) noteDamageTaken(chip);
       if (isDefeated(f.health)) knockOut(f, now);
     }
     changed();
@@ -231,6 +248,14 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   }
 
   if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0, special)) return false;
+  // Hit pause: both hold still a moment, longer the harder the blow (the striker only for a strike it is
+  // still throwing; a shot or a wave lands while its thrower does something else).
+  const knockedDown = f.combat.knockedDownAt === now;
+  const stop = knockedDown ? HITSTOP.knockdown : special ? HITSTOP.special : heavy ? HITSTOP.heavy : HITSTOP.light;
+  holdForHitstop(f.combat, now, stop, true);
+  if (by && info.melee) holdForHitstop(by.combat, now, stop, false);
+  // The camera answers a big blow the player gives or takes.
+  if ((f.human || by?.human) && (heavy || knockedDown)) addPunch(knockedDown ? 1 : 0.55);
   if (special) {
     if (!held) {
       const p = f.body.current?.translation();
@@ -238,10 +263,12 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     }
     holdInSpecial(f.combat, by!.id, now);
   }
+  if (by?.human) noteHitLanded(hitKind(by, info), now);
   // Online, each player's own game decides the hits they take: here the hit only shows.
   if (f.remote) return true;
   const dealt = Math.max(1, Math.round(damage * (current && current !== f ? current.damageMul : 1)));
   f.health = applyDamage(f.health, dealt);
+  if (f.human) noteDamageTaken(dealt);
   // Taking a beating charges the meter a little too, so a losing fighter can turn it around.
   gainSpecialFor(f.combat, f.kit, dealt * 0.35);
   if (isDefeated(f.health)) knockOut(f, now, from);

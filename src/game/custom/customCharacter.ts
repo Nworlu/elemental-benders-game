@@ -9,18 +9,32 @@
 
 import type { Element, MeleeAbility } from "../core/abilities";
 import type { CharacterDef, Slots, StyleDef } from "../core/kit";
+import { LIBRARY_MOVES, UNLOCKABLE_MOVES, isUnlockableMove } from "../data/libraryMoves";
+import { RUSH_STYLES, SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, ULTIMATE_FORMS, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
+import type { CustomSpecials, ShotFinisher } from "./specials";
 
 // --- bodies and gear ---------------------------------------------------------------
 
 export const BODY_IDS = ["lean-m", "strong-m", "lean-f", "strong-f"] as const;
 export type BodyId = (typeof BODY_IDS)[number];
 
+// (the pieces after the first ones, and the shoulder slot, are unlocked by the player's level: progress/unlocks.ts)
 export const GEAR = {
-  head: ["none", "headband", "bandana"],
-  arms: ["none", "bracers", "wraps"],
-  waist: ["none", "sash"],
+  head: ["none", "headband", "bandana", "circlet"],
+  shoulders: ["none", "guards"],
+  arms: ["none", "bracers", "wraps", "armbands", "gauntlets"],
+  waist: ["none", "sash", "tassets"],
 } as const;
 export type Gear = { [K in keyof typeof GEAR]: (typeof GEAR)[K][number] };
+
+/**
+ * How the clothes and gear are finished: matte (as made), silk (a sheen on the
+ * top and trousers), metallic (the belt, shoes and gear as polished metal), or
+ * glow (the belt, shoes and gear lit in their colour). All but matte are
+ * unlocked by the player's level.
+ */
+export const FINISHES = ["matte", "silk", "metallic", "glow"] as const;
+export type Finish = (typeof FINISHES)[number];
 
 /** Colours are "#rrggbb". */
 export type Look = {
@@ -33,6 +47,7 @@ export type Look = {
   /** Belt, shoes, and the gear. */
   trim: string;
   gear: Gear;
+  finish: Finish;
 };
 
 // --- moves and stats ----------------------------------------------------------------
@@ -63,6 +78,7 @@ export type CustomCharacter = {
   /** The player's own names for its combos (the style's names show where there is none). */
   comboNames: Partial<Record<CustomChain, string>>;
   stats: Record<Stat, number>;
+} & CustomSpecials & {
   createdAt: number;
   updatedAt: number;
 };
@@ -149,7 +165,11 @@ export function customPool(element: Element, styles: Readonly<Record<string, Sty
   const own = all.filter((s) => s.element === element);
   const seen = new Set<string>();
   const out: MeleeAbility[] = [];
-  for (const s of [...own, ...all.filter((x) => x.element !== element)]) {
+  // (and the library of moves that belong to no one art: elbows, knees, kicks, a boxer's string;
+  // then the moves the player's level unlocks, there so a fighter using one checks out, offered only once unlocked)
+  const library = { slots: { light: LIBRARY_MOVES } } as unknown as StyleDef;
+  const unlockable = { slots: { light: UNLOCKABLE_MOVES.map((u) => u.move) } } as unknown as StyleDef;
+  for (const s of [...own, ...all.filter((x) => x.element !== element), library, unlockable]) {
     for (const m of movePool(s)) {
       const r = recast(m, element);
       if (!seen.has(r.id)) {
@@ -214,7 +234,8 @@ export function generateStyle(
   const rnd = seeded(`${id}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const ownIds = new Set(movePool(style).map((m) => m.id));
-  const pool = customPool(element, styles);
+  // (never a move the player has to unlock: they add those themselves)
+  const pool = customPool(element, styles).filter((m) => !isUnlockableMove(m.id));
   const chains: CustomCharacter["chains"] = {};
   const comboNames: CustomCharacter["comboNames"] = {};
   const usedStarts = new Set<string>();
@@ -242,7 +263,9 @@ export function generateStyle(
     let start = pick(NAME_START[element]);
     for (let k = 0; usedStarts.has(start) && k < 10; k++) start = pick(NAME_START[element]);
     usedStarts.add(start);
-    comboNames[chain] = `${start} ${pick(NAME_END[chain])}`;
+    let name = `${start} ${pick(NAME_END[chain])}`;
+    for (let k = 0; k < 12 && name.length > COMBO_NAME_MAX; k++) name = `${start} ${pick(NAME_END[chain])}`;
+    comboNames[chain] = name.length > COMBO_NAME_MAX ? start.slice(0, COMBO_NAME_MAX) : name;
   }
   return { chains, comboNames };
 }
@@ -256,7 +279,8 @@ export const DEFAULT_LOOK: Look = {
   outfit: "#f1ede4",
   trousers: "#5b6470",
   trim: "#2a2522",
-  gear: { head: "none", arms: "wraps", waist: "none" },
+  gear: { head: "none", shoulders: "none", arms: "wraps", waist: "none" },
+  finish: "matte",
 };
 
 /** A fresh fighter of an element: a style of its own (see generateStyle), standard stats. */
@@ -267,7 +291,14 @@ export function newCustom(element: Element, style: StyleDef, styles: Readonly<Re
     v: 1, id, name: "New Fighter", element, style: style.id,
     look: { ...DEFAULT_LOOK, gear: { ...DEFAULT_LOOK.gear } },
     chains, comboNames, stats: { power: 2, speed: 2, reach: 2 }, createdAt: now, updatedAt: now,
+    ...generateSpecials(id, element, movesIn(chains, element, styles)),
   };
+}
+
+/** The moves a fighter's combos use (for drawing its ultimate from). */
+export function movesIn(chains: CustomCharacter["chains"], element: Element, styles: Readonly<Record<string, StyleDef>>): MeleeAbility[] {
+  const pool = new Map(customPool(element, styles).map((m) => [m.id, m]));
+  return Object.values(chains).flatMap((ids) => (ids ?? []).flatMap((id) => pool.get(id) ?? []));
 }
 
 /** Points left to spend. */
@@ -299,11 +330,19 @@ export function toCharacterDef(c: CustomCharacter, styles: Readonly<Record<strin
       return [n === 1 ? m : { ...m, id: `${m.id}~${n}` }];
     });
   }
+  // Its own specials: the E technique, the ultimate, the volley.
+  const def = SPECIALS[c.element].find((x) => x.id === c.special);
+  const special = def ? buildSpecial(def, c.element, styles, c.id, c.specialName) : null;
+  if (special) slotOverrides.special = special;
+  const ultimate = buildUltimate(c.ultimate, c.element, style, styles, pool);
+  if (ultimate) slotOverrides.ultimate = ultimate;
+  const shots = buildShots(c.shots, style);
+  if (shots.length) slotOverrides.shot = shots;
   const mul = (k: Stat) => +(1 + (c.stats[k] - 2) * STAT_STEP).toFixed(3);
   return {
     id: c.id, name: c.name, element: c.element, style: c.style, model,
     slotOverrides,
-    comboNames: { ...c.comboNames },
+    comboNames: { ...c.comboNames, shot: c.shots.name },
     tweaks: { damage: mul("power"), speed: mul("speed"), range: mul("reach") },
   };
 }
@@ -348,9 +387,12 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
     if (!(GEAR[slot] as readonly string[]).includes(v)) errors.push(`unknown ${slot} gear`);
     gear[slot] = v;
   }
+  // (a fighter saved before finishes existed is matte)
+  const finish = (str(l.finish) || "matte") as Finish;
+  if (!FINISHES.includes(finish)) errors.push("unknown finish");
   const look: Look = {
     body, skin: hex(l.skin, "skin"), hair: hex(l.hair, "hair"), outfit: hex(l.outfit, "outfit"),
-    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear,
+    trousers: hex(l.trousers, "trousers"), trim: hex(l.trim, "trim"), gear: gear as Gear, finish,
   };
 
   const chains: CustomCharacter["chains"] = {};
@@ -391,10 +433,41 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
   }
   if (pointsLeft(stats) !== 0) errors.push(`stats must spend exactly ${STAT_BUDGET} points`);
 
+  // Its specials (a fighter saved before they existed gets its own generated).
+  let specials: CustomSpecials | null = null;
+  if (style && !errors.length) {
+    const gen = generateSpecials(id, element, movesIn(chains, element, styles));
+    const pool = new Set(customPool(element, styles).map((m) => m.id));
+    const special = o.special === undefined ? gen.special : str(o.special);
+    if (!SPECIALS[element].some((x) => x.id === special)) errors.push("unknown special");
+    const specialName = o.specialName === undefined ? nameSpecial(id, element, special) : str(o.specialName).trim();
+    if (!specialName || specialName.length > COMBO_NAME_MAX || !NAME_RE.test(specialName)) errors.push("bad special name");
+    const u = (o.ultimate && typeof o.ultimate === "object" ? o.ultimate : null) as Record<string, unknown> | null;
+    const uName = u ? str(u.name).trim() : gen.ultimate.name;
+    const flurry = u ? u.flurry : gen.ultimate.flurry;
+    if (!uName || uName.length > COMBO_NAME_MAX || !NAME_RE.test(uName)) errors.push("bad ultimate name");
+    if (!Array.isArray(flurry) || flurry.length < ULTIMATE_FLURRY.min || flurry.length > ULTIMATE_FLURRY.max || !flurry.every((x) => typeof x === "string" && pool.has(x))) errors.push("bad ultimate moves");
+    // (form, finisher and rush came later: generated when a save has none)
+    const form = (u && u.form !== undefined ? str(u.form) : gen.ultimate.form) as (typeof ULTIMATE_FORMS)[number];
+    const finisher0 = u && u.finisher !== undefined ? str(u.finisher) : gen.ultimate.finisher;
+    const rush = u && u.rush !== undefined ? str(u.rush) : gen.ultimate.rush;
+    if (!ULTIMATE_FORMS.includes(form)) errors.push("bad ultimate form");
+    if (!pool.has(finisher0)) errors.push("bad ultimate finisher");
+    if (!(RUSH_STYLES as readonly string[]).includes(rush)) errors.push("bad ultimate rush");
+    const sh = (o.shots && typeof o.shots === "object" ? o.shots : null) as Record<string, unknown> | null;
+    const sName = sh ? str(sh.name).trim() : gen.shots.name;
+    const small = sh ? sh.small : gen.shots.small;
+    const finisher = (sh ? str(sh.finisher) : gen.shots.finisher) as ShotFinisher;
+    if (!sName || sName.length > COMBO_NAME_MAX || !NAME_RE.test(sName)) errors.push("bad volley name");
+    if (typeof small !== "number" || !Number.isInteger(small) || small < SMALL_SHOTS.min || small > SMALL_SHOTS.max) errors.push("bad volley size");
+    if (!SHOT_FINISHERS.includes(finisher)) errors.push("bad volley finisher");
+    if (!errors.length) specials = { special, specialName, ultimate: { name: uName, form, flurry: [...(flurry as string[])], finisher: finisher0, rush }, shots: { name: sName, small: small as number, finisher } };
+  }
+
   const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  if (errors.length) return { ok: false, errors };
+  if (errors.length || !specials) return { ok: false, errors: errors.length ? errors : ["bad specials"] };
   return {
     ok: true,
-    value: { v: 1, id, name, element, style: style!.id, look, chains, comboNames, stats, createdAt: time(o.createdAt), updatedAt: time(o.updatedAt) },
+    value: { v: 1, id, name, element, style: style!.id, look, chains, comboNames, stats, ...specials, createdAt: time(o.createdAt), updatedAt: time(o.updatedAt) },
   };
 }

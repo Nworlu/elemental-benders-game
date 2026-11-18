@@ -36,7 +36,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     };
     chain("LMB", kit.slots.light, "Combo");
     chain("RMB", kit.slots.heavy, "Heavy");
-    chain("Q", kit.slots.shot, SHOT_LABEL[kit.element]);
+    chain("Q", kit.slots.shot, (kit.comboNames.shot && kit.characterId.startsWith("c-") ? kit.comboNames.shot : SHOT_LABEL[kit.element]));
     const sp = kit.slots.special;
     if (sp) out.push({ key: "E", name: sp.name, id: sp.id, cooldownMs: sp.cooldownMs });
     const ev = kit.slots.evade;
@@ -57,7 +57,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
   const [callout, setCallout] = useState<{ name: string; seq: number } | null>(null);
   /** M shows the move list without pausing. */
   const [showMoves, setShowMoves] = useState(false);
-  const { locked } = useMatch(); // paused: the pause menu has its own move list
+  const { locked, online } = useMatch(); // paused: the pause menu has its own move list
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === "KeyM" && !e.repeat) setShowMoves((v) => !v);
@@ -129,7 +129,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full border border-black/60 bg-black/50">
             <div className="h-full bg-gradient-to-r from-orange-600 to-amber-300" style={{ width: `${fuel * 100}%` }} />
           </div>
-          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">FLIGHT · tap Space in the air, hold to rise · double-tap a direction or Space to boost</div>
+          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">FLIGHT · double-tap Space to flip, hold it to light the jets · double-tap a direction or Space to boost</div>
         </div>
       )}
       {(guard < 1 || guarding) && (
@@ -153,7 +153,11 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
           <div className="mt-3 text-[10px] tracking-[0.2em] text-white/40 uppercase">M to close</div>
         </div>
       ) : (
-        <div className="absolute top-20 right-4 rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">M · Move list</div>
+        <div className="absolute top-20 right-4 flex flex-col items-end gap-1.5">
+          {/* (online the match goes on behind the menu: the other player is still playing) */}
+          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">Esc · {online ? "Menu" : "Pause"}</div>
+          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">M · Move list</div>
+        </div>
       )}
       <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 gap-3">
         {slots.map((s, i) => {

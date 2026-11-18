@@ -29,7 +29,7 @@ type Base = {
   anim?: AnimCut;
   limb?: Limb;
   /** Extra effect when the move lands (a pillar of fire, a big explosion). */
-  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave";
+  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown";
   /**
    * The clip is drawn moving one way; when the player moves the other way (this
    * strafe sign: 1 = right, -1 = left), a mirrored copy plays instead.

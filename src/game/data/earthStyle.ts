@@ -7,6 +7,8 @@
 import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef } from "../core/kit";
 
+import { libraryMove } from "./libraryMoves";
+
 const T = (f: string) => `/animations/toren/${f}.fbx`;
 const cut = (file: string, start: number, peak: number, end: number, hips?: "clamp" | "pin"): AnimCut => ({ file, start, peak, end, ...(hips ? { hips } : {}) });
 
@@ -74,6 +76,9 @@ export const EARTH_LIGHT: readonly MeleeAbility[] = [
   m("earth_jab", "Stone Fist", 7, 2.0, 0.8, 300, 260, CROSS, R(0.4)),
   m("earth_hook_punch", "Tiger Claw", 9, 2.0, 0.85, 290, 280, HOOK_PUNCH, R(0.45)),
   m("earth_rising_pillar", "Rising Pillar", 11, 2.6, 1.0, 260, 320, UPPERCUT, L(0.5), { fx: "pillar" }),
+  // Close in: an elbow and a knee, Hung Gar's short power.
+  libraryMove("lib_elbow", "earth", "earth_elbow", "Iron Elbow"),
+  libraryMove("lib_knee", "earth", "earth_knee", "Stone Knee"),
   m("earth_stomp", "Earthshaker", 15, 2.6, 1.2, 340, 420, STOMP, RF(0.6), { step: 0, cooldown: 600, fx: "quake" }),
 ];
 

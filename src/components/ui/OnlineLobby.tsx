@@ -5,6 +5,7 @@ import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
 import { useMyFighters } from "@/game/custom/customRegistry";
 import { FEATURES } from "@/game/features";
+import { useAccount } from "@/game/account/account";
 import { getNet, hostRoom, joinRoom, leaveRoom, onNetMessage, send, setLocalCharacter, useNet } from "@/game/net/net";
 import { ARENAS } from "@/game/world/arenas";
 import type { ArenaId } from "@/game/world/arenas";
@@ -20,6 +21,12 @@ export function OnlineLobby() {
   const [copied, setCopied] = useState(false);
   const mine = useMyFighters();
   const myPick = setup.p1;
+  // Load both fighters while waiting in the lobby, so the match opens sooner.
+  const theirPick = net.remoteCharacter;
+  useEffect(() => {
+    matchActions.warmFighter(myPick);
+    if (theirPick) matchActions.warmFighter(theirPick);
+  }, [myPick, theirPick]);
 
   // The guest starts when the host does.
   useEffect(
@@ -47,6 +54,9 @@ export function OnlineLobby() {
     matchActions.goTitle();
   };
   const busy = net.status === "opening" || net.status === "connecting";
+  // Online play needs an account (the room is in the game's database, and only signed-in players may use one).
+  const account = useAccount();
+  const signedIn = account.status === "signed-in";
   const them = net.remoteCharacter ? rosterEntry(net.remoteCharacter) : undefined;
 
   return (
@@ -82,7 +92,21 @@ export function OnlineLobby() {
           </div>
         </section>
 
-        {net.status === "idle" || net.status === "error" ? (
+        {!signedIn ? (
+          <section className="flex flex-col items-start gap-3 rounded-sm border border-[#e3c27a]/40 bg-[#e3c27a]/5 p-5">
+            <h3 className="font-display text-xl">Sign in to play online</h3>
+            <p className="max-w-md text-sm leading-relaxed text-white/65">
+              {account.status === "off"
+                ? "Online play is not switched on in this build yet."
+                : "Online matches need an account, for you and your friend. It takes a minute, and it also saves your progress and fighters."}
+            </p>
+            {account.status !== "off" && (
+              <button type="button" onClick={() => matchActions.goAccount()} className="border border-[#e3c27a] bg-[#e3c27a] px-6 py-2.5 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+                {account.status === "loading" ? "Checking…" : "Sign in or create an account"}
+              </button>
+            )}
+          </section>
+        ) : net.status === "idle" || net.status === "error" ? (
           <section className="grid gap-4 md:grid-cols-2">
             <div className="flex flex-col gap-3 rounded-sm border border-white/12 p-5">
               <h3 className="font-display text-xl">Host a game</h3>

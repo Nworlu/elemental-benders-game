@@ -205,3 +205,28 @@ describe("combo names", () => {
     expect(kit.comboNames.heavy).toBe(STYLES["northern-shaolin"].comboNames?.heavy);
   });
 });
+
+describe("what a fight loads", () => {
+  const heroes = () => [
+    resolveKit(CHARACTERS.kael, STYLES),
+    ...["lian", "toren", "aera", "ren"].map((id) => {
+      const def = parseCharacter(JSON.parse(readFileSync(path.join(publicDir, `characters/${id}.json`), "utf8")));
+      if (!def.ok) throw new Error(`${id}: ${def.errors.join("; ")}`);
+      return resolveKit(def.value, STYLES);
+    }),
+  ];
+  it("lists only files that are there, for every hero (the loading screen fetches exactly these)", async () => {
+    const { kitFiles } = await import("../animation/assets");
+    for (const kit of heroes()) {
+      const f = kitFiles(kit);
+      for (const file of [f.model, ...f.clips, ...f.moves]) expect(existsSync(path.join(publicDir, file)), `${kit.characterId}: ${file}`).toBe(true);
+    }
+  });
+  it("packs no PNG texture into a model (they are JPEG: a PNG makes the model three or four times the size)", async () => {
+    const { BODIES } = await import("../custom/bodies");
+    const { kitFiles } = await import("../animation/assets");
+    const models = new Set([...heroes().map((k) => kitFiles(k).model), ...Object.values(BODIES).map((b) => b.model)]);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const m of models) expect(readFileSync(path.join(publicDir, m)).includes(png), `${m} (shrink it: scripts/assets/fbx_textures_to_jpeg.py)`).toBe(false);
+  });
+});

@@ -1,0 +1,8 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "rooms", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "hostIce", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "guestIce", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+  ]
+}

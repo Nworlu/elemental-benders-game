@@ -5,7 +5,7 @@
 import { RING_POOLS } from "../combat/waterSources";
 import type { WaterSource } from "../combat/waterSources";
 
-export type ArenaId = "ring" | "frozen-lake" | "cliff-temple" | "ember-caldera";
+export type ArenaId = "ring" | "frozen-lake" | "cliff-temple" | "ember-caldera" | "bamboo-grove" | "desert-canyon" | "sunken-ruins";
 
 type Vec3 = readonly [number, number, number];
 
@@ -77,6 +77,51 @@ export const ARENAS: readonly ArenaDef[] = [
     water: [{ x: 10, z: 6, r: 1.3 }],
     spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
     swatch: ["#2a1410", "#ff6a1a", "#15121a"],
+  },
+  {
+    id: "bamboo-grove",
+    name: "Bamboo Grove",
+    blurb: "A misty clearing in tall bamboo at dawn. A stream with three pools runs along one side.",
+    sky: "#c9d3c0",
+    fog: ["#d6dccd", 18, 95],
+    ambient: 0.55,
+    sun: { color: "#ffe2b8", intensity: 1.5, position: [28, 14, -20] },
+    water: [
+      { x: -12.6, z: -8, r: 1.4 },
+      { x: -12.4, z: 1, r: 1.6 },
+      { x: -12.9, z: 9, r: 1.3 },
+    ],
+    spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
+    swatch: ["#4f7a2c", "#a7a565", "#f2c9a4"],
+  },
+  {
+    id: "desert-canyon",
+    name: "Desert Canyon",
+    blurb: "Wind-rippled sand under a hard sun, walled in by red rock. One oasis pool under the palms.",
+    sky: "#d7a575",
+    fog: ["#e4c297", 45, 210],
+    ambient: 0.5,
+    sun: { color: "#fff1d6", intensity: 2.2, position: [15, 34, 12] },
+    water: [{ x: 11, z: 6, r: 1.5 }],
+    spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
+    swatch: ["#d7a575", "#9a5636", "#2f6fb5"],
+  },
+  {
+    id: "sunken-ruins",
+    name: "Sunken Ruins",
+    blurb: "A drowned temple's courtyard in the rain: broken columns, and water standing everywhere.",
+    sky: "#8a9a9a",
+    fog: ["#9aa8a8", 25, 120],
+    ambient: 0.6,
+    sun: { color: "#dfe6e8", intensity: 1.1, position: [-18, 30, 14] },
+    water: [
+      { x: -7, z: 4, r: 1.5 },
+      { x: 8, z: -6, r: 1.7 },
+      { x: 3, z: 11, r: 1.3 },
+      { x: -10, z: -9, r: 1.4 },
+    ],
+    spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
+    swatch: ["#8d8f86", "#2f5a5a", "#5c6b78"],
   },
 ];
 

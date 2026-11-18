@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "elemental-benders-staging",
+    "staging": "elemental-benders-staging",
+    "production": "elemental-benders"
+  }
+}

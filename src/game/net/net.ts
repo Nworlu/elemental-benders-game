@@ -1,21 +1,34 @@
-// Online play: two players, one hosting.
+// Online play: two players, one hosting, both signed in.
 //
-// The host opens a room under a short code; the guest joins with the code.
-// The two browsers connect directly to each other (WebRTC) whenever they can:
-// the fastest way there is, nothing in between. PeerJS's free public server
-// only introduces them (it sees the random room code, nothing else); STUN
-// servers help them find a way through their home routers, and a TURN server
-// (if one is set, see /api/ice) relays the connection for networks that block
-// direct ones. Where the game runs on one always-on server (the dev server on
-// a LAN), its own relay (/api/relay) is the fallback; on Vercel there is none.
+// The host opens a room under a short code; the guest joins with the code. The
+// two browsers then connect straight to each other (WebRTC): nothing in between,
+// the fastest way there is. To find each other they swap their connection
+// details through a room in the game's own database (Firestore rooms/<code>,
+// see firestore.rules: only the host and the guest who claimed it can use it,
+// and rooms are deleted when they run out). STUN servers help the browsers
+// through their home routers; where a network blocks a direct connection, the
+// TURN server (if one is set, see /api/ice) relays it.
+//
+// Two channels: one reliable and in order for the game's events (hello, start,
+// presses, the match), and one that never waits for a lost packet for the 30
+// position updates a second (a late one is simply dropped: a newer one is
+// already on its way). If the connection drops mid-match, the host restarts it
+// (an ICE restart, through the room) and the match waits up to RECONNECT_MS.
 
 import { useSyncExternalStore } from "react";
-import type { DataConnection, Peer } from "peerjs";
+import { Timestamp, addDoc, collection, deleteDoc, doc, onSnapshot, runTransaction, updateDoc } from "firebase/firestore";
+import type { DocumentReference, Firestore, Unsubscribe } from "firebase/firestore";
+import { getAccount } from "../account/account";
+import { firebase } from "../account/firebase";
 import { isCustomId, parseCustom } from "../custom/customCharacter";
 import { getCustomFighter, registerOpponentFighter } from "../custom/customRegistry";
 import { STYLES } from "../data/styles";
+import { rosterEntry } from "../match/roster";
+import { poseById } from "../progress/poses";
+import { getProgress } from "../progress/progressStore";
+import { equippedOf } from "../progress/unlocks";
 
-export type NetStatus = "idle" | "opening" | "waiting" | "connecting" | "connected" | "error";
+export type NetStatus = "idle" | "opening" | "waiting" | "connecting" | "connected" | "reconnecting" | "error";
 export type NetRole = "host" | "guest";
 
 export type NetState = {
@@ -26,15 +39,21 @@ export type NetState = {
   error: string | null;
   /** The other player's chosen character, once they have said hello. */
   remoteCharacter: string | null;
+  /** What the other player's fighter wears: its title (as shown) and its victory pose. */
+  remoteWear: Wear;
   /** Round trip time in ms. */
   ping: number | null;
-  /** How the two are connected: straight to each other, or through this game's server. */
+  /** How the two are connected: straight to each other, or relayed by the TURN server. */
   link: "direct" | "relay" | null;
 };
 
+/** A fighter's title (as shown, or null) and victory pose (an id), from its player's progress. */
+export type Wear = { title: string | null; pose: string };
+const NO_WEAR: Wear = { title: null, pose: "stance" };
+
 /** Messages between the two players. */
 export type NetMessage =
-  | { t: "hello"; character: string; custom?: unknown }
+  | { t: "hello"; character: string; custom?: unknown; wear?: unknown }
   | { t: "start"; arena: string; hostCharacter: string; guestCharacter: string }
   | { t: "state"; s: RemoteState }
   | { t: "press"; k: PressKind }
@@ -73,9 +92,15 @@ export type MatchSnapshot = {
   text: string | null;
 };
 
-const PREFIX = "elemental-benders-";
+/** How long a room lives (Firestore deletes it after; see firestore.indexes.json). */
+const ROOM_TTL_MS = 3 * 60 * 60 * 1000;
+/** How long a dropped connection is tried again before the match is given up. */
+const RECONNECT_MS = 20000;
+/** How long joining may take before it is called off. */
+const CONNECT_TIMEOUT_MS = 25000;
 
-let state: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null };
+const IDLE: NetState = { status: "idle", role: null, code: null, error: null, remoteCharacter: null, remoteWear: NO_WEAR, ping: null, link: null };
+let state: NetState = IDLE;
 const listeners = new Set<() => void>();
 function set(patch: Partial<NetState>): void {
   state = { ...state, ...patch };
@@ -97,10 +122,29 @@ export function useNet(): NetState {
   );
 }
 
-let peer: Peer | null = null;
-/** How messages travel: through this game's server (relay) or directly between the browsers (PeerJS). */
-type Transport = { send(m: NetMessage): void; close(): void };
-let transport: Transport | null = null;
+/** Everything one room needs, torn down together by leaveRoom. */
+type Session = {
+  role: NetRole;
+  code: string;
+  uid: string;
+  room: DocumentReference;
+  pc: RTCPeerConnection | null;
+  game: RTCDataChannel | null;
+  fast: RTCDataChannel | null;
+  /** The offer this side is on (it goes up with each restart); candidates of other offers are ignored. */
+  seq: number;
+  unsubs: Unsubscribe[];
+  /** Candidates for the offer this side is on that arrived before its remote description, held until it is set. */
+  pending: RTCIceCandidateInit[];
+  /** Candidates for an offer this side has not caught up with yet, by offer. */
+  future: Map<number, RTCIceCandidateInit[]>;
+  dropTimer: ReturnType<typeof setTimeout> | null;
+  giveUpTimer: ReturnType<typeof setTimeout> | null;
+  /** The newest position update sent and received (late ones are dropped). */
+  outQ: number;
+  inQ: number;
+};
+let session: Session | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 const handlers = new Set<(m: NetMessage) => void>();
@@ -114,7 +158,13 @@ export function onNetMessage(fn: (m: NetMessage) => void): () => void {
 }
 
 export function send(m: NetMessage): void {
-  if (state.status === "connected") transport?.send(m);
+  if (state.status !== "connected" || !session) return;
+  const s = session;
+  if (m.t === "state" && s.fast?.readyState === "open") {
+    s.fast.send(JSON.stringify({ ...m, q: ++s.outQ }));
+    return;
+  }
+  if (s.game?.readyState === "open") s.game.send(JSON.stringify(m));
 }
 
 export function isOnline(): boolean {
@@ -124,7 +174,17 @@ export function isOnline(): boolean {
 /** This side's hello: its character, and the fighter's data if the player made it. */
 function hello(character: string): NetMessage {
   const custom = isCustomId(character) ? getCustomFighter(character) : undefined;
-  return custom ? { t: "hello", character, custom } : { t: "hello", character };
+  const element = rosterEntry(character)?.element;
+  const wear: Wear = element ? equippedOf(getProgress().progress, character, element) : NO_WEAR;
+  return custom ? { t: "hello", character, custom, wear } : { t: "hello", character, wear };
+}
+
+/** The other side's title and pose, checked: a title is short plain text, a pose one the game has. */
+function readWear(raw: unknown): Wear {
+  const w = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const title = typeof w.title === "string" && /^[\p{L}\p{N} '’-]{1,24}$/u.test(w.title) ? w.title : null;
+  const pose = typeof w.pose === "string" && poseById(w.pose).id === w.pose ? w.pose : "stance";
+  return { title, pose };
 }
 
 /** A short code that is easy to read out: no 0/O or 1/I. */
@@ -133,7 +193,7 @@ function makeCode(): string {
   return Array.from({ length: 5 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
 }
 
-// --- what happens on either transport -----------------------------------------
+// --- messages ------------------------------------------------------------------------
 
 function handleOpen(): void {
   if (connectTimer) clearTimeout(connectTimer);
@@ -142,6 +202,7 @@ function handleOpen(): void {
   send(hello(localCharacter));
   if (pingTimer) clearInterval(pingTimer);
   pingTimer = setInterval(() => send({ t: "ping", at: performance.now() }), 1000);
+  void detectLink();
 }
 
 function handleData(m: NetMessage): void {
@@ -158,13 +219,16 @@ function handleData(m: NetMessage): void {
       if (!r.ok || r.value.id !== m.character) return; // a fighter that does not check out is ignored
       registerOpponentFighter(r.value);
     }
-    set({ remoteCharacter: m.character });
+    set({ remoteCharacter: m.character, remoteWear: readWear(m.wear) });
   }
   for (const h of handlers) h(m);
 }
 
-function handleClose(): void {
-  if (state.status === "connected") set({ status: "error", error: "The other player left." });
+/** The other player has gone (or the connection could not be brought back). */
+function handleClose(reason = "The other player left."): void {
+  const was = state.status;
+  teardown();
+  if (was === "connected" || was === "reconnecting") set({ status: "error", error: reason });
   for (const h of handlers) h({ t: "bye" });
 }
 
@@ -173,70 +237,16 @@ function armConnectTimeout(): void {
   if (connectTimer) clearTimeout(connectTimer);
   connectTimer = setTimeout(() => {
     if (state.status === "connected") return;
+    teardown();
     set({
       status: "error",
       error: "Could not connect. One of the networks (or a browser extension) blocks direct connections. " +
-        "Try another network (a phone hotspot often works), turn off privacy extensions for this site, or set up a TURN server (see docs/ONLINE.md).",
+        "Try another network (a phone hotspot often works), or turn off privacy extensions for this site.",
     });
-  }, 20000);
+  }, CONNECT_TIMEOUT_MS);
 }
 
-// --- the relay: through this game's server ----------------------------------------
-
-/**
- * Open the relay stream for a room. Resolves null if this server has no relay
- * (Vercel), or no such room. The relay becomes the link only if no direct
- * connection got there first.
- */
-function openRelay(code: string, side: NetRole): Promise<Transport | null> {
-  return new Promise((resolve) => {
-    if (typeof EventSource === "undefined") { resolve(null); return; }
-    const url = `/api/relay/${code}`;
-    const es = new EventSource(`${url}?side=${side}`);
-    let opened = false;
-    let closed = false;
-    // Messages go out in order, batched while one request is in flight.
-    const queue: NetMessage[] = [];
-    let sending = false;
-    const flush = async () => {
-      if (sending || queue.length === 0 || closed) return;
-      sending = true;
-      const msgs = queue.splice(0);
-      try {
-        await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ side, msgs }) });
-      } catch {
-        // dropped; the next state message replaces it
-      }
-      sending = false;
-      if (queue.length) void flush();
-    };
-    const t: Transport = {
-      send(m) { queue.push(m); void flush(); },
-      close() { closed = true; es.close(); },
-    };
-    const giveUp = setTimeout(() => { if (!opened) { es.close(); resolve(null); } }, 4000);
-    es.onopen = () => { opened = true; clearTimeout(giveUp); resolve(t); };
-    es.onerror = () => {
-      if (!opened) { clearTimeout(giveUp); es.close(); resolve(null); }
-      else if (es.readyState === EventSource.CLOSED && !closed && transport === t) handleClose();
-    };
-    es.onmessage = (e) => {
-      const m = JSON.parse(e.data) as NetMessage | { t: "__peer" } | { t: "__left" };
-      if (m.t === "__peer") {
-        if (transport) { t.close(); return; } // already connected directly
-        transport = t;
-        set({ link: "relay" });
-        peer?.destroy();
-        peer = null;
-        handleOpen();
-      } else if (transport !== t) return;
-      else if (m.t === "__left") handleClose();
-      else handleData(m as NetMessage);
-    };
-  });
-}
-
-// --- direct: PeerJS (WebRTC) ---------------------------------------------------------
+// --- the connection ----------------------------------------------------------------
 
 let iceCache: RTCIceServer[] | null = null;
 /** STUN (and TURN, if set) servers from this game's server, or public STUN if it cannot say. */
@@ -251,103 +261,241 @@ async function iceServers(): Promise<RTCIceServer[]> {
   return (iceCache ??= [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }]);
 }
 
-async function createPeer(id?: string): Promise<Peer> {
-  const [{ Peer: PeerCtor }, ice] = await Promise.all([import("peerjs"), iceServers()]);
-  return new Promise((resolve, reject) => {
-    const opts = { config: { iceServers: ice } };
-    const p = id ? new PeerCtor(id, opts) : new PeerCtor(opts);
-    p.on("open", () => resolve(p));
-    p.on("error", (e) => reject(e));
-  });
+/** Where each side's connection candidates go in the room (its own list; the other side reads it). */
+const ICE_LIST: Record<NetRole, string> = { host: "hostIce", guest: "guestIce" };
+const expires = () => Timestamp.fromMillis(Date.now() + ROOM_TTL_MS);
+
+function wireChannel(s: Session, ch: RTCDataChannel): void {
+  if (ch.label === "fast") {
+    s.fast = ch;
+    ch.onmessage = (e) => {
+      const m = JSON.parse(e.data as string) as NetMessage & { q?: number };
+      if ((m.q ?? 0) <= s.inQ) return; // older than one already applied
+      s.inQ = m.q ?? s.inQ;
+      handleData(m);
+    };
+    return;
+  }
+  s.game = ch;
+  ch.onopen = () => { if (session === s && state.status !== "connected") handleOpen(); };
+  ch.onmessage = (e) => { if (session === s) handleData(JSON.parse(e.data as string) as NetMessage); };
+  ch.onclose = () => { if (session === s && (state.status === "connected" || state.status === "reconnecting")) handleClose(); };
 }
 
-/** A direct connection that has opened becomes the link (unless the relay already is). */
-function takeDirect(c: DataConnection, relay: Transport | null): void {
-  if (transport) { c.close(); return; }
-  transport = { send: (m) => { if (c.open) c.send(m); }, close: () => c.close() };
-  relay?.close();
-  set({ link: "direct" });
-  c.on("data", (raw) => handleData(raw as NetMessage));
-  c.on("close", handleClose);
-  c.on("error", (e) => set({ status: "error", error: String(e) }));
-  handleOpen();
+async function makePeer(s: Session): Promise<RTCPeerConnection> {
+  const pc = new RTCPeerConnection({ iceServers: await iceServers() });
+  s.pc = pc;
+  pc.onicecandidate = (e) => {
+    if (!e.candidate || session !== s) return;
+    void addDoc(collection(s.room, ICE_LIST[s.role]), { seq: s.seq, c: JSON.stringify(e.candidate.toJSON()), expiresAt: expires() }).catch(() => undefined);
+  };
+  pc.ondatachannel = (e) => wireChannel(s, e.channel);
+  pc.onconnectionstatechange = () => onConnectionState(s);
+  // The other side's candidates, as they come: for the offer this side is on, used (or held until its
+  // remote description is set); for a newer offer, kept until this side catches up; older ones dropped.
+  const other: NetRole = s.role === "host" ? "guest" : "host";
+  s.unsubs.push(onSnapshot(collection(s.room, ICE_LIST[other]), (snap) => {
+    for (const ch of snap.docChanges()) {
+      if (ch.type !== "added") continue;
+      const d = ch.doc.data() as { seq: number; c: string };
+      const cand = JSON.parse(d.c) as RTCIceCandidateInit;
+      if (d.seq > s.seq) s.future.set(d.seq, [...(s.future.get(d.seq) ?? []), cand]);
+      else if (d.seq === s.seq) {
+        if (pc.remoteDescription) void pc.addIceCandidate(cand).catch(() => undefined);
+        else s.pending.push(cand);
+      }
+    }
+  }, () => undefined));
+  return pc;
 }
 
-/** Wait for a direct connection to open, or give up after `ms`. */
-function opened(c: DataConnection, ms: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (c.open) { resolve(true); return; }
-    const timer = setTimeout(() => resolve(false), ms);
-    c.on("open", () => { clearTimeout(timer); resolve(true); });
-    c.on("error", () => { clearTimeout(timer); resolve(false); });
-  });
+/** This side moves on to offer `seq`: what it held for that offer becomes pending. */
+function moveTo(s: Session, seq: number): void {
+  s.seq = seq;
+  s.pending = s.future.get(seq) ?? [];
+  for (const k of [...s.future.keys()]) if (k <= seq) s.future.delete(k);
+}
+
+async function flushPending(s: Session): Promise<void> {
+  const list = s.pending.splice(0);
+  for (const c of list) await s.pc?.addIceCandidate(c).catch(() => undefined);
+}
+
+/** The host offers (again after a drop, as an ICE restart). */
+async function offer(s: Session, restart = false): Promise<void> {
+  const pc = s.pc;
+  if (!pc) return;
+  moveTo(s, s.seq + 1);
+  const o = await pc.createOffer(restart ? { iceRestart: true } : undefined);
+  await pc.setLocalDescription(o);
+  await updateDoc(s.room, { offer: { type: o.type, sdp: o.sdp }, offerSeq: s.seq });
+}
+
+/** A dropped connection: wait a moment (it often comes back by itself), then restart it; give up after RECONNECT_MS. */
+function onConnectionState(s: Session): void {
+  const pc = s.pc;
+  if (!pc || session !== s) return;
+  const cs = pc.connectionState;
+  if (cs === "connected") {
+    if (s.dropTimer) clearTimeout(s.dropTimer);
+    if (s.giveUpTimer) clearTimeout(s.giveUpTimer);
+    s.dropTimer = s.giveUpTimer = null;
+    if (state.status === "reconnecting") { set({ status: "connected", error: null }); void detectLink(); }
+    return;
+  }
+  if ((cs === "disconnected" || cs === "failed") && (state.status === "connected" || state.status === "reconnecting")) {
+    if (state.status !== "reconnecting") set({ status: "reconnecting" });
+    if (!s.giveUpTimer) s.giveUpTimer = setTimeout(() => { if (session === s) handleClose("The connection to the other player was lost."); }, RECONNECT_MS);
+    if (s.role === "host" && !s.dropTimer) {
+      s.dropTimer = setTimeout(() => {
+        s.dropTimer = null;
+        if (session === s && s.pc && s.pc.connectionState !== "connected") void offer(s, true).catch(() => undefined);
+      }, cs === "failed" ? 0 : 2500);
+    }
+  }
+}
+
+/** Whether the link is direct or through the TURN server (the HUD says which). */
+async function detectLink(): Promise<void> {
+  const pc = session?.pc;
+  if (!pc) return;
+  try {
+    const stats = [...(await pc.getStats()).values()] as Array<Record<string, unknown>>;
+    const pair = stats.find((x) => x.type === "candidate-pair" && x.nominated && x.state === "succeeded");
+    const local = pair && stats.find((x) => x.id === pair.localCandidateId);
+    set({ link: local?.candidateType === "relay" ? "relay" : "direct" });
+  } catch {
+    set({ link: "direct" });
+  }
 }
 
 // --- rooms -----------------------------------------------------------------------
 
-/** Open a room and wait for someone to join. Returns the code to share. */
+type RoomDoc = {
+  host: string;
+  guest: string | null;
+  offer: RTCSessionDescriptionInit | null;
+  offerSeq: number;
+  answer: RTCSessionDescriptionInit | null;
+  answerSeq: number;
+  createdAt: number;
+  expiresAt: Timestamp;
+};
+
+/** Online needs the game's database and a signed-in player. */
+function ready(): { db: Firestore; uid: string } | string {
+  const fb = firebase();
+  if (!fb) return "Online play is not switched on in this build.";
+  const uid = getAccount().player?.uid;
+  if (!uid) return "Sign in to play online.";
+  return { db: fb.db, uid };
+}
+
+function newSession(role: NetRole, code: string, uid: string, room: DocumentReference): Session {
+  return { role, code, uid, room, pc: null, game: null, fast: null, seq: 0, unsubs: [], pending: [], future: new Map(), dropTimer: null, giveUpTimer: null, outQ: 0, inQ: 0 };
+}
+
+/** Open a room and wait for someone to join. */
 export async function hostRoom(character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
-  set({ status: "opening", role: "host", code: null, error: null, remoteCharacter: null, ping: null, link: null });
-  const code = makeCode();
-  // Open the room both ways at once: directly (the fast way), and on this game's server where it has a relay.
-  const [direct, relay] = await Promise.all([
-    createPeer(PREFIX + code).then((p) => ({ ok: true as const, p }), (e: unknown) => ({ ok: false as const, e })),
-    openRelay(code, "host"),
-  ]);
-  if (!direct.ok && !relay) {
-    set({ status: "error", error: friendly(direct.e) });
-    return;
+  const r = ready();
+  if (typeof r === "string") { set({ ...IDLE, status: "error", error: r }); return; }
+  set({ ...IDLE, status: "opening", role: "host" });
+  // A free code: a room is only made where none is (an old one past its time counts as free).
+  let room: DocumentReference | null = null;
+  let code = "";
+  for (let attempt = 0; attempt < 6 && !room; attempt++) {
+    code = makeCode();
+    const ref = doc(r.db, "rooms", code);
+    try {
+      const made = await runTransaction(r.db, async (tx) => {
+        const cur = await tx.get(ref);
+        const old = cur.exists() ? (cur.data() as RoomDoc) : null;
+        if (old && old.expiresAt.toMillis() > Date.now()) return false;
+        if (old) return false; // (an expired room is cleared by Firestore soon; take another code)
+        const fresh: RoomDoc = { host: r.uid, guest: null, offer: null, offerSeq: 0, answer: null, answerSeq: 0, createdAt: Date.now(), expiresAt: expires() };
+        tx.set(ref, fresh);
+        return true;
+      });
+      if (made) room = ref;
+    } catch (e) {
+      set({ status: "error", error: friendly(e) });
+      return;
+    }
   }
-  hostRelay = relay;
-  if (direct.ok) {
-    peer = direct.p;
-    peer.on("connection", (c) => {
-      if (transport) { c.close(); return; } // one opponent at a time
+  if (!room) { set({ status: "error", error: "Could not open a room just now. Try again." }); return; }
+  const s = newSession("host", code, r.uid, room);
+  session = s;
+  set({ status: "waiting", code });
+  // When a guest claims the room: set up the connection and offer. Then wait for the answer to each offer.
+  s.unsubs.push(onSnapshot(room, (snap) => {
+    if (session !== s) return;
+    if (!snap.exists()) { if (state.status !== "idle") handleClose("The room was closed."); return; }
+    const d = snap.data() as RoomDoc;
+    if (d.guest && !s.pc) {
       set({ status: "connecting" });
       armConnectTimeout();
-      void opened(c, 15000).then((ok) => { if (ok) takeDirect(c, hostRelay); });
-    });
-    peer.on("disconnected", () => { if (!transport) peer?.reconnect(); });
-  }
-  set({ status: "waiting", code });
+      void (async () => {
+        const pc = await makePeer(s);
+        wireChannel(s, pc.createDataChannel("game", { ordered: true }));
+        wireChannel(s, pc.createDataChannel("fast", { ordered: false, maxRetransmits: 0 }));
+        await offer(s);
+      })().catch((e: unknown) => set({ status: "error", error: friendly(e) }));
+    }
+    const pc = s.pc;
+    if (pc && d.answer && d.answerSeq === s.seq && pc.signalingState === "have-local-offer") {
+      void pc.setRemoteDescription(d.answer).then(() => flushPending(s)).catch(() => undefined);
+    }
+  }, (e) => set({ status: "error", error: friendly(e) })));
 }
-let hostRelay: Transport | null = null;
 
-/** Join the room with this code: directly if the two can reach each other, else through the relay. */
+/** Join the room with this code. */
 export async function joinRoom(code: string, character: string): Promise<void> {
   leaveRoom();
   localCharacter = character;
   const clean = code.trim().toUpperCase();
-  set({ status: "opening", role: "guest", code: clean, error: null, remoteCharacter: null, ping: null, link: null });
-  armConnectTimeout();
-  let directError: unknown = null;
+  const r = ready();
+  if (typeof r === "string") { set({ ...IDLE, status: "error", error: r }); return; }
+  set({ ...IDLE, status: "opening", role: "guest", code: clean });
+  if (!/^[A-HJ-NP-Z2-9]{5}$/.test(clean)) { set({ status: "error", error: "Room codes are five letters and numbers. Check the code." }); return; }
+  const ref = doc(r.db, "rooms", clean);
   try {
-    const p = await createPeer();
-    peer = p;
-    set({ status: "connecting" });
-    const c = p.connect(PREFIX + clean, { reliable: true });
-    const failed = new Promise<false>((resolve) => p.on("error", (e) => { directError = e; resolve(false); }));
-    if (await Promise.race([opened(c, 9000), failed])) {
-      takeDirect(c, null);
-      return;
-    }
-    c.close();
+    const claimed = await runTransaction(r.db, async (tx) => {
+      const cur = await tx.get(ref);
+      if (!cur.exists()) return "No room with that code. Check the code and that the host is still waiting.";
+      const d = cur.data() as RoomDoc;
+      if (d.expiresAt.toMillis() < Date.now()) return "That room has closed. Ask your friend to host again.";
+      if (d.host === r.uid) return "That is your own room. Join it from another account.";
+      if (d.guest && d.guest !== r.uid) return "That room already has two players.";
+      if (!d.guest) tx.update(ref, { guest: r.uid });
+      return null;
+    });
+    if (claimed) { set({ status: "error", error: claimed }); return; }
   } catch (e) {
-    directError = e;
-  }
-  if (state.status === "idle") return; // left meanwhile
-  // No direct way through: the relay, where this game's server has one.
-  peer?.destroy();
-  peer = null;
-  const relay = await openRelay(clean, "guest");
-  if (relay) {
-    set({ status: "connecting" }); // the relay says when both are there
+    set({ status: "error", error: friendly(e) });
     return;
   }
-  if (connectTimer) clearTimeout(connectTimer);
-  set({ status: "error", error: directError ? friendly(directError) : "Could not connect to that room." });
+  const s = newSession("guest", clean, r.uid, ref);
+  session = s;
+  set({ status: "connecting" });
+  armConnectTimeout();
+  const pc = await makePeer(s);
+  // Answer each offer the host makes (the first, and any restart after a drop).
+  s.unsubs.push(onSnapshot(ref, (snap) => {
+    if (session !== s) return;
+    if (!snap.exists()) { if (state.status !== "idle") handleClose("The host closed the room."); return; }
+    const d = snap.data() as RoomDoc;
+    if (!d.offer || d.offerSeq <= s.seq) return;
+    moveTo(s, d.offerSeq);
+    void (async () => {
+      await pc.setRemoteDescription(d.offer!);
+      await flushPending(s);
+      const a = await pc.createAnswer();
+      await pc.setLocalDescription(a);
+      await updateDoc(ref, { answer: { type: a.type, sdp: a.sdp }, answerSeq: s.seq });
+    })().catch((e: unknown) => set({ status: "error", error: friendly(e) }));
+  }, (e) => set({ status: "error", error: friendly(e) })));
 }
 
 /** Tell the other player this side's character (it can change in the lobby). */
@@ -356,26 +504,35 @@ export function setLocalCharacter(character: string): void {
   send(hello(character));
 }
 
-export function leaveRoom(): void {
+/** Close the connection and the listeners (the room itself stays for leaveRoom to delete). */
+function teardown(): void {
   if (pingTimer) clearInterval(pingTimer);
   pingTimer = null;
   if (connectTimer) clearTimeout(connectTimer);
   connectTimer = null;
-  if (state.status === "connected") transport?.send({ t: "bye" });
-  transport?.close();
-  transport = null;
-  hostRelay?.close();
-  hostRelay = null;
-  peer?.destroy();
-  peer = null;
-  set({ status: "idle", role: null, code: null, error: null, remoteCharacter: null, ping: null, link: null });
+  const s = session;
+  session = null;
+  if (!s) return;
+  for (const u of s.unsubs) u();
+  if (s.dropTimer) clearTimeout(s.dropTimer);
+  if (s.giveUpTimer) clearTimeout(s.giveUpTimer);
+  s.game?.close();
+  s.fast?.close();
+  s.pc?.close();
+  // The host's room goes with it (the guest's leaving is seen by the host through the connection).
+  if (s.role === "host") void deleteDoc(s.room).catch(() => undefined);
+}
+
+export function leaveRoom(): void {
+  if (state.status === "connected" && session?.game?.readyState === "open") session.game.send(JSON.stringify({ t: "bye" }));
+  teardown();
+  set(IDLE);
 }
 
 function friendly(e: unknown): string {
-  const type = (e as { type?: string })?.type;
-  if (type === "peer-unavailable") return "No room with that code. Check the code and that the host is still waiting.";
-  if (type === "unavailable-id") return "That room code is taken. Try hosting again.";
-  if (type === "network" || type === "server-error" || type === "socket-error") return "Could not reach the connection server. Check your internet connection.";
-  if (type === "browser-incompatible") return "This browser cannot play online.";
+  const code = (e as { code?: string })?.code ?? "";
+  if (code === "permission-denied") return "The game's server refused that. Sign in again and retry.";
+  if (code === "unavailable" || code === "deadline-exceeded") return "Could not reach the game's server. Check your internet connection.";
+  if (typeof RTCPeerConnection === "undefined") return "This browser cannot play online.";
   return e instanceof Error ? e.message : String(e);
 }

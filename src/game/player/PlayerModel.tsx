@@ -1,27 +1,29 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { AIR_FLIP, BRAKE_PUSH, CLIP_FILES, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
+import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
+import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
-import type { Kit, StyleClips } from "../core/kit";
+import type { Kit } from "../core/kit";
 import { dressGear, recolourBody } from "../custom/applyLook";
 import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
+import { getMatch } from "../match/matchStore";
+import { victoryPoseOf } from "../progress/wear";
 
-export const HERO_MODEL = "/models/kael/kael.fbx";
 
 // The capsule is 2 * (halfHeight + radius) tall; the model is scaled to
 // that height and its feet are placed on the capsule's bottom.
@@ -39,7 +41,6 @@ const DIVE_HOLD = 0.12; // a dive holds this far (seconds of clip) before its im
 // Time the physics jump takes to reach its apex: v / g.
 const RISE_SECONDS = JUMP_SPEED / -GRAVITY;
 
-const CLIP_NAMES = Object.keys(CLIP_FILES) as ClipName[];
 
 /** A clip or layer name: a locomotion clip, a move id, "<move id>:upper", or a lower-body layer. */
 type ActionKey = string;
@@ -68,6 +69,9 @@ function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, n
   return new THREE.AnimationClip(name, clip.duration, tracks);
 }
 
+/** How long a hit flash lasts (ms). */
+const HIT_FLASH_MS = 110;
+
 const isHandStrike = (a: Ability) => !!a.limb?.bone.includes("Hand");
 
 const PALM = /palm|gust|push|lash|wave|cast|tide/i;
@@ -84,24 +88,31 @@ function handClosure(kit: Kit, a: Ability | undefined): number {
   return kit.element === "fire" || kit.element === "earth" ? 1 : 0.4;
 }
 
+/** This fighter's side has just won the round or the match (the knockout or result is showing). */
+function wonJustNow(human: boolean): boolean {
+  const m = getMatch();
+  if (m.screen !== "versus" || (m.phase !== "ko" && m.phase !== "over")) return false;
+  return m.banner?.tone === (human ? "win" : "lose");
+}
+
 export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit }) {
   // The character and the locomotion clips are used as they are (same
   // skeleton). The combat strikes are cut from long mocap files made for
   // Mixamo's default character and retargeted onto Kael.
-  const scene = useLoader(FBXLoader, kit.model ?? HERO_MODEL);
-  // (a style with its own stance, like Aera's ginga, uses it instead of the shared fighting stance)
-  // (and a style with footwork, like Aera's ginga, loads its three footwork clips after the shared ones)
-  const footFiles = kit.footwork ? [kit.footwork.forward, kit.footwork.back, kit.footwork.side] : [];
-  // (and a style's own body clips, like Aera's kip-up, replace the shared ones)
-  const clipFile = (n: ClipName) =>
-    n === "fightIdle" && kit.stance ? kit.stance : (kit.clips?.[n as keyof StyleClips]?.file ?? CLIP_FILES[n]);
-  const fbx = useLoader(FBXLoader, [...CLIP_NAMES.map(clipFile), ...footFiles]);
+  // (the files are listed in one place, assets.ts, so the loading screen can fetch the same ones first)
+  const files = useMemo(() => kitFiles(kit), [kit]);
+  const scene = useFbx(files.model);
+  // The body clips in CLIP_NAMES order, then the style's footwork if it has any.
+  const fbx = useFbxs(files.clips);
 
   // The moves of the active kit (a character, a style): whatever has an
   // animation gets a clip. Swapping the kit rebuilds them.
   const moves = useMemo(() => [...kit.abilities.values()].filter((a) => a.anim), [kit]);
-  const animFiles = useMemo(() => [...new Set(moves.map((m) => m.anim!.file))], [moves]);
-  const combatFbx = useLoader(FBXLoader, animFiles);
+  const animFiles = files.moves;
+  const combatFbx = useFbxs(animFiles);
+  // The victory pose this fighter plays when it wins a round or the match (its player's choice; the stance plays nothing).
+  const pose = useMemo(() => victoryPoseOf(fighterId, kit), [fighterId, kit]);
+  const poseFbx = useFbxs(useMemo(() => (pose.anim ? [pose.anim.file] : []), [pose]));
 
   const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
     const object = clone(scene);
@@ -112,6 +123,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         o.frustumCulled = false;
       }
     });
+    // Physically based materials (they take the arena's bounced light), before any recolouring.
+    toRealisticMaterials(object);
     // A player-made fighter: its colours on the body, and its gear on the bones.
     if (kit.look) {
       if (bodyRecolours(kit.look.body)) recolourBody(object, BODIES[kit.look.body], kit.look);
@@ -156,6 +169,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
 
+    // The victory pose (its own hip height kept, so a flip rises and lands; it stays in place).
+    if (pose.anim && poseFbx[0]) clips.victory = retarget(poseFbx[0], "victory", pose.anim.start, pose.anim.end);
+
     // Upper-body versions of the hand strikes, played over separate legs.
     for (const m of moves) {
       if (isHandStrike(m)) clips[`${m.id}:upper`] = splitClip(clips[m.id], (b) => !LOWER_BONE.test(b), `${m.id}:upper`);
@@ -191,7 +207,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx]);
 
   // Bones that carry fire, looked up once.
   const bones = useMemo(() => {
@@ -223,6 +239,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     under: new Map<string, { shell: IceShell; at: number; h: number }>(),
   });
   const wasGrounded = useRef(true);
+  /** The hit flash: the last hit seen, when it landed, and whether the flash is still showing. */
+  const flashSeq = useRef(0);
+  const flashAt = useRef(-Infinity);
+  const flashOn = useRef(false);
+  // This fighter's own materials (each fighter has copies of its own), lit white for an instant when hit.
+  const flashMats = useMemo(() => {
+    const out = new Set<THREE.MeshStandardMaterial>();
+    object.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshStandardMaterial && !m.userData.__gear) out.add(m);
+    });
+    return [...out];
+  }, [object]);
   const flightBlend = useRef(0);
   /** When the last ring of wind went out under an air bender braking her fall. */
   const brakeRing = useRef(0);
@@ -237,7 +266,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
     for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
     for (const name of Object.keys(clips) as ActionKey[]) {
-      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
         a[name]!.setLoop(THREE.LoopOnce, 1);
         a[name]!.clampWhenFinished = true;
       }
@@ -326,6 +355,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       if (st && st.time > 0.5) st.time = 0.5;
     } else if (tNow < combat.hitUntil) {
       play("hit", 1, 0, 0.05, combat.hitSeq);
+    } else if (actions.current.victory && !combat.actionId && wonJustNow(fighter.human)) {
+      // Won the round or the match: the victory pose, once, held at its end.
+      play("victory", 1, 0, 0.25, getMatch().round);
     } else if (performance.now() < combat.parryEndsAt || combat.guardMode !== "none") {
       // The guard: snapped up fast (the clip raises it over 0.4 s; this takes 0.15),
       // and held up while blocking (the clip holds its guard from 0.45 s to 1.2 s).
@@ -450,7 +482,18 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     }
 
     if (hands) resetHands(hands);
-    m.update(delta);
+    // Hit pause: the pose holds (both fighters, for a moment, when a blow lands).
+    m.update(tNow < combat.hitstopUntil ? 0 : delta);
+    // Hit flash: whoever is hit flashes white for an instant.
+    if (combat.hitSeq !== flashSeq.current) {
+      flashSeq.current = combat.hitSeq;
+      flashAt.current = tNow;
+    }
+    const flash = Math.max(0, 1 - (tNow - flashAt.current) / HIT_FLASH_MS);
+    if (flash > 0 || flashOn.current) {
+      for (const mat of flashMats) mat.emissive.setScalar(flash * 0.55);
+      flashOn.current = flash > 0;
+    }
     // Hands: a fist for punches and for fire and earth fighters, relaxed and open for palms
     // (unless the clip moves the fingers itself).
     if (hands) applyHands(hands, handClosure(kit, ability), delta, !!current.current && fingerClips.has(current.current));

@@ -18,7 +18,7 @@ import { addShake } from "../combat/events";
 import { BOOST, FLIGHT, GRAVITY, JUMP_SPEED, MAX_HEIGHT, PLAYER, ROLL } from "./playerConfig";
 import { knockoutClip } from "../animation/clips";
 import { GUARD } from "../combat/combatState";
-import { dust, gustFx, spawnShockwave } from "../combat/effectsState";
+import { boostFx, dust, gustFx, spawnShockwave, spawnSplash } from "../combat/effectsState";
 
 const TURN_RATE = 14; // how quickly the model turns toward its movement
 // An upward Ember Jet must not carry its full climb speed out of the dash,
@@ -27,6 +27,9 @@ const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
 
 /** A fighter: its physics capsule, its movement, and its animated model. */
+/** Below this height a fighter has gone through the floor (the arenas' floors are at 0). */
+const FALLEN_Y = -3;
+
 export function Player({ fighterId }: { fighterId: string }) {
   const body = useRef<RapierRigidBody>(null);
   const model = useRef<THREE.Group>(null);
@@ -83,6 +86,14 @@ export function Player({ fighterId }: { fighterId: string }) {
     if (moving) _dir.normalize();
     const speed = sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
 
+    // A safety net: a fighter that has somehow ended up under the floor (it should never happen) is put
+    // back on it, over its spawn's side of the arena, at once, instead of falling out of the world.
+    const below = rb.translation();
+    if (below.y < FALLEN_Y || !Number.isFinite(below.y)) {
+      rb.setTranslation({ x: f.spawn[0], y: f.spawn[1] + 0.5, z: f.spawn[2] }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    }
+
     // Ground check: a short ray from the capsule centre straight down.
     const pos = rb.translation();
     const reach = PLAYER.halfHeight + PLAYER.radius + PLAYER.groundSkin;
@@ -103,25 +114,35 @@ export function Player({ fighterId }: { fighterId: string }) {
     if (combat.heldBy) input.jumpQueued = false;
     if (input.jumpQueued && grounded && vy < 0.5) {
       vy = JUMP_SPEED;
-    } else if (input.jumpQueued && !grounded && kit.traits.flight && combat.fuel > FLIGHT.minFuelToStart && (!kit.traits.doubleJump || m.airJumped)) {
-      combat.flightOn = true; // a second press in the air lights the jets (an air bender's comes after her double jump)
-    } else if (input.jumpQueued && !grounded && kit.traits.doubleJump && !m.airJumped && !combat.down) {
-      // An air bender jumps again off a burst of wind under her feet.
+    } else if (input.jumpQueued && !grounded && kit.traits.flight && combat.fuel > FLIGHT.minFuelToStart && m.airJumped) {
+      combat.flightOn = true; // a press after the flip lights the jets (or lifts an air bender into flight)
+    } else if (input.jumpQueued && !grounded && !m.airJumped && !combat.down) {
+      // Double-tapping Space: every fighter flips again off a burst of their element under the feet.
       m.airJumped = true;
       m.airJumpAt = performance.now();
       playerState.airJumpAt = m.airJumpAt;
-      vy = JUMP_SPEED * 1.15;
+      vy = JUMP_SPEED * (kit.traits.doubleJump ? 1.15 : 1.0); // (an air bender goes higher)
+      const now = performance.now();
       const p0 = rb.translation();
       const feet = p0.y - (PLAYER.halfHeight + PLAYER.radius);
-      spawnShockwave(performance.now(), p0.x, feet, p0.z, 1.6, 300);
-      gustFx(performance.now(), p0.x, feet, p0.z, 0, 0, 0.5);
+      if (kit.element === "air") {
+        spawnShockwave(now, p0.x, feet, p0.z, 1.6, 300);
+        gustFx(now, p0.x, feet, p0.z, 0, 0, 0.5);
+      } else if (kit.element === "fire") {
+        boostFx(now, p0.x, feet + 0.2, p0.z, 0, 1, 0);
+      } else if (kit.element === "water") {
+        spawnSplash(now, p0.x, feet, p0.z, 1.2);
+      } else {
+        dust(now, p0.x, feet, p0.z, 10, 1.1);
+      }
     }
     if (grounded) {
       m.airJumped = false;
       playerState.airJumpAt = -1e9; // (landing ends the flip)
     }
-    // Holding Space on from the double jump carries her straight into flight on the wind.
-    if (!grounded && kit.traits.flight && kit.traits.doubleJump && m.airJumped && !combat.flightOn && k.has("Space") && !combat.heldBy &&
+    // Holding Space on from the flip carries a flier straight into flight: an air bender
+    // rises on the wind, a fire bender lights the jets and rockets off.
+    if (!grounded && kit.traits.flight && m.airJumped && !combat.flightOn && k.has("Space") && !combat.heldBy &&
         performance.now() - m.airJumpAt > 260 && combat.fuel > FLIGHT.minFuelToStart && !combat.down) {
       combat.flightOn = true;
     }
@@ -314,7 +335,11 @@ export function Player({ fighterId }: { fighterId: string }) {
       vy = 4.5;
     }
     if (!combat.down) m.thrown = false;
-    if (nowMs < combat.knockUntil) {
+    if (nowMs < combat.hitstopUntil && !combat.down) {
+      // Hit pause: held still (the knockback comes after it).
+      vx = 0;
+      vz = 0;
+    } else if (nowMs < combat.knockUntil) {
       const left = (combat.knockUntil - nowMs) / 260;
       vx = combat.knockDirX * combat.knockSpeed * Math.min(1, 0.4 + left);
       vz = combat.knockDirZ * combat.knockSpeed * Math.min(1, 0.4 + left);
@@ -455,6 +480,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       colliders={false}
       lockRotations
       canSleep={false}
+      // Continuous collision: a fast dash, dive or boost never passes through the floor or a wall.
+      ccd
     >
       {/* Zero friction so the capsule never sticks to walls it slides along. */}
       <CapsuleCollider

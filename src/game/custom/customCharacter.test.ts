@@ -86,6 +86,20 @@ describe("a custom fighter", () => {
 describe("checking a fighter from a save or another player", () => {
   const roundTrip = (c: unknown) => parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
 
+  it("still reads a fighter saved before finishes and the shoulder slot (matte, no shoulder gear)", () => {
+    const c = fresh();
+    const old = { ...c, look: { ...c.look, gear: { head: c.look.gear.head, arms: c.look.gear.arms, waist: c.look.gear.waist } } } as Record<string, unknown>;
+    delete (old.look as Record<string, unknown>).finish;
+    const r = roundTrip(old);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.look.finish).toBe("matte");
+    expect(r.value.look.gear.shoulders).toBe("none");
+  });
+  it("refuses a finish the game does not have", () => {
+    expect(roundTrip({ ...fresh(), look: { ...fresh().look, finish: "plasma" } }).ok).toBe(false);
+  });
+
   it("accepts a good one and rebuilds it from known fields only", () => {
     const c = { ...fresh(), extra: "<script>", look: { ...fresh().look, sneaky: 1 } };
     const r = roundTrip(c);
@@ -131,6 +145,131 @@ describe("the bodies", () => {
     for (const id of BODY_IDS) {
       expect(RIGGED_BODIES.has(id), id).toBe(true);
       expect(existsSync(path.join(process.cwd(), "public", bodyModel(id))), id).toBe(true);
+    }
+  });
+});
+
+describe("a custom fighter's specials", () => {
+  it("are its own: a technique its hero does not use, under a name of its own, and its own ultimate and volley", () => {
+    const names = new Set<string>();
+    const forms = new Set<string>();
+    const rushes = new Set<string>();
+    for (const style of Object.values(STYLES)) {
+      for (let i = 0; i < 10; i++) {
+        const c = newCustom(style.element, style, STYLES, 1000);
+        expect(c.special, style.id).not.toBe(style.slots.special!.id);
+        const kit = kitOf(c);
+        expect(validateKit(kit)).toEqual([]);
+        expect(kit.slots.special!.name).toBe(c.specialName);
+        expect(kit.slots.ultimate!.name).toBe(c.ultimate.name);
+        // Its form shapes it: a melee flurry into a burst, a stream of homing shots, or the element called down.
+        const fl = kit.slots.ultimate!.flurry;
+        if (c.ultimate.form === "onslaught") {
+          expect(fl.length).toBe(c.ultimate.flurry.length + 1);
+          expect(fl.slice(0, -1).every((m) => !m.launch && !m.fx)).toBe(true);
+          expect(fl[fl.length - 1].fx).toBe("explosion");
+        } else if (c.ultimate.form === "barrage") {
+          expect(fl.every((m) => m.launch?.homing)).toBe(true);
+        } else {
+          expect(fl.slice(0, -1).every((m) => m.fx === "calldown")).toBe(true);
+          expect(fl[fl.length - 1].fx).toBe("explosion");
+        }
+        forms.add(`${style.element}:${c.ultimate.form}`);
+        rushes.add(c.ultimate.rush);
+        expect(kit.slots.shot!.length).toBe(c.shots.small + 1);
+        expect(kit.comboNames.shot).toBe(c.shots.name);
+        names.add(c.specialName);
+      }
+    }
+    expect(names.size).toBeGreaterThan(25); // 40 fighters: names of their own, hardly ever shared
+    expect(forms.size).toBeGreaterThanOrEqual(9); // each element's fighters get different forms of ultimate
+    expect(rushes.size).toBe(4); // and close in with every martial art's rush
+  });
+
+  it("are filled in for a fighter saved before specials existed, and refused when tampered with", () => {
+    const c = JSON.parse(JSON.stringify(fresh()));
+    delete c.special; delete c.specialName; delete c.ultimate; delete c.shots;
+    const r = parseCustom(c, STYLES);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.specialName).toBeTruthy();
+    for (const patch of [
+      (x: Record<string, unknown>) => { x.special = "fire_rising_phoenix"; }, // another element's
+      (x: Record<string, unknown>) => { x.specialName = "<b>"; },
+      (x: Record<string, unknown>) => { x.ultimate = { ...(x.ultimate as object), flurry: ["nope", "nope", "nope"] }; },
+      (x: Record<string, unknown>) => { x.ultimate = { ...(x.ultimate as object), form: "nuke" }; },
+      (x: Record<string, unknown>) => { x.shots = { name: "Fine", small: 9, finisher: "homing" }; },
+    ]) {
+      const y = JSON.parse(JSON.stringify(fresh()));
+      patch(y);
+      expect(parseCustom(y, STYLES).ok).toBe(false);
+    }
+  });
+});
+
+describe("generated names", () => {
+  it("always fit the name limit, so a new fighter always saves (300 fighters)", () => {
+    for (let i = 0; i < 75; i++) {
+      for (const style of Object.values(STYLES)) {
+        const c = newCustom(style.element, style, STYLES, 1000);
+        const r = parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
+        expect(r.ok ? [] : r.errors, `${c.specialName} / ${c.ultimate.name} / ${c.shots.name}`).toEqual([]);
+      }
+    }
+  });
+});
+
+describe("moves and specials the player's level unlocks", () => {
+  it("never hands one to a new fighter", async () => {
+    const { isUnlockableMove } = await import("../data/libraryMoves");
+    const { SPECIALS } = await import("./specials");
+    for (const element of ["fire", "water", "earth", "air"] as const) {
+      const style = STYLES[{ fire: "northern-shaolin", water: "tai-chi", earth: "hung-gar", air: "baguazhang" }[element]];
+      for (let i = 0; i < 60; i++) {
+        const c = newCustom(element, style, STYLES);
+        const used = Object.values(c.chains).flat();
+        expect(used.filter((id) => isUnlockableMove(id!)), c.id).toEqual([]);
+        expect(SPECIALS[element].find((s) => s.id === c.special)?.at, c.id).toBeUndefined();
+      }
+    }
+  });
+  it("still checks out a fighter that uses them", async () => {
+    const { SPECIALS } = await import("./specials");
+    const c = newCustom("earth", STYLES["hung-gar"], STYLES);
+    const alt = SPECIALS.earth.find((s) => s.at)!;
+    const withThem = { ...c, chains: { ...c.chains, light: ["lib_down_chop@earth", "lib_spear_hand@earth", "lib_rising_cross@earth"] }, special: alt.id };
+    const r = parseCustom(JSON.parse(JSON.stringify(withThem)), STYLES);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(validateKit(kitOf(r.value))).toEqual([]);
+  });
+  it("cuts each from a clip that is there", async () => {
+    const { UNLOCKABLE_MOVES } = await import("../data/libraryMoves");
+    const { existsSync } = await import("node:fs");
+    const path = await import("node:path");
+    for (const { move } of UNLOCKABLE_MOVES) {
+      expect(existsSync(path.resolve(import.meta.dirname, "../../../public", `.${move.anim!.file}`)), move.id).toBe(true);
+      expect(move.anim!.start < move.anim!.peak && move.anim!.peak < move.anim!.end, move.id).toBe(true);
+    }
+  });
+});
+
+describe("the ultimate forms the player's level unlocks", () => {
+  it("never gives one to a new fighter", async () => {
+    const { FORM_LEVEL } = await import("./specials");
+    for (const style of Object.values(STYLES)) for (let i = 0; i < 40; i++) {
+      const c = newCustom(style.element, style, STYLES);
+      expect(FORM_LEVEL[c.ultimate.form], c.ultimate.form).toBeUndefined();
+    }
+  });
+  it("builds Skirmish and Detonation for every element, as they are described", () => {
+    for (const style of Object.values(STYLES)) {
+      const c = newCustom(style.element, style, STYLES);
+      const skirmish = kitOf({ ...c, ultimate: { ...c.ultimate, form: "skirmish" } }).slots.ultimate!;
+      expect(skirmish.flurry.filter((m) => m.stepSpeed < 0 && m.launch).length, style.id).toBe(2); // slips back firing, twice
+      expect(skirmish.flurry.at(-1)?.fx).toBe("explosion");
+      const det = kitOf({ ...c, ultimate: { ...c.ultimate, form: "detonation" } }).slots.ultimate!;
+      const blasts = det.flurry.filter((m) => m.fx === "explosion");
+      expect(blasts.length, style.id).toBe(4); // three growing, then the great one
+      expect(blasts[0].radius < blasts[1].radius && blasts[1].radius < blasts[2].radius).toBe(true);
     }
   });
 });

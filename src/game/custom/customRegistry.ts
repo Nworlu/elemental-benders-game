@@ -6,6 +6,12 @@ import { useSyncExternalStore } from "react";
 import type { CustomCharacter } from "./customCharacter";
 
 let mine: readonly CustomCharacter[] = [];
+/** A fighter being tried out from the creator, before it is saved (it wins over a saved copy). */
+let trial: CustomCharacter | null = null;
+
+export function setTrialFighter(c: CustomCharacter | null): void {
+  trial = c;
+}
 const others = new Map<string, CustomCharacter>();
 const listeners = new Set<() => void>();
 
@@ -15,6 +21,7 @@ function changed(): void {
 
 /** One of the player's fighters, or an opponent's, by id. */
 export function getCustomFighter(id: string): CustomCharacter | undefined {
+  if (trial?.id === id) return trial;
   return mine.find((c) => c.id === id) ?? others.get(id);
 }
 

@@ -1,14 +1,14 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef } from "react";
-import { Canvas, useFrame, useLoader } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { CLIP_FILES, firstFrameHipsY, prepareClip } from "@/game/animation/clips";
+import { useFbx, useFbxs } from "@/game/animation/assets";
 import { createWindowRetargeter, skeletonHeight } from "@/game/animation/retarget";
-import type { MeleeAbility } from "@/game/core/abilities";
+import type { Ability } from "@/game/core/abilities";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "@/game/animation/hands";
 import { dressGear, recolourBody } from "@/game/custom/applyLook";
 import { BODIES, bodyModel, bodyRecolours } from "@/game/custom/bodies";
@@ -18,7 +18,7 @@ const HEIGHT = 1.8;
 
 /** A fighter on a turntable: its body, in its fighting stance, wearing the look. Drag to turn it. */
 /** A combo to show: its moves in order; a new `seq` plays it again. */
-export type ComboDemo = { moves: readonly MeleeAbility[]; seq: number };
+export type ComboDemo = { moves: readonly Ability[]; seq: number };
 
 export function FighterPreview({ look, stance, fist = 1, demo = null, onStep }: {
   look: Look; stance?: string; fist?: number;
@@ -48,8 +48,8 @@ export function FighterPreview({ look, stance, fist = 1, demo = null, onStep }: 
 function PreviewModel({ look, stance, fist, demo, onStep }: {
   look: Look; stance: string; fist: number; demo: ComboDemo | null; onStep?: (i: number) => void;
 }) {
-  const model = useLoader(FBXLoader, bodyModel(look.body));
-  const [idle, pose] = useLoader(FBXLoader, [CLIP_FILES.idle, stance]);
+  const model = useFbx(bodyModel(look.body));
+  const [idle, pose] = useFbxs([CLIP_FILES.idle, stance]);
 
   const { object, scale, offsetY, clip, hands, standingHipsY } = useMemo(() => {
     const object = clone(model);
@@ -90,7 +90,7 @@ function PreviewModel({ look, stance, fist, demo, onStep }: {
   const mixer = useRef<THREE.AnimationMixer | null>(null);
   const stanceAction = useRef<THREE.AnimationAction | null>(null);
   /** Whether a demo clip is playing (it moves the fingers itself, or the hands follow its move). */
-  const demoMove = useRef<MeleeAbility | null>(null);
+  const demoMove = useRef<Ability | null>(null);
   useEffect(() => {
     const m = new THREE.AnimationMixer(object);
     stanceAction.current = m.clipAction(clip);
@@ -129,7 +129,7 @@ function PreviewModel({ look, stance, fist, demo, onStep }: {
  */
 function ComboPlayer({ model, mixer, stance, demo, standingHipsY, current, onStep }: {
   model: THREE.Group; mixer: React.RefObject<THREE.AnimationMixer | null>; stance: React.RefObject<THREE.AnimationAction | null>;
-  demo: ComboDemo; standingHipsY: number; current: React.RefObject<MeleeAbility | null>; onStep?: (i: number) => void;
+  demo: ComboDemo; standingHipsY: number; current: React.RefObject<Ability | null>; onStep?: (i: number) => void;
 }) {
   const moves = useMemo(() => demo.moves.filter((m) => m.anim), [demo]);
   // (the step callback is read through a ref, so a new one from the parent does not restart the combo)
@@ -138,7 +138,7 @@ function ComboPlayer({ model, mixer, stance, demo, standingHipsY, current, onSte
     step.current = onStep;
   }, [onStep]);
   const files = useMemo(() => [...new Set(moves.map((m) => m.anim!.file))], [moves]);
-  const loaded = useLoader(FBXLoader, files);
+  const loaded = useFbxs(files);
   const clips = useMemo(() => {
     const retarget = createWindowRetargeter(model);
     return moves.map((m, i) => {

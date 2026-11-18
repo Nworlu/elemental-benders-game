@@ -258,6 +258,23 @@ export function spawnIceShell(now: number, x: number, y: number, z: number, r: n
   return s;
 }
 
+/**
+ * Walls of ice that really block: shots stop against them, blows through them
+ * are turned aside, nobody walks through (IceWalls gives each a collider).
+ * Centre on the ground line (y is the middle of the wall), facing `yaw`.
+ */
+export type IceWall = { alive: boolean; x: number; y: number; z: number; yaw: number; bornAt: number; ms: number };
+export const ICE_WALL_COUNT = 4;
+export const ICE_WALL = { halfWidth: 1.85, halfHeight: 1.1, halfDepth: 0.35 } as const;
+export const iceWalls: IceWall[] = Array.from({ length: ICE_WALL_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, yaw: 0, bornAt: 0, ms: 0 }));
+let nextWall = 0;
+export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: number, ms: number): void {
+  const w = iceWalls[nextWall++ % ICE_WALL_COUNT];
+  w.alive = true; w.x = x; w.y = y; w.z = z; w.yaw = yaw; w.bornAt = now; w.ms = ms;
+}
+/** The colliders of the ice walls (filled in by IceWalls), to tell a wall from the rest of the world. */
+export const iceWallColliders = new Set<number>();
+
 /** Ice left on the ground (the Ice Slide's path). */
 export const ICE_TILE_COUNT = 110;
 export const ICE_TILE_LIFE_MS = 4200;
@@ -466,6 +483,7 @@ export function clearEffects(): void {
   for (const x of stones) x.alive = false;
   for (const x of shockwaves) x.alive = false;
   for (const x of tornadoes) x.alive = false;
+  for (const x of iceWalls) x.alive = false;
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */
