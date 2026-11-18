@@ -86,3 +86,16 @@ describe("checking a fighter from a save or another player", () => {
     for (const x of [null, 42, "c-abc", [], { id: "c-abcdef" }]) expect(parseCustom(x, STYLES).ok).toBe(false);
   });
 });
+
+describe("the bodies", () => {
+  it("are all rigged, with their models in public/", async () => {
+    const { existsSync } = await import("node:fs");
+    const path = await import("node:path");
+    const { RIGGED_BODIES, bodyModel } = await import("./bodies");
+    const { BODY_IDS } = await import("./customCharacter");
+    for (const id of BODY_IDS) {
+      expect(RIGGED_BODIES.has(id), id).toBe(true);
+      expect(existsSync(path.join(process.cwd(), "public", bodyModel(id))), id).toBe(true);
+    }
+  });
+});

@@ -50,9 +50,11 @@ function patchMaterial(mat: THREE.Material, u: LookUniforms): void {
           float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
           float mx = max(c.r, max(c.g, c.b));
           float sat = (mx - min(c.r, min(c.g, c.b))) / max(mx, 1e-4);
-          float dark = 1.0 - smoothstep(0.022, 0.05, l);
-          float skin = smoothstep(0.28, 0.4, sat) * step(c.b, c.r) * (1.0 - dark);
-          float cloth = (1.0 - smoothstep(0.16, 0.3, sat)) * (1.0 - dark);
+          // Skin first, by its warmth (strongly coloured, red over blue), however dark it is;
+          // then near-black trim and hair, which are nearly grey; the rest of the grey is cloth.
+          float skin = smoothstep(0.3, 0.45, sat) * step(c.b, c.r) * step(0.003, l);
+          float dark = (1.0 - smoothstep(0.022, 0.05, l)) * (1.0 - skin);
+          float cloth = (1.0 - smoothstep(0.16, 0.3, sat)) * (1.0 - dark) * (1.0 - skin);
           float top = smoothstep(${(WAIST - 0.02).toFixed(2)}, ${(WAIST + 0.02).toFixed(2)}, vLookH);
           vec3 fabric = mix(uTrousers * clamp(l / uRef.z, 0.25, 1.3), uOutfit * clamp(l / uRef.y, 0.3, 1.12), top);
           vec3 trim = mix(uTrim, uHair, step(${NECK.toFixed(2)}, vLookH)) * (0.6 + 0.4 * clamp(l / 0.02, 0.0, 2.0));
@@ -64,7 +66,7 @@ function patchMaterial(mat: THREE.Material, u: LookUniforms): void {
         }`,
       );
   };
-  m.customProgramCacheKey = () => "look-v1";
+  m.customProgramCacheKey = () => "look-v2";
   m.needsUpdate = true;
 }
 
