@@ -34,6 +34,7 @@ import { TitleScreen } from "@/components/ui/TitleScreen";
 import { AccountScreen } from "@/components/ui/AccountScreen";
 import { CharacterCreator } from "@/components/ui/CharacterCreator";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
+import { FEATURES } from "./features";
 import { accountActions, getAccount } from "./account/account";
 import { myFighters } from "./custom/customRegistry";
 
@@ -52,7 +53,9 @@ export default function GameCanvas() {
   const match = useMatch();
   useEffect(() => attachInput(), []);
   // The player's own fighters, from their account (or this browser for a guest).
-  useEffect(() => startFighterSaves(), []);
+  useEffect(() => {
+    if (FEATURES.customFighters) startFighterSaves();
+  }, []);
 
   // The pointer locked to the canvas means playing; released (Esc) means paused.
   useEffect(() => {
@@ -90,8 +93,8 @@ export default function GameCanvas() {
       {match.screen === "title" && <TitleScreen />}
       {match.screen === "select" && <CharacterSelect />}
       {match.screen === "online" && <OnlineLobby />}
-      {match.screen === "creator" && <CharacterCreator />}
-      {match.screen === "account" && <AccountScreen />}
+      {match.screen === "creator" && FEATURES.customFighters && <CharacterCreator />}
+      {match.screen === "account" && FEATURES.accounts && <AccountScreen />}
       {match.screen === "loading" && (
         <div className="absolute inset-0 grid place-items-center text-sm tracking-[0.3em] text-white/70 uppercase">Entering the arena…</div>
       )}

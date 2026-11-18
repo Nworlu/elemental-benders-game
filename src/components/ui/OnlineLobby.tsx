@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
 import { useMyFighters } from "@/game/custom/customRegistry";
+import { FEATURES } from "@/game/features";
 import { getNet, hostRoom, joinRoom, leaveRoom, onNetMessage, send, setLocalCharacter, useNet } from "@/game/net/net";
 import { ARENAS } from "@/game/world/arenas";
 import type { ArenaId } from "@/game/world/arenas";
@@ -62,7 +63,7 @@ export function OnlineLobby() {
         <section>
           <h2 className="mb-2 text-xs tracking-[0.3em] text-white/50 uppercase">Your fighter</h2>
           <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
-            {[...mine.flatMap((c) => { const r = rosterEntry(c.id); return r ? [r] : []; }), ...ROSTER].map((r) => (
+            {[...(FEATURES.customFighters ? mine : []).flatMap((c) => { const r = rosterEntry(c.id); return r ? [r] : []; }), ...ROSTER].map((r) => (
               <button
                 key={r.id}
                 type="button"
