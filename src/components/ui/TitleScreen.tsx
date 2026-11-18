@@ -104,6 +104,7 @@ export function TitleScreen() {
 
           <nav className="fade-up flex flex-wrap gap-1 text-sm" style={{ animationDelay: "180ms" }}>
             {newPlayer && <MenuLink onClick={() => matchActions.goOnline()} label="Play online" />}
+            <MenuLink onClick={() => matchActions.goStory()} label="Story" />
             <MenuLink onClick={() => matchActions.goSelect("training")} label="Training" />
             {!newPlayer && <MenuLink onClick={() => void matchActions.startTutorial()} label="Tutorial" />}
             {FEATURES.customFighters && <MenuLink onClick={() => matchActions.goCreator()} label={mine.length ? `Your fighters (${mine.length})` : "Create a fighter"} />}

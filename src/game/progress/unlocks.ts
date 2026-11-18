@@ -32,7 +32,7 @@ export const TITLES: readonly TitleDef[] = [
     ["first-win", "Contender"], ["hits-500", "Relentless"], ["specials-25", "Showstopper"], ["ultimates-10", "Unleashed"],
     ["shots-150", "Sharpshooter"], ["parries-20", "Untouchable"], ["flawless", "Flawless"], ["clutch", "Last Stand"],
     ["comeback", "Comeback Kid"], ["hard-5", "Tested"], ["impossible", "Unbeatable"], ["all-arenas", "Wanderer"],
-    ["all-elements", "Elementalist"], ["own-fighter", "Self-Made"], ["online-3", "Rival"],
+    ["all-elements", "Elementalist"], ["own-fighter", "Self-Made"], ["online-3", "Rival"], ["story-ch1", "Student of the Four Schools"],
   ] as const).map(([c, n]): TitleDef => ({ id: `challenge-${c}`, at: { challenge: c }, name: () => n })),
 ];
 

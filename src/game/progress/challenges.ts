@@ -37,6 +37,8 @@ export type MatchStats = {
   blocks: number;
   /** Health lost, in all. */
   damageTaken: number;
+  /** A story fight: which chapter and fight, and whether it is the chapter's last. */
+  story?: { chapter: string; fight: number; last: boolean };
 };
 
 export type Challenge = {
@@ -69,6 +71,7 @@ export const CHALLENGES: readonly Challenge[] = [
   { id: "all-arenas", name: "Wanderer", detail: `Win in every arena (${ARENAS.length}).`, goal: ARENAS.length, xp: 300, count: (_, p) => p.arenasWon.filter((a) => ARENAS.some((x) => x.id === a)).length },
   { id: "all-elements", name: "Elementalist", detail: "Win with a fighter of each element.", goal: 4, xp: 300, count: (_, p) => p.elementsWon.length },
   { id: "own-fighter", name: "Self-Made", detail: "Win with a fighter you made.", goal: 1, xp: 150, count: (s, _, n) => n + (won(s) && s.custom ? 1 : 0) },
+  { id: "story-ch1", name: "The Four Schools", detail: "Finish chapter 1 of the story.", goal: 1, xp: 400, count: (s, _, n) => n + (won(s) && s.story?.chapter === "ch1" && s.story.last ? 1 : 0) },
   { id: "online-3", name: "Rival", detail: "Win 3 online matches.", goal: 3, xp: 250, count: (s, _, n) => n + (won(s) && s.online ? 1 : 0) },
 ];
 
