@@ -11,6 +11,7 @@ import { playerLevel } from "@/game/progress/progress";
 import { useProgress } from "@/game/progress/progressStore";
 import { tutorialSeen } from "@/game/tutorial/tutorial";
 import { TitleHero } from "./TitleHero";
+import { setVolumes, useVolumes } from "@/game/audio/audio";
 
 const noSubscribe = () => () => {};
 
@@ -33,6 +34,8 @@ export function TitleScreen() {
   const [heroId, setHeroId] = useState(() => (ROSTER.some((r) => r.id === setup.p1) ? setup.p1 : "kael"));
   const hero = ROSTER.find((r) => r.id === heroId) ?? ROSTER[0];
   const level = playerLevel(progress).level;
+  const volumes = useVolumes();
+  const muted = volumes.sfx === 0 && volumes.music === 0;
 
   return (
     <div className="absolute inset-0 overflow-x-hidden overflow-y-auto bg-[#070b16] text-white">
@@ -58,6 +61,18 @@ export function TitleScreen() {
             <span className="font-display text-lg leading-none tracking-[0.12em] text-[#f1d89a] uppercase">Elemental<br />Benders</span>
           </div>
           <div className="flex items-center gap-3">
+            {/* Sound on or off (the pause menu has the volumes). */}
+            <button
+              type="button"
+              onClick={() => setVolumes(muted ? { sfx: 0.8, music: 0.45 } : { sfx: 0, music: 0 })}
+              aria-label={muted ? "Turn sound on" : "Turn sound off"}
+              className="grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/30 text-white/70 backdrop-blur transition hover:border-white/50 hover:text-white"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M4 9v6h4l5 4V5L8 9z" />
+                {muted ? <path d="M17 9l4 6M21 9l-4 6" /> : <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />}
+              </svg>
+            </button>
             <button type="button" onClick={() => matchActions.goProgress()} className="hidden items-center gap-2 rounded-full border border-[#e3c27a]/30 bg-black/30 px-4 py-2 text-xs tracking-[0.15em] text-[#f1d89a] backdrop-blur transition hover:border-[#e3c27a]/70 sm:flex">
               Level {level}
             </button>

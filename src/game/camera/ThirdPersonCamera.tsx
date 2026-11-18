@@ -5,6 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
 import { punch, shake } from "../combat/events";
+import { setListener } from "../audio/audio";
 import { getMatch } from "../match/matchStore";
 import { allFighters } from "../fighters/fighter";
 import { humanInput as input } from "../input/input";
@@ -154,6 +155,7 @@ export function ThirdPersonCamera() {
     }
     camera.position.copy(_smoothed);
     camera.lookAt(_target);
+    setListener(camera.position.x, camera.position.z, input.yaw); // (sounds are heard from the camera)
 
     // Impact shake: offset and roll grow with trauma squared, and decay quickly.
     if (shake.trauma > 0.001) {

@@ -20,6 +20,7 @@ import { CharacterCreator } from "@/components/ui/CharacterCreator";
 import { ProgressScreen } from "@/components/ui/ProgressScreen";
 import { TutorialPanel } from "@/components/ui/TutorialPanel";
 import { StoryScreen } from "@/components/ui/StoryScreen";
+import { useGameAudio } from "./audio/useGameAudio";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
 import { FEATURES } from "./features";
 import { accountActions, getAccount } from "./account/account";
@@ -34,6 +35,8 @@ const ArenaCanvas = lazy(loadArenaCode);
 export default function GameCanvas() {
   const match = useMatch();
   useEffect(() => attachInput(), []);
+  // Sound: the music by screen, the rounds' drums, menu clicks (and the fight's own, see AudioDirector).
+  useGameAudio();
   // The player's own fighters, from their account (or this browser for a guest).
   useEffect(() => {
     if (FEATURES.customFighters) startFighterSaves();
@@ -69,6 +72,7 @@ export default function GameCanvas() {
       w.__fx = { spawnIceWall, iceWalls };
       w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
       w.__progress = { get: getProgress, actions: progressActions };
+      void import("./audio/audio").then((a) => { w.__audio = { get: a.audio, volumes: a.getVolumes }; });
     }
   }, []);
 

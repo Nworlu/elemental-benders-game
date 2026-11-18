@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { useProgress } from "@/game/progress/progressStore";
+import { sfxSting } from "@/game/audio/audio";
 import { useAccount } from "@/game/account/account";
 import { matchActions } from "@/game/match/matchStore";
 import type { LevelInfo } from "@/game/progress/progress";
@@ -9,6 +11,13 @@ import type { LevelInfo } from "@/game/progress/progress";
 export function MatchRewards({ fighterName }: { fighterName: string }) {
   const { lastReward: r, saved } = useProgress();
   const account = useAccount();
+  // A level gained: a rising run of notes, a moment after the result's own sting.
+  const levelledUp = !!r && r.player.after.level > r.player.before.level;
+  useEffect(() => {
+    if (!levelledUp) return;
+    const t = setTimeout(() => sfxSting("level"), 1300);
+    return () => clearTimeout(t);
+  }, [levelledUp, r]);
   if (!r) return null;
   return (
     <div className="fade-up w-[min(92vw,440px)] border border-white/12 bg-black/45 px-5 py-4 text-left">
