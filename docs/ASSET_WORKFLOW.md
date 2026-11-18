@@ -88,10 +88,22 @@ Both Meshy and Mixamo terms must be re-read before any public release
 5.  Source files live in `assets-src/<name>/` (git-ignored). The files the
     game loads are copied to `public/models/<name>/` and
     `public/animations/<name>/`, and listed in
-    `src/game/animation/clips.ts` and `src/game/player/PlayerModel.tsx`.
+    `src/game/animation/clips.ts` (shared clips) or the character's style
+    file (its moves). `src/game/animation/assets.ts` works out every file
+    a fighter needs, so the loading screen fetches them before the fight.
+6.  Shrink the model's texture before committing it. Mixamo packs it in
+    as a 2048 px PNG, most of a 7 MB file; this rewrites it as a 1536 px
+    JPEG and leaves the skeleton, mesh and skin weights exactly as they
+    were (about 7 MB to 2 MB):
 
-FBX is used as it is. A later step can convert it to a compressed GLB to
-cut the 7 MB character file.
+        python3 scripts/assets/fbx_textures_to_jpeg.py public/models/<name>/<name>.fbx --quality 85 --max 1536
+
+    A test (`src/game/data/data.test.ts`) fails if a model still has a
+    PNG packed in. Clips need nothing: they hold no texture, and the
+    server compresses them on the way.
+
+FBX is used as it is otherwise. A later step could convert the models to
+GLB with compressed meshes, for a little more.
 
 ## 6. Integration checklist
 

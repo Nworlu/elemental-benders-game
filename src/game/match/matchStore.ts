@@ -18,6 +18,9 @@ import { DIFFICULTIES } from "./difficulty";
 import type { Difficulty } from "./difficulty";
 import type { CustomCharacter } from "../custom/customCharacter";
 import { setTrialFighter } from "../custom/customRegistry";
+import { preloadKits } from "../animation/assets";
+import { loadArenaCode } from "../arenaCode";
+import type { Kit } from "../core/kit";
 
 export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account";
 export type Phase = "intro" | "fight" | "ko" | "over";
@@ -54,6 +57,8 @@ export type MatchState = {
   creatorDraft: CustomCharacter | null;
   /** Training with that fighter, from the creator. */
   trying: boolean;
+  /** While the loading screen shows: how many of the fighters' files are loaded, of how many. */
+  loadProgress: { done: number; total: number } | null;
 };
 
 export const ROUND_SECONDS = 99;
@@ -82,6 +87,7 @@ let state: MatchState = {
   returnTo: "title",
   creatorDraft: null,
   trying: false,
+  loadProgress: null,
 };
 
 const listeners = new Set<() => void>();
@@ -127,6 +133,23 @@ function clearFighters(): void {
 function fightersBySide(): { p1?: Fighter; cpu?: Fighter } {
   const list = allFighters();
   return { p1: list.find((f) => f.human), cpu: list.find((f) => !f.human) };
+}
+
+/**
+ * Load the fighters' models and clips while the loading screen shows, so the
+ * fight opens with both of them there (not popping in after the round has
+ * begun). False, and back to `back` with the reason, if a file will not load.
+ */
+async function loadFighters(kits: Kit[], back: Screen): Promise<boolean> {
+  try {
+    // (the fight's own code too, if the select screen has not fetched it already)
+    await Promise.all([preloadKits(kits, (done, total) => set({ loadProgress: { done, total } })), loadArenaCode()]);
+    set({ loadProgress: null });
+    return true;
+  } catch (e) {
+    set({ screen: back, loadProgress: null, error: `Could not load the fighters (${e instanceof Error ? e.message : String(e)}). Check the connection and try again.` });
+    return false;
+  }
 }
 
 function startRound(round: number): void {
@@ -178,12 +201,13 @@ export const matchActions = {
    * Here "p1" is always this player and "cpu" the other one.
    */
   async startOnline(role: "host" | "guest", arenaId: ArenaId, mine: string, theirs: string): Promise<void> {
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(mine), resolveCharacter(theirs)]);
     if (!a.ok || !b.ok) {
       set({ screen: "online", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit, b.kit], "online"))) return;
     clearFighters();
     const arena = arenaById(arenaId);
     setWaterSources(arena.water);
@@ -285,15 +309,28 @@ export const matchActions = {
     if (document.pointerLockElement) document.exitPointerLock();
   },
 
+  /**
+   * Start loading a fighter's model and clips in the background (the select
+   * screens call this for each pick), so the fight opens sooner. Errors are
+   * left for the fight's own load to report.
+   */
+  warmFighter(id: string): void {
+    void loadArenaCode().catch(() => undefined);
+    void resolveCharacter(id)
+      .then((r) => (r.ok ? preloadKits([r.kit]) : undefined))
+      .catch(() => undefined);
+  },
+
   /** Player 1 against the CPU, best of three rounds. */
   async startVersus(): Promise<void> {
     const { setup } = state;
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const [a, b] = await Promise.all([resolveCharacter(setup.p1), resolveCharacter(setup.cpu)]);
     if (!a.ok || !b.ok) {
       set({ screen: "select", error: [...(a.ok ? [] : a.errors), ...(b.ok ? [] : b.errors)].join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit, b.kit], "select"))) return;
     clearFighters();
     const arena = arenaById(setup.arena);
     setWaterSources(arena.water);
@@ -309,12 +346,13 @@ export const matchActions = {
   /** Free practice against straw dummies in the chosen arena. */
   async startTraining(): Promise<void> {
     const { setup } = state;
-    set({ screen: "loading", error: null });
+    set({ screen: "loading", error: null, loadProgress: null });
     const a = await resolveCharacter(setup.p1);
     if (!a.ok) {
       set({ screen: "select", error: a.errors.join("; ") });
       return;
     }
+    if (!(await loadFighters([a.kit], "select"))) return;
     clearFighters();
     const arena = arenaById(setup.arena);
     setWaterSources(arena.water);
