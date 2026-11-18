@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="air">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#9fb4be" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#9fb4be" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#0b0d12"/>
+    </radialGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#9fb4be"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" fill="#0b0d12"/>
+  <rect width="200" height="200" fill="url(#bg)"/>
+  <path d="M100 8 L192 100 L100 192 L8 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M100 22 L178 100 L100 178 L22 100 Z" fill="none" stroke="#e3c27a" stroke-opacity="0.15" stroke-width="1"/>
+  <g transform="translate(100 96) scale(0.82) translate(-100 -95)">
+    <g fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M52 78 H120 C136 78 140 60 127 55 C118 52 110 59 115 67"/>
+      <path d="M40 104 H140 C156 104 160 124 146 130 C137 133 129 126 134 118"/>
+      <path d="M62 130 H108 C121 130 123 146 112 149"/>
+    </g>
+  </g>
+</svg>

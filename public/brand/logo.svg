@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 150" role="img" aria-label="Elemental Benders">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6e2a8"/>
+      <stop offset="0.5" stop-color="#d9a648"/>
+      <stop offset="1" stop-color="#8f6420"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbeec5"/>
+      <stop offset="0.55" stop-color="#e3b85c"/>
+      <stop offset="1" stop-color="#a5772a"/>
+    </linearGradient>
+  </defs>
+  <!-- The mark -->
+  <g transform="translate(10 15)">
+    <path d="M60 3 L117 60 L60 117 L3 60 Z" fill="#0f1522" stroke="url(#gold)" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M60 11 L109 60 L60 109 L11 60 Z" fill="none" stroke="#d9a648" stroke-opacity="0.35" stroke-width="1"/>
+    <path d="M60 17 L52.5 52.5 L60 60 Z" fill="#f08a4b"/>
+    <path d="M60 17 L67.5 52.5 L60 60 Z" fill="#b8381f"/>
+    <path d="M103 60 L67.5 52.5 L60 60 Z" fill="#6cb4ec"/>
+    <path d="M103 60 L67.5 67.5 L60 60 Z" fill="#225f9c"/>
+    <path d="M60 103 L67.5 67.5 L60 60 Z" fill="#4f7a31"/>
+    <path d="M60 103 L52.5 67.5 L60 60 Z" fill="#8fbc5f"/>
+    <path d="M17 60 L52.5 67.5 L60 60 Z" fill="#9aa9b1"/>
+    <path d="M17 60 L52.5 52.5 L60 60 Z" fill="#e8eef1"/>
+    <path d="M60 49 L71 60 L60 71 L49 60 Z" fill="url(#gold)" stroke="#0f1522" stroke-width="1.5"/>
+    <path d="M60 55 L65 60 L60 65 L55 60 Z" fill="#0f1522"/>
+  </g>
+  <!-- The wordmark -->
+  <g font-family="Cinzel, 'Trajan Pro', 'Iowan Old Style', Georgia, serif" font-weight="700" fill="url(#word)" stroke="#2a1d08" stroke-width="0.8" paint-order="stroke">
+    <text x="150" y="72" font-size="52" letter-spacing="3">ELEMENTAL</text>
+    <text x="152" y="128" font-size="52" letter-spacing="7.5">BENDERS</text>
+  </g>
+  <path d="M152 86 H 472" stroke="url(#gold)" stroke-width="1.5" stroke-opacity="0.7"/>
+</svg>

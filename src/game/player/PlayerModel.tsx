@@ -14,6 +14,8 @@ import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vor
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
 import type { Kit, StyleClips } from "../core/kit";
+import { dressGear, recolourBody } from "../custom/applyLook";
+import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
@@ -95,6 +97,11 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         o.frustumCulled = false;
       }
     });
+    // A player-made fighter: its colours on the body, and its gear on the bones.
+    if (kit.look) {
+      if (bodyRecolours(kit.look.body)) recolourBody(object, BODIES[kit.look.body], kit.look);
+      dressGear(object, kit.look);
+    }
 
     // This rig rests centred on the hips, but its animation stands on the
     // ground. So size and place the model from the idle clip's first frame,
@@ -164,7 +171,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest };
-  }, [scene, fbx, combatFbx, moves, animFiles]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look]);
 
   // Bones that carry fire, looked up once.
   const bones = useMemo(() => {

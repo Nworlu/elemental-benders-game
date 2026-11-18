@@ -9,6 +9,7 @@
 // plain TypeScript with no React or Three.js, so the server can use it too.
 
 import type { Ability, DashAbility, Element, MeleeAbility, ProjectileAbility } from "./abilities";
+import type { Look } from "../custom/customCharacter";
 
 export type Chain = readonly MeleeAbility[];
 export type ShotChain = readonly ProjectileAbility[];
@@ -133,6 +134,8 @@ export type Kit = {
   clips?: StyleClips;
   /** The names of its combos (the style's, with the character's own over them). */
   comboNames: ComboNames;
+  /** A player-made fighter's look (colours and gear on a body), set by the kit store. */
+  look?: Look;
   slots: Slots;
   traits: Traits;
   /** Every move in the kit, by id. */

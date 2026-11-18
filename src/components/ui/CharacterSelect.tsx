@@ -6,6 +6,7 @@ import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
 import type { RosterEntry } from "@/game/match/roster";
 import { ARENAS } from "@/game/world/arenas";
+import { useMyFighters } from "@/game/custom/customRegistry";
 
 type Side = "p1" | "cpu";
 
@@ -23,6 +24,8 @@ export function CharacterSelect() {
     const ready = ROSTER.filter((r) => r.ready);
     matchActions.setSetup({ cpu: ready[Math.floor(Math.random() * ready.length)].id });
   };
+  const mine = useMyFighters();
+  const pickedFor = (id: string) => (setup.p1 === id ? ["p1"] : []).concat(versus && setup.cpu === id ? ["cpu"] : []);
   const p1 = rosterEntry(setup.p1);
   const cpu = rosterEntry(setup.cpu);
 
@@ -58,38 +61,29 @@ export function CharacterSelect() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
-            {ROSTER.map((r) => {
-              const picked = (setup.p1 === r.id ? ["p1"] : []).concat(versus && setup.cpu === r.id ? ["cpu"] : []);
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  disabled={!r.ready}
-                  onClick={() => choose(r)}
-                  className={`group relative aspect-[5/4] overflow-hidden rounded-sm border text-left transition ${
-                    r.ready ? "border-white/15 hover:border-white/60" : "cursor-not-allowed border-white/5 opacity-45 grayscale"
-                  }`}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={r.portrait} alt={r.name} className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105" />
-                  <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 45%, ${ELEMENT_COLOUR[r.element]}cc 100%)` }} />
-                  <div className="absolute inset-x-0 bottom-0 p-3">
-                    <div className="font-display text-lg leading-none">{r.name}</div>
-                    <div className="mt-1 text-[10px] tracking-[0.2em] text-white/75 uppercase">
-                      {r.ready ? `${r.element} · ${r.style}` : "Coming soon"}
-                    </div>
-                  </div>
-                  <div className="absolute top-2 left-2 flex gap-1">
-                    {picked.map((p) => (
-                      <span key={p} className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold ${p === "p1" ? "bg-[#4aa3ff] text-black" : "bg-[#ff4a3d] text-black"}`}>
-                        {p === "p1" ? "YOU" : "CPU"}
-                      </span>
-                    ))}
-                  </div>
-                </button>
-              );
+          {/* Your own fighters first, then the heroes. */}
+          <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Your fighters</h3>
+          <div className="mb-5 grid grid-cols-4 gap-3 max-sm:grid-cols-2">
+            {mine.map((c) => {
+              const r = rosterEntry(c.id);
+              return r ? <RosterCard key={c.id} r={r} picked={pickedFor(r.id)} onClick={() => choose(r)} onEdit={() => matchActions.goCreator(c.id)} /> : null;
             })}
+            <button
+              type="button"
+              onClick={() => matchActions.goCreator()}
+              className="grid aspect-[5/4] place-items-center rounded-sm border border-dashed border-white/20 text-center transition hover:border-[#e3c27a] hover:bg-[#e3c27a]/5"
+            >
+              <span>
+                <span className="block font-display text-3xl text-[#e3c27a]">+</span>
+                <span className="mt-1 block text-xs tracking-[0.2em] text-white/70 uppercase">New fighter</span>
+              </span>
+            </button>
+          </div>
+          <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Heroes</h3>
+          <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
+            {ROSTER.map((r) => (
+              <RosterCard key={r.id} r={r} picked={pickedFor(r.id)} onClick={() => choose(r)} />
+            ))}
           </div>
         </section>
 
@@ -157,6 +151,47 @@ export function CharacterSelect() {
           </button>
         </footer>
       </div>
+    </div>
+  );
+}
+
+function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: string[]; onClick: () => void; onEdit?: () => void }) {
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={!r.ready}
+        onClick={onClick}
+        className={`group relative block aspect-[5/4] w-full overflow-hidden rounded-sm border text-left transition ${
+          r.ready ? "border-white/15 hover:border-white/60" : "cursor-not-allowed border-white/5 opacity-45 grayscale"
+        }`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={r.portrait} alt={r.name} className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105" />
+        <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 45%, ${ELEMENT_COLOUR[r.element]}cc 100%)` }} />
+        <div className="absolute inset-x-0 bottom-0 p-3">
+          <div className="font-display text-lg leading-none">{r.name}</div>
+          <div className="mt-1 text-[10px] tracking-[0.2em] text-white/75 uppercase">
+            {r.ready ? `${r.element} · ${r.style}` : "Coming soon"}
+          </div>
+        </div>
+        <div className="absolute top-2 left-2 flex gap-1">
+          {picked.map((p) => (
+            <span key={p} className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold ${p === "p1" ? "bg-[#4aa3ff] text-black" : "bg-[#ff4a3d] text-black"}`}>
+              {p === "p1" ? "YOU" : "CPU"}
+            </span>
+          ))}
+        </div>
+      </button>
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="absolute top-2 right-2 rounded-sm bg-black/55 px-2 py-0.5 text-[10px] tracking-[0.15em] text-white/80 uppercase backdrop-blur hover:bg-black/80 hover:text-white"
+        >
+          Edit
+        </button>
+      )}
     </div>
   );
 }

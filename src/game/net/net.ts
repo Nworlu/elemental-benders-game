@@ -9,6 +9,9 @@
 
 import { useSyncExternalStore } from "react";
 import type { DataConnection, Peer } from "peerjs";
+import { isCustomId, parseCustom } from "../custom/customCharacter";
+import { getCustomFighter, registerOpponentFighter } from "../custom/customRegistry";
+import { STYLES } from "../data/styles";
 
 export type NetStatus = "idle" | "opening" | "waiting" | "connecting" | "connected" | "error";
 export type NetRole = "host" | "guest";
@@ -27,7 +30,7 @@ export type NetState = {
 
 /** Messages between the two players. */
 export type NetMessage =
-  | { t: "hello"; character: string }
+  | { t: "hello"; character: string; custom?: unknown }
   | { t: "start"; arena: string; hostCharacter: string; guestCharacter: string }
   | { t: "state"; s: RemoteState }
   | { t: "press"; k: PressKind }
@@ -112,6 +115,12 @@ export function isOnline(): boolean {
   return state.status === "connected";
 }
 
+/** This side's hello: its character, and the fighter's data if the player made it. */
+function hello(character: string): NetMessage {
+  const custom = isCustomId(character) ? getCustomFighter(character) : undefined;
+  return custom ? { t: "hello", character, custom } : { t: "hello", character };
+}
+
 /** A short code that is easy to read out: no 0/O or 1/I. */
 function makeCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -124,7 +133,7 @@ function handleOpen(): void {
   if (connectTimer) clearTimeout(connectTimer);
   connectTimer = null;
   set({ status: "connected", error: null });
-  send({ t: "hello", character: localCharacter });
+  send(hello(localCharacter));
   if (pingTimer) clearInterval(pingTimer);
   pingTimer = setInterval(() => send({ t: "ping", at: performance.now() }), 2000);
 }
@@ -132,7 +141,15 @@ function handleOpen(): void {
 function handleData(m: NetMessage): void {
   if (m.t === "ping") { send({ t: "pong", at: m.at }); return; }
   if (m.t === "pong") { set({ ping: Math.round(performance.now() - m.at) }); return; }
-  if (m.t === "hello") set({ remoteCharacter: m.character });
+  if (m.t === "hello") {
+    // A player-made fighter comes with its data: checked like any save before it is used.
+    if (isCustomId(m.character)) {
+      const r = parseCustom(m.custom, STYLES);
+      if (!r.ok || r.value.id !== m.character) return; // a fighter that does not check out is ignored
+      registerOpponentFighter(r.value);
+    }
+    set({ remoteCharacter: m.character });
+  }
   for (const h of handlers) h(m);
 }
 
@@ -275,7 +292,7 @@ export async function joinRoom(code: string, character: string): Promise<void> {
 /** Tell the other player this side's character (it can change in the lobby). */
 export function setLocalCharacter(character: string): void {
   localCharacter = character;
-  send({ t: "hello", character });
+  send(hello(character));
 }
 
 export function leaveRoom(): void {

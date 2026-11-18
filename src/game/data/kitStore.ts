@@ -6,6 +6,9 @@
 import { useSyncExternalStore } from "react";
 import { parseCharacter, resolveKit, validateKit } from "../core/kit";
 import type { CharacterDef, Kit } from "../core/kit";
+import { bodyModel } from "../custom/bodies";
+import { isCustomId, toCharacterDef } from "../custom/customCharacter";
+import { getCustomFighter } from "../custom/customRegistry";
 import { CHARACTERS, DEFAULT_CHARACTER } from "./characters";
 import { STYLES } from "./styles";
 
@@ -61,6 +64,14 @@ export function buildKit(def: CharacterDef): LoadResult {
 
 /** Look up a character (built in, or /characters/<id>.json) and build its kit, without activating it. */
 export async function resolveCharacter(id: string): Promise<LoadResult> {
+  // A player-made fighter (theirs, or an online opponent's): its look rides on the kit.
+  if (isCustomId(id)) {
+    const c = getCustomFighter(id);
+    const style = c && STYLES[c.style];
+    if (!c || !style) return { ok: false, errors: [`no fighter "${id}"`] };
+    const built = buildKit(toCharacterDef(c, style, bodyModel(c.look.body)));
+    return built.ok ? { ok: true, kit: { ...built.kit, look: c.look } } : built;
+  }
   let def: CharacterDef | undefined = CHARACTERS[id];
   if (!def) {
     try {

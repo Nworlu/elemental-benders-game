@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useAccount } from "@/game/account/account";
+import { useMyFighters } from "@/game/custom/customRegistry";
 import { matchActions } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER } from "@/game/match/roster";
 import { Controls } from "./Controls";
@@ -8,6 +10,8 @@ import { Controls } from "./Controls";
 /** The first screen: the four fighters, the title, and where to go. */
 export function TitleScreen() {
   const [showControls, setShowControls] = useState(false);
+  const account = useAccount();
+  const mine = useMyFighters();
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] text-white">
       {/* The four benders, side by side, each washed in their element's colour. */}
@@ -23,8 +27,22 @@ export function TitleScreen() {
       </div>
       <div className="absolute inset-0 bg-[linear-gradient(90deg,#0b0d12_0%,#0b0d12_34%,rgba(11,13,18,0.55)_46%,rgba(11,13,18,0.05)_62%,rgba(11,13,18,0.3)_100%)] max-md:bg-[#0b0d12]/70" />
 
+      {/* Who is playing: sign in, or the signed-in player. */}
+      {account.status !== "off" && (
+        <button
+          type="button"
+          onClick={() => matchActions.goAccount()}
+          className="absolute top-5 right-6 z-10 flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 py-2 text-xs tracking-[0.15em] text-white/80 backdrop-blur transition hover:border-white/50 hover:text-white"
+        >
+          <span className={`h-2 w-2 rounded-full ${account.status === "signed-in" ? "bg-emerald-400" : "bg-white/30"}`} />
+          {account.status === "signed-in" ? account.player?.name : "Sign in"}
+        </button>
+      )}
+
       <div className="relative flex h-full max-w-xl flex-col justify-center gap-10 px-[7vw] max-md:px-6">
         <div className="fade-up">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/mark.svg" alt="" className="mb-5 h-16 w-16" />
           <p className="text-xs tracking-[0.4em] text-[#e3c27a] uppercase">Fire · Water · Earth · Air</p>
           <h1 className="mt-4 font-display text-6xl leading-[0.95] font-bold tracking-wide max-md:text-5xl">
             Elemental
@@ -40,6 +58,7 @@ export function TitleScreen() {
           <MenuButton primary onClick={() => matchActions.goSelect("versus")} label="Versus CPU" hint="Pick fighters, a difficulty and an arena" />
           <MenuButton onClick={() => matchActions.goOnline()} label="Play Online" hint="Fight a friend with a room code" />
           <MenuButton onClick={() => matchActions.goSelect("training")} label="Training" hint="Practise your moves on straw dummies" />
+          <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />
           <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
         </nav>
 
