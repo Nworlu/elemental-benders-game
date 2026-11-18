@@ -10,9 +10,12 @@
 const branch = process.env.BUILD_BRANCH ?? "";
 const explicit = process.env.NEXT_PUBLIC_FEATURES;
 
+/** Features not yet released: on everywhere except production. (Released: custom fighters and accounts.) */
+const UNRELEASED: readonly string[] = [];
+
 function on(name: string): boolean {
   if (explicit) return explicit.split(",").map((s) => s.trim()).includes(name);
-  return branch !== "main";
+  return !UNRELEASED.includes(name) || branch !== "main";
 }
 
 export const FEATURES = {
