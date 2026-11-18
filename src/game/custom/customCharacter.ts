@@ -9,7 +9,7 @@
 
 import type { Element, MeleeAbility } from "../core/abilities";
 import type { CharacterDef, Slots, StyleDef } from "../core/kit";
-import { SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
+import { RUSH_STYLES, SHOT_FINISHERS, SMALL_SHOTS, SPECIALS, ULTIMATE_FLURRY, ULTIMATE_FORMS, buildShots, buildSpecial, buildUltimate, generateSpecials, nameSpecial } from "./specials";
 import type { CustomSpecials, ShotFinisher } from "./specials";
 
 // --- bodies and gear ---------------------------------------------------------------
@@ -245,7 +245,9 @@ export function generateStyle(
     let start = pick(NAME_START[element]);
     for (let k = 0; usedStarts.has(start) && k < 10; k++) start = pick(NAME_START[element]);
     usedStarts.add(start);
-    comboNames[chain] = `${start} ${pick(NAME_END[chain])}`;
+    let name = `${start} ${pick(NAME_END[chain])}`;
+    for (let k = 0; k < 12 && name.length > COMBO_NAME_MAX; k++) name = `${start} ${pick(NAME_END[chain])}`;
+    comboNames[chain] = name.length > COMBO_NAME_MAX ? start.slice(0, COMBO_NAME_MAX) : name;
   }
   return { chains, comboNames };
 }
@@ -313,7 +315,7 @@ export function toCharacterDef(c: CustomCharacter, styles: Readonly<Record<strin
   const def = SPECIALS[c.element].find((x) => x.id === c.special);
   const special = def ? buildSpecial(def, c.element, styles, c.id, c.specialName) : null;
   if (special) slotOverrides.special = special;
-  const ultimate = buildUltimate(c.ultimate, style, pool);
+  const ultimate = buildUltimate(c.ultimate, c.element, style, styles, pool);
   if (ultimate) slotOverrides.ultimate = ultimate;
   const shots = buildShots(c.shots, style);
   if (shots.length) slotOverrides.shot = shots;
@@ -423,6 +425,13 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
     const flurry = u ? u.flurry : gen.ultimate.flurry;
     if (!uName || uName.length > COMBO_NAME_MAX || !NAME_RE.test(uName)) errors.push("bad ultimate name");
     if (!Array.isArray(flurry) || flurry.length < ULTIMATE_FLURRY.min || flurry.length > ULTIMATE_FLURRY.max || !flurry.every((x) => typeof x === "string" && pool.has(x))) errors.push("bad ultimate moves");
+    // (form, finisher and rush came later: generated when a save has none)
+    const form = (u && u.form !== undefined ? str(u.form) : gen.ultimate.form) as (typeof ULTIMATE_FORMS)[number];
+    const finisher0 = u && u.finisher !== undefined ? str(u.finisher) : gen.ultimate.finisher;
+    const rush = u && u.rush !== undefined ? str(u.rush) : gen.ultimate.rush;
+    if (!ULTIMATE_FORMS.includes(form)) errors.push("bad ultimate form");
+    if (!pool.has(finisher0)) errors.push("bad ultimate finisher");
+    if (!(RUSH_STYLES as readonly string[]).includes(rush)) errors.push("bad ultimate rush");
     const sh = (o.shots && typeof o.shots === "object" ? o.shots : null) as Record<string, unknown> | null;
     const sName = sh ? str(sh.name).trim() : gen.shots.name;
     const small = sh ? sh.small : gen.shots.small;
@@ -430,7 +439,7 @@ export function parseCustom(raw: unknown, styles: Readonly<Record<string, StyleD
     if (!sName || sName.length > COMBO_NAME_MAX || !NAME_RE.test(sName)) errors.push("bad volley name");
     if (typeof small !== "number" || !Number.isInteger(small) || small < SMALL_SHOTS.min || small > SMALL_SHOTS.max) errors.push("bad volley size");
     if (!SHOT_FINISHERS.includes(finisher)) errors.push("bad volley finisher");
-    if (!errors.length) specials = { special, specialName, ultimate: { name: uName, flurry: [...(flurry as string[])] }, shots: { name: sName, small: small as number, finisher } };
+    if (!errors.length) specials = { special, specialName, ultimate: { name: uName, form, flurry: [...(flurry as string[])], finisher: finisher0, rush }, shots: { name: sName, small: small as number, finisher } };
   }
 
   const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);

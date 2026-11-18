@@ -138,6 +138,8 @@ describe("the bodies", () => {
 describe("a custom fighter's specials", () => {
   it("are its own: a technique its hero does not use, under a name of its own, and its own ultimate and volley", () => {
     const names = new Set<string>();
+    const forms = new Set<string>();
+    const rushes = new Set<string>();
     for (const style of Object.values(STYLES)) {
       for (let i = 0; i < 10; i++) {
         const c = newCustom(style.element, style, STYLES, 1000);
@@ -146,13 +148,28 @@ describe("a custom fighter's specials", () => {
         expect(validateKit(kit)).toEqual([]);
         expect(kit.slots.special!.name).toBe(c.specialName);
         expect(kit.slots.ultimate!.name).toBe(c.ultimate.name);
-        expect(kit.slots.ultimate!.flurry.length).toBe(c.ultimate.flurry.length + 1); // its moves, then the element's finishing blast
+        // Its form shapes it: a melee flurry into a burst, a stream of homing shots, or the element called down.
+        const fl = kit.slots.ultimate!.flurry;
+        if (c.ultimate.form === "onslaught") {
+          expect(fl.length).toBe(c.ultimate.flurry.length + 1);
+          expect(fl.slice(0, -1).every((m) => !m.launch && !m.fx)).toBe(true);
+          expect(fl[fl.length - 1].fx).toBe("explosion");
+        } else if (c.ultimate.form === "barrage") {
+          expect(fl.every((m) => m.launch?.homing)).toBe(true);
+        } else {
+          expect(fl.slice(0, -1).every((m) => m.fx === "calldown")).toBe(true);
+          expect(fl[fl.length - 1].fx).toBe("explosion");
+        }
+        forms.add(`${style.element}:${c.ultimate.form}`);
+        rushes.add(c.ultimate.rush);
         expect(kit.slots.shot!.length).toBe(c.shots.small + 1);
         expect(kit.comboNames.shot).toBe(c.shots.name);
         names.add(c.specialName);
       }
     }
     expect(names.size).toBeGreaterThan(25); // 40 fighters: names of their own, hardly ever shared
+    expect(forms.size).toBeGreaterThanOrEqual(9); // each element's fighters get different forms of ultimate
+    expect(rushes.size).toBe(4); // and close in with every martial art's rush
   });
 
   it("are filled in for a fighter saved before specials existed, and refused when tampered with", () => {
@@ -164,12 +181,25 @@ describe("a custom fighter's specials", () => {
     for (const patch of [
       (x: Record<string, unknown>) => { x.special = "fire_rising_phoenix"; }, // another element's
       (x: Record<string, unknown>) => { x.specialName = "<b>"; },
-      (x: Record<string, unknown>) => { x.ultimate = { name: "Fine", flurry: ["nope", "nope", "nope"] }; },
+      (x: Record<string, unknown>) => { x.ultimate = { ...(x.ultimate as object), flurry: ["nope", "nope", "nope"] }; },
+      (x: Record<string, unknown>) => { x.ultimate = { ...(x.ultimate as object), form: "nuke" }; },
       (x: Record<string, unknown>) => { x.shots = { name: "Fine", small: 9, finisher: "homing" }; },
     ]) {
       const y = JSON.parse(JSON.stringify(fresh()));
       patch(y);
       expect(parseCustom(y, STYLES).ok).toBe(false);
+    }
+  });
+});
+
+describe("generated names", () => {
+  it("always fit the name limit, so a new fighter always saves (300 fighters)", () => {
+    for (let i = 0; i < 75; i++) {
+      for (const style of Object.values(STYLES)) {
+        const c = newCustom(style.element, style, STYLES, 1000);
+        const r = parseCustom(JSON.parse(JSON.stringify(c)), STYLES);
+        expect(r.ok ? [] : r.errors, `${c.specialName} / ${c.ultimate.name} / ${c.shots.name}`).toEqual([]);
+      }
     }
   });
 });

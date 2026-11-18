@@ -235,8 +235,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         }
         addShake(0.3);
       }
+      if (a.fx === "calldown") calldown(a, now, p.x, p.z, dir);
       // (moves with an effect of their own, like a wave or a quake, do not also throw a shot)
-      const ownFx = a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
+      const ownFx = a.fx === "calldown" || a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
         a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado";
       if (!hitAny && !combat.specialActive && !ownFx) {
         aimPoint(_aim, _pos);
@@ -380,6 +381,42 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   }
 
   /** Nearest living target within `range` of (x, z), or null. */
+  /**
+   * The element called down on the opponent, wherever they stand: a pillar of
+   * fire under them, a freezing geyser, a stone spike tearing up, a tornado at
+   * their feet. It strikes the target itself (it can still be dodged, parried
+   * or blocked like any blow, unless they are caught in the special).
+   */
+  function calldown(a: Ability, now: number, px: number, pz: number, dir: { x: number; z: number }) {
+    const t = nearestTarget(px, pz, 28);
+    const c = t ? t.center() : { x: px + dir.x * 6, y: playerBody.current?.translation().y ?? 1, z: pz + dir.z * 6 };
+    const feet = c.y - (PLAYER.halfHeight + PLAYER.radius);
+    if (airLook) {
+      spawnTornado(now, c.x, feet, c.z, dir.x * 0.15, dir.z * 0.15, 0); // (its damage is the strike's, below)
+      spawnShockwave(now, c.x, feet + 0.2, c.z, 2.6, 420);
+    } else if (earthLook) {
+      spawnStone(now, 0, c.x, feet, c.z, 2.6, 0.7, 1500);
+      for (let i = 0; i < 5; i++) {
+        const k = (i / 5) * Math.PI * 2;
+        spawnStone(now, 1, c.x + Math.cos(k) * 1.1, feet, c.z + Math.sin(k) * 1.1, 1.0 + (i % 2) * 0.4, 0.3, 1200, (Math.random() - 0.5) * 0.5);
+      }
+      dust(now, c.x, feet + 0.1, c.z, 14, 1.6);
+    } else if (waterLook) {
+      for (let i = 0; i < 3; i++) spawnSplash(now + i * 70, c.x + (Math.random() - 0.5) * 0.6, feet + 0.1 + i * 0.6, c.z + (Math.random() - 0.5) * 0.6, 1.6 - i * 0.3);
+      spawnIceShell(now, c.x, feet + 0.4, c.z, 0.9, 700);
+    } else {
+      pillarFx(now, c.x, feet, c.z);
+      explosionFx(now, c.x, feet + 0.6, c.z, dir.x, dir.z);
+    }
+    addShake(0.55);
+    if (!t) return;
+    const from = { x: c.x - px, y: 0, z: c.z - pz };
+    if (t.onHit(a.damage, c, from, { heavy: true, special: true, freezeMs: waterLook ? 900 : 0, lift: airLook ? 6 : 0 }) === false) return;
+    gainSpecial(a.damage);
+    emitHit({ point: c, damage: a.damage, element: a.element, heavy: true });
+    burst(now, c.x, c.y, c.z, true);
+  }
+
   function nearestTarget(x: number, z: number, range: number): Target | null {
     let best: Target | null = null;
     let bestD = range;
@@ -964,6 +1001,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const e = now - combat.actionStartedAt;
       // (a dive is not over until it reaches the ground, however high it started)
       if (e >= totalMs(current) + combat.actionExtraMs && !combat.slamming) {
+        // A move that ends before it struck (frames far apart, or a very quick move) strikes now:
+        // a slow frame rate must never swallow a hit or a shot.
+        if (!s.fired && current.kind !== "dash") { s.fired = true; fire(current, now); }
         combat.actionId = null;
         combat.phase = "idle";
         const nextInSpecial = s.queue.shift();
@@ -1188,6 +1228,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       tw.z += tw.dz * TORNADO_SPEED * dt;
       if (now - tw.lastTick < 280) continue;
       tw.lastTick = now;
+      if (tw.damage <= 0) continue; // a show tornado (a calldown's: its strike did the damage)
       for (const t of allTargets()) {
         if (!t.isAlive()) continue;
         const c = t.center();

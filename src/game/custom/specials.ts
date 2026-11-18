@@ -73,7 +73,16 @@ export function nameSpecial(id: string, element: Element, special: string, rerol
   const def = SPECIALS[element].find((x) => x.id === special);
   const rnd = seeded(`${id}#name#${special}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
-  return `${pick(ULT_START[element])} ${pick(def?.endings ?? ULT_END)}`;
+  return fitName(() => `${pick(ULT_START[element])} ${pick(def?.endings ?? ULT_END)}`);
+}
+
+/** Names are at most this long (as checked when a fighter is saved). */
+const NAME_LIMIT = 22;
+/** Draw a name until one fits (two long words can be too long together), falling back to the last word alone. */
+function fitName(draw: () => string): string {
+  let name = draw();
+  for (let i = 0; i < 12 && name.length > NAME_LIMIT; i++) name = draw();
+  return name.length > NAME_LIMIT ? name.split(" ").slice(-1)[0].slice(0, NAME_LIMIT) : name;
 }
 
 /**
@@ -103,13 +112,25 @@ export function buildSpecial(def: SpecialDef, element: Element, styles: Readonly
 export const SHOT_FINISHERS = ["homing", "fast", "wide"] as const;
 export type ShotFinisher = (typeof SHOT_FINISHERS)[number];
 
+/** The shape of an ultimate: what it does, not only what it is called. */
+export const ULTIMATE_FORMS = ["onslaught", "barrage", "cataclysm"] as const;
+export type UltimateForm = (typeof ULTIMATE_FORMS)[number];
+export const ULTIMATE_FORM_INFO: Readonly<Record<UltimateForm, { name: string; what: string }>> = {
+  onslaught: { name: "Onslaught", what: "Rush in, a blur of your own moves, then your strongest move bursts with your element." },
+  barrage: { name: "Barrage", what: "Keep your distance and pour out a stream of homing shots from your own strikes, then one huge one." },
+  cataclysm: { name: "Cataclysm", what: "Call your element down on them again and again, wherever they stand, then the final blast." },
+};
+
 export type CustomSpecials = {
   /** The E technique (an id from SPECIALS of the fighter's element). */
   special: string;
   /** Its name for its special: its own, not the technique's. */
   specialName: string;
-  /** The ultimate: its name, and the fighter's own moves in its flurry. */
-  ultimate: { name: string; flurry: string[] };
+  /**
+   * The ultimate: its name, its form, the fighter's own moves it is made of,
+   * the move it finishes with, and whose rush it closes in with (a style id).
+   */
+  ultimate: { name: string; form: UltimateForm; flurry: string[]; finisher: string; rush: string };
   /** The volley on Q: its name, how many quick shots, and what the last one does. */
   shots: { name: string; small: number; finisher: ShotFinisher };
 };
@@ -123,6 +144,8 @@ const ULT_START: Record<Element, readonly string[]> = {
   earth: ["Iron", "Tectonic", "Granite", "Titan's", "Bedrock", "Mountain's"],
   air: ["Skyborne", "Howling", "Thunderhead", "Endless", "Cyclonic", "Feathered"],
 };
+/** Whose rush an ultimate may close in with (every martial art's, recast in the fighter's element). */
+export const RUSH_STYLES = ["northern-shaolin", "tai-chi", "hung-gar", "baguazhang"] as const;
 const ULT_END = ["Tempest", "Cataclysm", "Requiem", "Dominion", "Eclipse", "Reckoning", "Ascension", "Judgement"];
 const SHOT_START: Record<Element, readonly string[]> = {
   fire: ["Ember", "Cinder", "Spark", "Flare"],
@@ -149,7 +172,7 @@ function seeded(text: string): () => number {
  * gives others.
  */
 export function generateSpecials(id: string, element: Element, moves: readonly MeleeAbility[], reroll = 0): CustomSpecials {
-  const rnd = seeded(`${id}#specials#${reroll}`);
+  const rnd = seeded(`${id}#specials#${element}#${reroll}`);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const own = SPECIALS[element].filter((s) => !s.hero);
   // The ultimate's flurry: strong moves of its own, building up.
@@ -162,41 +185,73 @@ export function generateSpecials(id: string, element: Element, moves: readonly M
   }
   flurry.sort((a, b) => a.damage - b.damage);
   const special = pick(own);
+  // Its finisher: one of its strongest moves, if it can, not one already in the flurry.
+  const finishers = strong.filter((m) => !flurry.includes(m)).slice(0, 3);
+  const finisher = finishers.length ? pick(finishers) : flurry[flurry.length - 1];
   return {
     special: special.id,
     specialName: nameSpecial(id, element, special.id, reroll),
-    ultimate: { name: `${pick(ULT_START[element])} ${pick(ULT_END)}`, flurry: flurry.map((m) => m.id) },
-    shots: { name: `${pick(SHOT_START[element])} ${pick(SHOT_END)}`, small: SMALL_SHOTS.min + Math.floor(rnd() * (SMALL_SHOTS.max - SMALL_SHOTS.min + 1)), finisher: pick(SHOT_FINISHERS) },
+    ultimate: {
+      name: fitName(() => `${pick(ULT_START[element])} ${pick(ULT_END)}`), form: pick(ULTIMATE_FORMS), flurry: flurry.map((m) => m.id),
+      finisher: finisher?.id ?? "", rush: pick(RUSH_STYLES),
+    },
+    shots: { name: fitName(() => `${pick(SHOT_START[element])} ${pick(SHOT_END)}`), small: SMALL_SHOTS.min + Math.floor(rnd() * (SMALL_SHOTS.max - SMALL_SHOTS.min + 1)), finisher: pick(SHOT_FINISHERS) },
   };
 }
 
+/** A move of the fighter's, made into a step of its ultimate: its own effects and steps taken off, then `patch`. */
+function ultStep(m: MeleeAbility, id: string, name: string, element: Element, patch: Partial<MeleeAbility>): MeleeAbility {
+  const x: MeleeAbility = { ...m, id, name, element, cooldownMs: 0, blendMs: 80 };
+  for (const k of ["leap", "launch", "landFx", "evasionMs", "fx", "freezeMs", "stepSide", "stepAll", "mirrorWhen"] as const) delete x[k];
+  return Object.assign(x, patch);
+}
+
 /**
- * The ultimate, ready to use: the element's rush in, then the fighter's own
- * moves as a quick flurry, and the element's finishing blast, all under its name.
+ * The ultimate, ready to use, in its form:
+ *   onslaught: the rush in, the fighter's own moves as a quick flurry, and its
+ *     own strongest move bursting into the element's great blast;
+ *   barrage: closing only to range, then a stream of homing shots thrown from
+ *     its own strikes, and a huge one to end;
+ *   cataclysm: the element called down on the opponent three times (a pillar of
+ *     fire, a geyser, a stone spike, a tornado), then the great blast.
+ * Whatever the form, about as strong in all.
  */
-export function buildUltimate(u: CustomSpecials["ultimate"], style: StyleDef, pool: ReadonlyMap<string, MeleeAbility>): Ultimate | undefined {
+export function buildUltimate(
+  u: CustomSpecials["ultimate"], element: Element, style: StyleDef, styles: Readonly<Record<string, StyleDef>>, pool: ReadonlyMap<string, MeleeAbility>,
+): Ultimate | undefined {
   const base = style.slots.ultimate;
   if (!base) return undefined;
-  const steps: MeleeAbility[] = u.flurry.flatMap((id, i) => {
-    const m = pool.get(id);
-    if (!m) return [];
-    const step: MeleeAbility = {
-      ...m, id: `ult${i}_${m.id}`, name: u.name, damage: 9 + i * 1.5, range: 2.7, radius: 1.25, stepSpeed: 1.2,
-      cooldownMs: 0, windupMs: 200 + i * 40, activeMs: 70, recoveryMs: 100, blendMs: 80,
-    };
-    delete step.leap;
-    delete step.launch;
-    delete step.landFx;
-    delete step.evasionMs;
-    delete step.fx;
-    return [step];
+  const moves = u.flurry.flatMap((id) => pool.get(id) ?? []);
+  const fin = pool.get(u.finisher) ?? moves[moves.length - 1];
+  if (!moves.length || !fin) return { ...base, name: u.name };
+  const rushFrom = styles[u.rush]?.slots.ultimate?.rush ?? base.rush;
+  const rush = { ...rushFrom, id: "ult_rush", element, name: u.name };
+  const blast = ultStep(fin, `ult_fin_${fin.id}`, u.name, element, {
+    damage: 18, range: 3, radius: 1.6, stepSpeed: 0.8, windupMs: 460, activeMs: 140, recoveryMs: 560, fx: "explosion",
   });
-  const finisher = base.flurry[base.flurry.length - 1];
-  return {
-    ...base, name: u.name,
-    rush: { ...base.rush, name: u.name },
-    flurry: [...steps, { ...finisher, name: u.name }],
-  };
+  if (u.form === "barrage") {
+    const shots = Array.from({ length: 6 }, (_, i) => {
+      const m = moves[i % moves.length];
+      return ultStep(m, `ult${i}_${m.id}`, u.name, element, {
+        damage: 8, stepSpeed: 0, windupMs: 170, activeMs: 0, recoveryMs: 70, launch: { speed: 30, radius: 0.38, lifetimeMs: 1300, homing: true },
+      });
+    });
+    const huge = ultStep(fin, `ult_fin_${fin.id}`, u.name, element, {
+      damage: 30, stepSpeed: 0, windupMs: 420, activeMs: 0, recoveryMs: 520, launch: { speed: 18, radius: 1.25, lifetimeMs: 2000, homing: true },
+    });
+    return { ...base, name: u.name, rush, flurry: [...shots, huge], rushMaxDistance: 4, rushMinDistance: 8 };
+  }
+  if (u.form === "cataclysm") {
+    const strikes = Array.from({ length: 3 }, (_, i) => {
+      const m = moves[i % moves.length];
+      return ultStep(m, `ult${i}_${m.id}`, u.name, element, { damage: 13, stepSpeed: 0, windupMs: 300, activeMs: 90, recoveryMs: 170, fx: "calldown" });
+    });
+    return { ...base, name: u.name, rush, flurry: [...strikes, blast], rushMaxDistance: 3, rushMinDistance: 5 };
+  }
+  const steps = moves.map((m, i) => ultStep(m, `ult${i}_${m.id}`, u.name, element, {
+    damage: 9 + i * 1.5, range: 2.7, radius: 1.25, stepSpeed: 1.2, windupMs: 200 + i * 40, activeMs: 70, recoveryMs: 100,
+  }));
+  return { ...base, name: u.name, rush, flurry: [...steps, blast] };
 }
 
 /** The volley, ready to use: the element's quick shots (as many as chosen), then its big shot, changed by the finisher. */
