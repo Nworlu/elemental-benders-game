@@ -158,10 +158,18 @@ function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) 
           ))}
         </div>
       </Section>
-      <Swatches title="Skin" value={look.skin} options={SKIN_TONES} onChange={(skin) => onChange({ skin })} />
-      <Swatches title="Hair" value={look.hair} options={HAIR_COLOURS} onChange={(hair) => onChange({ hair })} />
-      <Swatches title="Top" value={look.outfit} options={CLOTH_COLOURS} onChange={(outfit) => onChange({ outfit })} />
-      <Swatches title="Trousers" value={look.trousers} options={CLOTH_COLOURS} onChange={(trousers) => onChange({ trousers })} />
+      {/* Colours need the body's own model (its texture is made for recolouring); a stand-in only takes the gear. */}
+      {!RIGGED_BODIES.has(look.body) && (
+        <p className="rounded-sm border border-[#e3c27a]/30 bg-[#e3c27a]/5 px-3 py-2 text-xs leading-relaxed text-[#f1d89a]/90">
+          This body&apos;s own model is still being rigged, so the preview borrows a hero&apos;s. Colours switch on when it arrives; gear works now (it takes the belt colour below).
+        </p>
+      )}
+      <div className={RIGGED_BODIES.has(look.body) ? "contents" : "pointer-events-none flex flex-col gap-6 opacity-35"} aria-disabled={!RIGGED_BODIES.has(look.body)}>
+        <Swatches title="Skin" value={look.skin} options={SKIN_TONES} onChange={(skin) => onChange({ skin })} />
+        <Swatches title="Hair" value={look.hair} options={HAIR_COLOURS} onChange={(hair) => onChange({ hair })} />
+        <Swatches title="Top" value={look.outfit} options={CLOTH_COLOURS} onChange={(outfit) => onChange({ outfit })} />
+        <Swatches title="Trousers" value={look.trousers} options={CLOTH_COLOURS} onChange={(trousers) => onChange({ trousers })} />
+      </div>
       <Swatches title="Belt, shoes and gear" value={look.trim} options={CLOTH_COLOURS} onChange={(trim) => onChange({ trim })} />
       {(Object.keys(GEAR) as (keyof typeof GEAR)[]).map((slot) => (
         <Section key={slot} title={slot === "head" ? "Head" : slot === "arms" ? "Arms" : "Waist"}>
