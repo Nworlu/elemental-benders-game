@@ -33,7 +33,9 @@ import { PauseOverlay } from "@/components/ui/PauseOverlay";
 import { TitleScreen } from "@/components/ui/TitleScreen";
 import { AccountScreen } from "@/components/ui/AccountScreen";
 import { CharacterCreator } from "@/components/ui/CharacterCreator";
-import { startFighterSaves } from "./custom/customSaves";
+import { deleteFighter, startFighterSaves } from "./custom/customSaves";
+import { accountActions, getAccount } from "./account/account";
+import { myFighters } from "./custom/customRegistry";
 
 /**
  * Render resolution. By default the canvas renders at the screen's pixel ratio up
@@ -77,6 +79,7 @@ export default function GameCanvas() {
       w.__net = { get: getNet };
       w.__projectiles = projectiles;
       w.__particles = particles;
+      w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
     }
   }, []);
 
