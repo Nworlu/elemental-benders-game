@@ -129,7 +129,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full border border-black/60 bg-black/50">
             <div className="h-full bg-gradient-to-r from-orange-600 to-amber-300" style={{ width: `${fuel * 100}%` }} />
           </div>
-          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">FLIGHT · tap Space in the air, hold to rise · double-tap a direction or Space to boost</div>
+          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">FLIGHT · double-tap Space to flip, hold it to light the jets · double-tap a direction or Space to boost</div>
         </div>
       )}
       {(guard < 1 || guarding) && (
