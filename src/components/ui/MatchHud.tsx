@@ -7,7 +7,6 @@ import { WINS_NEEDED, matchActions, useMatch } from "@/game/match/matchStore";
 import { useNet } from "@/game/net/net";
 import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
 import { MatchRewards } from "./MatchRewards";
-import { chapterById, speakerName } from "@/game/story/chapters";
 import { BadgeMark } from "./ProgressScreen";
 import { useProgress } from "@/game/progress/progressStore";
 import { badgeFor, equippedOf } from "@/game/progress/unlocks";
@@ -114,8 +113,6 @@ export function MatchHud() {
                     ? `${cpu?.name ?? "The CPU"} wins this one. Try again, or try an easier difficulty.`
                     : "Neither of you could finish it."}
             </p>
-            {/* A story fight won: the master's word. */}
-            {story && result === "win" && <StoryAfter chapter={story.chapter} fight={story.fight} opponentName={cpu?.name ?? "Master"} />}
             <MatchRewards fighterName={p1?.name ?? "Fighter"} />
             {story ? (
               <div className="mt-2 flex gap-3">
@@ -159,22 +156,6 @@ export function MatchHud() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-/** After a story fight is won: what the master (or the narrator) says. */
-function StoryAfter({ chapter, fight, opponentName }: { chapter: string; fight: number; opponentName: string }) {
-  const f = chapterById(chapter)?.fights[fight];
-  if (!f) return null;
-  return (
-    <div className="fade-up w-[min(92vw,520px)] space-y-2 border-l-2 border-[#e3c27a]/60 bg-black/40 px-5 py-3 text-left">
-      {f.after.map((l, i) => (
-        <p key={i} className={`text-sm leading-relaxed ${l.speaker === "Narrator" ? "text-white/65 italic" : "text-white/90"}`}>
-          {l.speaker !== "Narrator" && <span className="mr-2 font-display text-[#f1d89a]">{speakerName(l, opponentName)}</span>}
-          {l.text}
-        </p>
-      ))}
     </div>
   );
 }

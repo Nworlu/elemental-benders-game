@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
@@ -22,7 +22,8 @@ import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
 import { playerState } from "./playerState";
-import { getMatch } from "../match/matchStore";
+import { getMatch, subscribeMatch } from "../match/matchStore";
+import { EMOTE_FILES, EMOTES } from "../story/emotes";
 import { victoryPoseOf } from "../progress/wear";
 
 
@@ -114,6 +115,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   // The victory pose this fighter plays when it wins a round or the match (its player's choice; the stance plays nothing).
   const pose = useMemo(() => victoryPoseOf(fighterId, kit), [fighterId, kit]);
   const poseFbx = useFbxs(useMemo(() => (pose.anim ? [pose.anim.file] : []), [pose]));
+  // In a story fight: the clips the scenes act with (a bow, calling the element, a stomp, a flip).
+  const storyOn = useSyncExternalStore(subscribeMatch, () => getMatch().story !== null, () => false);
+  const emoteFbx = useFbxs(useMemo(() => (storyOn ? [...EMOTE_FILES] : []), [storyOn]));
 
   const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
     const object = clone(scene);
@@ -172,6 +176,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     // The victory pose (its own hip height kept, so a flip rises and lands; it stays in place).
     if (pose.anim && poseFbx[0]) clips.victory = retarget(poseFbx[0], "victory", pose.anim.start, pose.anim.end);
+    // The story's acting clips.
+    if (emoteFbx.length) {
+      for (const [name, c] of Object.entries(EMOTES)) {
+        const g = emoteFbx[EMOTE_FILES.indexOf(c.file)];
+        if (g) clips[`emote:${name}`] = retarget(g, `emote:${name}`, c.start, c.end);
+      }
+    }
 
     // Upper-body versions of the hand strikes, played over separate legs.
     for (const m of moves) {
@@ -208,7 +219,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx, emoteFbx]);
 
   // Bones that carry fire, looked up once.
   const bones = useMemo(() => {
@@ -269,7 +280,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
     for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
     for (const name of Object.keys(clips) as ActionKey[]) {
-      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory"].includes(name) || moveIds.has(name) || name.endsWith(":upper")) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory"].includes(name) || moveIds.has(name) || name.endsWith(":upper") || name.startsWith("emote:")) {
         a[name]!.setLoop(THREE.LoopOnce, 1);
         a[name]!.clampWhenFinished = true;
       }
@@ -346,6 +357,21 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
 
     const tNow = performance.now();
+    // In a story scene, the line may give this fighter something to do (the hero is the human, the foe the CPU).
+    let sceneEmote: ActionKey | null = null;
+    let sceneEmoteSeq = -1;
+    const mt = getMatch();
+    if (mt.phase === "scene" && mt.scene) {
+      const b = mt.scene.beats[mt.scene.at];
+      const e = b && !("choice" in b) ? (fighter.human ? b.hero : b.foe) : undefined;
+      if (e) {
+        const key = e === "victory" && actions.current.victory ? "victory" : `emote:${e}`;
+        if (actions.current[key]) {
+          sceneEmote = key;
+          sceneEmoteSeq = mt.scene.seq * 1000 + mt.scene.at;
+        }
+      }
+    }
     if (combat.down) {
       // Knocked out: falls back (or collapses) and stays down.
       play(knockoutClip(combat.downAt).name, 1, 0, 0.1, Math.floor(combat.downAt));
@@ -363,6 +389,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       if (st && st.time > 0.5) st.time = 0.5;
     } else if (tNow < combat.hitUntil) {
       play("hit", 1, 0, 0.05, combat.hitSeq);
+    } else if (sceneEmote) {
+      // A story scene: what this fighter does on the line (a bow, a call, its victory pose), held at its end.
+      play(sceneEmote, 1, 0, 0.3, sceneEmoteSeq);
     } else if (actions.current.victory && !combat.actionId && wonJustNow(fighter.human)) {
       // Won the round or the match: the victory pose, once, held at its end.
       play("victory", 1, 0, 0.25, getMatch().round);

@@ -136,6 +136,8 @@ export function awardMatch(prev: Progress, s: MatchStats, now = Date.now(), matc
   const next: Progress = structuredClone(prev);
   if (matchId) next.applied = [...next.applied.filter((x) => x !== matchId), matchId].slice(-APPLIED_KEEP);
   const lines = matchXp(s);
+  // The story's choices: the first answer to each is the one the story remembers.
+  if (s.story?.flags) for (const [flag, v] of Object.entries(s.story.flags)) if (next.story[`flag:${flag}`] === undefined) next.story[`flag:${flag}`] = v;
   if (s.story && clearsStory(prev, s)) {
     lines.push({ label: "Story fight cleared", xp: MATCH_XP.storyClear });
     next.story[s.story.chapter] = s.story.fight + 1;

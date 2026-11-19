@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 480">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0" stop-color="#3b2a5c"/>
+      <stop offset="1" stop-color="#0b0912"/>
+    </radialGradient>
+    <linearGradient id="mask" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9d4e6"/>
+      <stop offset="1" stop-color="#8a8399"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="480" fill="url(#bg)"/>
+  <!-- A hood -->
+  <path d="M60 480 C60 300 90 120 180 96 C270 120 300 300 300 480 Z" fill="#14111c"/>
+  <!-- The mask: smooth, eyeless but for two slits, split by a hooked blade's cut -->
+  <path d="M112 170 C112 120 148 104 180 104 C212 104 248 120 248 170 L246 250 C240 312 208 344 180 352 C152 344 120 312 114 250 Z" fill="url(#mask)"/>
+  <path d="M138 214 L170 222 L170 230 L136 224 Z M222 214 L190 222 L190 230 L224 224 Z" fill="#0b0912"/>
+  <path d="M196 108 L176 196 L192 206 L168 352" fill="none" stroke="#9b6bff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- The hooked blade -->
+  <path d="M286 300 C330 290 336 240 304 226 C324 250 312 276 280 280 L232 420 L220 414 Z" fill="#bfc3cc" opacity="0.85"/>
+</svg>
