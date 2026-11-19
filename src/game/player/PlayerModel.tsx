@@ -165,6 +165,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // Combat strikes. Retargeting reads the rest pose, so do it before the
     // probe below poses the model.
     const retarget = createWindowRetargeter(scene);
+    // A style's own stance often comes from another rig (Lian's Tai Chi form). Copied bone for
+    // bone, as the shared body clips are, its rotations twist this skeleton (they hung her upside
+    // down); retargeted like a strike, it fits whoever plays it.
+    if (kit.stance) {
+      const g = fbx[CLIP_NAMES.indexOf("fightIdle")];
+      const d = g?.animations[0]?.duration ?? 0;
+      if (g && d > 0) clips.fightIdle = retarget(g, "fightIdle", 0, d, { mode: "clamp", standingY: standingHipsY });
+    }
     for (const m of moves) {
       const anim = m.anim!;
       clips[m.id] = retarget(
