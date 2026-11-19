@@ -59,11 +59,12 @@ const HEAVY_BACK = [
   m("zhara_hb_sweep", "Ash Sweep", 11, 2.4, 1.2, 280, 300, SWEEP, RF(0.6), { step: -0.4, ignite: 2000 }),
   m("zhara_hb_rising", "Rising Sun", 15, 2.5, 1.1, 340, 380, CRESCENT, RF(0.65), { step: 2.4, cooldown: 900, fx: "pillar", lift: 9 }),
 ];
-// Sideways (Cape Wrap): a turning heel round them, the cape flung round them
-// and pulled tight, dragging them in, and a sweep onto burning ground.
+// Sideways (Cape Wrap): a turning heel round them, then the cape's fire spun
+// out into a long whip that cracks across in front and drags whoever it
+// catches in, and a sweep onto burning ground.
 const HEAVY_SIDE = [
   m("zhara_hs_heel", "Circling Heel", 11, 2.5, 1.1, 340, 300, SPIN_KICK, RF(0.55), { step: 0, side: 2, evade: 200 }),
-  m("zhara_hs_wrap", "Cape Wrap", 9, 2.8, 1.3, 300, 300, CAPE_SPIN, BOTH(0.6), { step: 0, side: 1.2, deflect: 400, pull: 6 }),
+  m("zhara_hs_wrap", "Whip of the Sun", 10, 2.8, 1.3, 300, 300, CAPE_SPIN, BOTH(0.6), { step: 0, side: 1.2, deflect: 400, pull: 7, fx: "whip", ignite: 1800 }),
   m("zhara_hs_floor", "Floor of Embers", 13, 2.4, 1.2, 300, 360, SWEEP, RF(0.6), { step: 0.4, cooldown: 800, ignite: 3000, floors: true }),
 ];
 

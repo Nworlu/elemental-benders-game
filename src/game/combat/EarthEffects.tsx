@@ -27,7 +27,7 @@ function makeStoneGeometries() {
 }
 
 /** Stones rise out of the ground, hold, then sink back in. */
-function updateStones(meshes: (THREE.Mesh | null)[], geoms: THREE.BufferGeometry[], now: number) {
+function updateStones(meshes: (THREE.Mesh | null)[], geoms: THREE.BufferGeometry[], now: number, mats: { stone: THREE.Material[]; ice: THREE.Material; molten: THREE.Material }) {
   for (let i = 0; i < STONE_COUNT; i++) {
     const m = meshes[i];
     const s = stones[i];
@@ -45,6 +45,9 @@ function updateStones(meshes: (THREE.Mesh | null)[], geoms: THREE.BufferGeometry
     const shown = out * (1 - sink);
     m.visible = true;
     if (m.geometry !== geoms[s.kind]) m.geometry = geoms[s.kind];
+    // Ice (a water bender's spikes) or molten rock (lava) instead of plain stone.
+    const mat = s.ice ? mats.ice : s.molten ? mats.molten : mats.stone[i % mats.stone.length];
+    if (m.material !== mat) m.material = mat;
     m.position.set(s.x, s.y - s.h * (1 - shown), s.z);
     m.rotation.set(s.tilt, s.yaw, 0);
     m.scale.set(s.r, s.h, s.r);
@@ -89,12 +92,14 @@ export function EarthEffects() {
   const rockRefs = useRef<(THREE.Mesh | null)[]>([]);
   const surfRefs = useRef<(THREE.Mesh | null)[]>([]);
 
-  const { geoms, stoneMats, rockGeom, rockMat } = useMemo(() => {
+  const { geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat } = useMemo(() => {
     const geoms = makeStoneGeometries();
     const stoneMats = STONE_TONES.map((c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.95, metalness: 0 }));
     const rockGeom = new THREE.DodecahedronGeometry(1, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: "#76654f", flatShading: true, roughness: 0.95 });
-    return { geoms, stoneMats, rockGeom, rockMat };
+    const iceMat = new THREE.MeshStandardMaterial({ color: "#bfe9ff", emissive: "#2a6f9a", emissiveIntensity: 0.35, flatShading: true, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
+    const moltenMat = new THREE.MeshStandardMaterial({ color: "#2b1a14", emissive: "#ff4a10", emissiveIntensity: 1.1, flatShading: true, roughness: 0.8 });
+    return { geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat };
   }, []);
 
   useEffect(
@@ -103,13 +108,15 @@ export function EarthEffects() {
       stoneMats.forEach((m) => m.dispose());
       rockGeom.dispose();
       rockMat.dispose();
+      iceMat.dispose();
+      moltenMat.dispose();
     },
-    [geoms, stoneMats, rockGeom, rockMat],
+    [geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat],
   );
 
   useFrame((_, delta) => {
     const now = performance.now();
-    updateStones(stoneRefs.current, geoms, now);
+    updateStones(stoneRefs.current, geoms, now, { stone: stoneMats, ice: iceMat, molten: moltenMat });
     updateRocks(rockRefs.current, now, Math.min(delta, 0.05));
     const fighters = allFighters();
     for (let i = 0; i < 2; i++) {

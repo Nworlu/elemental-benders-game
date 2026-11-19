@@ -21,17 +21,26 @@ export type ProjectileFx = {
   elem: number;
   /** Which fighter threw it: only that fighter's combat system moves it, and it never hits its owner. */
   owner: string;
+  /** A dragon of fire: a great serpent of flame that weaves as it flies and throws whoever it bites. */
+  dragon: boolean;
+  /** A blade of wind: a thin crescent of air that cuts and carries whoever it strikes. */
+  blade: boolean;
+  /** What it does to whoever it hits: driven away (m/s), thrown up (m/s), floored. */
+  push: number;
+  lift: number;
+  floors: boolean;
 };
 
 export const PROJECTILE_COUNT = 16;
 export const projectiles: ProjectileFx[] = Array.from({ length: PROJECTILE_COUNT }, () => ({
   alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, bornAt: 0, radius: 0.35, lifetimeMs: 1500, damage: 0, homing: false, ice: false, freezeMs: 0, snake: false, rock: false, elem: 0, owner: "",
+  dragon: false, blade: false, push: 0, lift: 0, floors: false,
 }));
 
 export function spawnProjectile(
   now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number,
   speed: number, radius: number, lifetimeMs: number, damage: number, homing = false,
-  opts: { ice?: boolean; freezeMs?: number; snake?: boolean; owner?: string } = {},
+  opts: { ice?: boolean; freezeMs?: number; snake?: boolean; owner?: string; dragon?: boolean; blade?: boolean; push?: number; lift?: number; floors?: boolean } = {},
 ): void {
   const p = projectiles.find((q) => !q.alive);
   if (!p) return;
@@ -42,6 +51,8 @@ export function spawnProjectile(
   p.rock = earthLook;
   p.elem = lookElem();
   p.owner = opts.owner ?? fxOwner;
+  p.dragon = opts.dragon ?? false; p.blade = opts.blade ?? false;
+  p.push = opts.push ?? 0; p.lift = opts.lift ?? 0; p.floors = opts.floors ?? false;
 }
 
 // --- particles ------------------------------------------------------------
@@ -85,6 +96,20 @@ export function lookElem(): number {
 
 /** Which fighter is making effects right now (projectiles and waves remember it). */
 let fxOwner = "";
+
+/**
+ * Draw what follows in another element's look (an earth bender's lava burns
+ * as fire; a fire bender's lightning throws white sparks). Returns the look
+ * it replaced, to hand back to `restoreLook` when done.
+ */
+export function borrowLook(element: "fire" | "water" | "earth" | "air"): number {
+  const was = lookElem();
+  waterLook = element === "water"; earthLook = element === "earth"; airLook = element === "air";
+  return was;
+}
+export function restoreLook(was: number): void {
+  waterLook = was === 1; earthLook = was === 2; airLook = was === 3;
+}
 
 /**
  * Called when a fighter's frame begins: effects spawned from now on take its
@@ -422,17 +447,20 @@ export const STONE_SINK_MS = 320;
 export type Stone = {
   alive: boolean; kind: StoneKind; x: number; y: number; z: number;
   h: number; r: number; tilt: number; yaw: number; bornAt: number; ms: number;
+  /** Ice, not stone (a water bender's spikes), or molten rock (lava). */
+  ice: boolean; molten: boolean;
 };
 export const stones: Stone[] = Array.from({ length: STONE_COUNT }, () => ({
-  alive: false, kind: 0 as StoneKind, x: 0, y: 0, z: 0, h: 1, r: 0.5, tilt: 0, yaw: 0, bornAt: 0, ms: 1000,
+  alive: false, kind: 0 as StoneKind, x: 0, y: 0, z: 0, h: 1, r: 0.5, tilt: 0, yaw: 0, bornAt: 0, ms: 1000, ice: false, molten: false,
 }));
 let nextStone = 0;
 /** A stone rising from the ground at (x, groundY, z): `h` tall, `r` wide, held for `ms`. */
-export function spawnStone(now: number, kind: StoneKind, x: number, groundY: number, z: number, h: number, r: number, ms: number, tilt = 0): void {
+export function spawnStone(now: number, kind: StoneKind, x: number, groundY: number, z: number, h: number, r: number, ms: number, tilt = 0, look: "stone" | "ice" | "molten" = "stone"): void {
   const s = stones[nextStone++ % STONE_COUNT];
   s.alive = true; s.kind = kind; s.x = x; s.y = groundY; s.z = z; s.h = h; s.r = r; s.ms = ms;
   s.tilt = tilt; s.yaw = Math.random() * Math.PI * 2; s.bornAt = now;
-  dust(now, x, groundY + 0.1, z, 6 + Math.round(r * 6), r + 0.4);
+  s.ice = look === "ice"; s.molten = look === "molten";
+  if (look === "stone") dust(now, x, groundY + 0.1, z, 6 + Math.round(r * 6), r + 0.4);
 }
 
 /** A ring of dust thrown out along the ground, and a few pebbles. */
@@ -538,6 +566,7 @@ export function clearEffects(): void {
   for (const x of tornadoes) x.alive = false;
   for (const x of iceWalls) x.alive = false;
   for (const x of burning) x.alive = false;
+  for (const x of techniques) { x.alive = false; x.victim = null; }
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */
@@ -592,4 +621,112 @@ export function gustFx(now: number, x: number, y: number, z: number, dx: number,
     const sp = rand(reach * 1.6, reach * 2.6);
     spawnFlame(now, x + vx * 0.3, y + rand(-0.4, 0.4), z + vz * 0.3, vx * sp, rand(-0.6, 0.8), vz * sp, rand(0.3, 0.55), rand(220, 360), 0);
   }
+}
+
+// --- techniques -----------------------------------------------------------
+//
+// The bending that is more than a blow: a bolt of lightning, a whip of fire or
+// water, the tentacles of an octopus form, ground split into lava, a sphere of
+// wind. Each is owned by the fighter who made it; that fighter's combat system
+// decides what it hits (CombatSystem), and TechniqueEffects draws it.
+
+export type TechKind = "bolt" | "whip" | "tentacles" | "lava" | "sphere";
+export const TECH_COUNT = 10;
+export type Technique = {
+  alive: boolean; kind: TechKind; owner: string; bornAt: number; ms: number;
+  /** 0 fire, 1 water, 2 earth, 3 air: how it is drawn. */
+  elem: number;
+  /** Where it starts (a hand, a spot on the ground) and where it goes (the far end of a bolt; the way a whip or sphere travels). */
+  x: number; y: number; z: number;
+  tx: number; ty: number; tz: number;
+  dx: number; dz: number;
+  /** Reach (whip length, tentacle reach, pool or sphere radius). */
+  reach: number;
+  damage: number;
+  /** Whoever it holds (a sphere's catch), the ids it has already struck, and when it last struck. */
+  victim: string | null; struck: string[]; lastTick: number; phase: number;
+  /** For the whip: which way it sweeps (1 left to right, -1 right to left); pull (m/s), ignite (ms). */
+  sweep: number; pull: number; ignite: number;
+  seed: number;
+};
+export const techniques: Technique[] = Array.from({ length: TECH_COUNT }, () => ({
+  alive: false, kind: "bolt" as TechKind, owner: "", bornAt: 0, ms: 0, elem: 0,
+  x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, dx: 0, dz: 1, reach: 1, damage: 0,
+  victim: null, struck: [], lastTick: 0, phase: 0, sweep: 1, pull: 0, ignite: 0, seed: 0,
+}));
+let nextTech = 0;
+export function spawnTechnique(now: number, kind: TechKind, o: Partial<Omit<Technique, "alive" | "kind" | "owner" | "bornAt" | "struck">> & { ms: number }): Technique {
+  // (never reuse one still running if a free one is left)
+  let t = techniques.find((q) => !q.alive);
+  if (!t) t = techniques[nextTech++ % TECH_COUNT];
+  Object.assign(t, {
+    x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, dx: 0, dz: 1, reach: 1, damage: 0, phase: 0, sweep: 1, pull: 0, ignite: 0, victim: null,
+    elem: lookElem(), seed: Math.random(), lastTick: now,
+  }, o);
+  t.alive = true; t.kind = kind; t.owner = fxOwner; t.bornAt = now; t.struck = [];
+  return t;
+}
+
+/** Where a whip's tip is, as a share of its reach and the angle off its aim, at this point of its lash (0..1). */
+export function whipAngle(t: Technique, k: number): number {
+  // It cracks out ahead first, then sweeps across: from 70 degrees one side to 70 the other.
+  const s = Math.min(1, Math.max(0, (k - 0.18) / 0.62));
+  const e = s * s * (3 - 2 * s);
+  return t.sweep * (-1.22 + 2.44 * e);
+}
+/** How far out the whip reaches at this point of its lash (it snaps out, then holds, then drops). */
+export function whipExtent(k: number): number {
+  return k < 0.18 ? Math.pow(k / 0.18, 0.6) : k > 0.86 ? Math.max(0, 1 - (k - 0.86) / 0.14) : 1;
+}
+
+/** A tentacle of an octopus form: its reach out from her at this moment (it lashes out, then coils back). */
+export const TENTACLES = 8;
+export const TENTACLE_LASH_MS = 300;
+export function tentacleReach(t: Technique, i: number, now: number): number {
+  const age = now - t.bornAt;
+  const grow = Math.min(1, age / 260);
+  const fade = Math.min(1, Math.max(0, (t.ms - age) / 260));
+  // Every lash, half of them strike out and the other half coil: they take turns.
+  const ph = ((age / TENTACLE_LASH_MS) + (i % 2) * 0.5) % 1;
+  const lash = Math.sin(ph * Math.PI);
+  return grow * fade * (0.45 + 0.55 * lash * lash);
+}
+
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * A point along a whip (s: 0 at the hand, 1 at the tip). The handle leads and
+ * the length trails behind it, so the whip curves as it sweeps; a ripple runs
+ * down it, and it droops toward the tip.
+ */
+export function whipPoint(t: Technique, s: number, now: number, out: P3): P3 {
+  const age = now - t.bornAt;
+  const k = Math.min(1, age / t.ms);
+  const ang = whipAngle(t, k + 0.12 * (1 - s)) + Math.sin(s * Math.PI * 3 - age * 0.03) * 0.12 * s;
+  const r = s * t.reach * whipExtent(k);
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const dx = t.dx * c - t.dz * sn, dz = t.dx * sn + t.dz * c;
+  out.x = t.x + dx * r;
+  out.z = t.z + dz * r;
+  out.y = t.y - 0.45 * s + Math.sin(s * Math.PI) * 0.35;
+  return out;
+}
+
+/** A point along one tentacle of an octopus form (s: 0 at her back, 1 at the tip): it rises, arcs over and curls. */
+export function tentaclePoint(t: Technique, i: number, s: number, now: number, out: P3): P3 {
+  const age = now - t.bornAt;
+  const base = (i / TENTACLES) * Math.PI * 2 + age * 0.0007;
+  const reach = tentacleReach(t, i, now) * t.reach;
+  const ang = base + Math.sin(s * 3.2 - age * 0.009 + i * 1.3) * 0.55 * s;
+  const r = 0.3 + s * reach;
+  out.x = t.x + Math.cos(ang) * r;
+  out.z = t.z + Math.sin(ang) * r;
+  out.y = t.y + 1.05 + Math.sin(s * Math.PI * 0.9) * (0.7 + 0.45 * (i % 3)) - s * s * 0.7 + Math.sin(age * 0.006 + i) * 0.2 * s;
+  return out;
+}
+
+/** How a dragon of fire weaves as it flies (ms since it was let go): across its path (m), and up and down. */
+export function dragonWeave(ageMs: number): { side: number; up: number } {
+  const grow = Math.min(1, ageMs / 250);
+  return { side: Math.sin(ageMs * 0.011) * 0.6 * grow, up: Math.sin(ageMs * 0.0075 + 1) * 0.28 * grow };
 }

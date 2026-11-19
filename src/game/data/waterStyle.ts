@@ -233,16 +233,17 @@ const flurryStep = (id: string, windupMs: number, anim: AnimCut, limb: Limb, dam
   cooldownMs: 0, windupMs, activeMs: 70, recoveryMs: 90, anim, limb, blendMs: BLEND,
 });
 
-// Frozen Tide (R): she dives in on a slide of ice, unloads a rapid punch combo
-// and a spinning kick, then raises both hands: the water crashes in around her
-// and freezes into a ring of ice spikes, freezing everything it reaches.
+// Octopus Form (R): she dives in on a slide of ice, unloads a rapid punch combo
+// and a spinning kick, then raises both hands: the water rises round her into
+// eight arms that lash out again and again, turning blows aside, and all strike
+// at once to end it, freezing whatever they land on.
 const TSUNAMI_FLURRY: readonly MeleeAbility[] = [
   flurryStep("tsunami_1", 120, cut(FPUNCH, 0.55, 0.7, 0.8), left(0.5)),
   flurryStep("tsunami_2", 120, cut(FPUNCH, 0.74, 0.87, 1.0), right(0.5)),
   flurryStep("tsunami_3", 120, cut(FPUNCH, 1.04, 1.17, 1.28), left(0.5)),
   flurryStep("tsunami_4", 130, cut(FPUNCH, 1.22, 1.37, 1.55), right(0.55), 12),
   flurryStep("tsunami_5", 300, SPIN_KICK, rfoot(0.6), 12),
-  { ...flurryStep("tsunami_finisher", 480, cut(F2H03, 0.3, 1.0, 1.6), both(0.8), 14), range: 3, radius: 1.4, activeMs: 130, recoveryMs: 520, fx: "explosion" },
+  { ...flurryStep("tsunami_finisher", 480, cut(F2H03, 0.3, 1.0, 1.6), both(0.8), 24), name: "Octopus Form", range: 3, radius: 1.4, activeMs: 130, recoveryMs: 520, fx: "tentacles" },
 ];
 
 /** Water: Tai Chi. Flowing circles, open palms, pushes and a great wave. */

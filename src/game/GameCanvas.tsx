@@ -10,7 +10,7 @@ import type { ArenaId } from "./world/arenas";
 import { CharacterSelect } from "@/components/ui/CharacterSelect";
 import { OnlineLobby } from "@/components/ui/OnlineLobby";
 import { getNet } from "./net/net";
-import { iceWalls, particles, projectiles, spawnIceWall } from "./combat/effectsState";
+import { iceWalls, particles, projectiles, spawnIceWall, spawnTechnique, techniques } from "./combat/effectsState";
 import { CombatHud } from "@/components/ui/CombatHud";
 import { MatchHud } from "@/components/ui/MatchHud";
 import { PauseOverlay } from "@/components/ui/PauseOverlay";
@@ -70,7 +70,7 @@ export default function GameCanvas() {
       w.__net = { get: getNet };
       w.__projectiles = projectiles;
       w.__particles = particles;
-      w.__fx = { spawnIceWall, iceWalls };
+      w.__fx = { spawnIceWall, iceWalls, techniques, spawnTechnique };
       w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
       w.__progress = { get: getProgress, actions: progressActions };
       void import("./audio/audio").then((a) => { w.__audio = { get: a.audio, volumes: a.getVolumes }; });

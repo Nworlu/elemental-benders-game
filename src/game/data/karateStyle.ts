@@ -173,7 +173,9 @@ export const KENZO_AIR: readonly MeleeAbility[] = [
 export const KENZO_SHOTS: readonly ProjectileAbility[] = [
   shot("kenzo_ember_jab", "Ember Jab", 6, 30, 0.28, 200, 160, JAB, L(0.4)),
   shot("kenzo_ember_cross", "Ember Cross", 7, 30, 0.3, 210, 160, CROSS, R(0.4)),
-  shot("kenzo_fireball", "Seiken Fireball", 20, 22, 0.65, 330, 420, REVERSE, L(0.55), { homing: true, cooldown: 1000, life: 1400 }),
+  // The last point: a full reverse punch that lets loose a dragon of fire, weaving
+  // after its target, that bites and throws it up.
+  { ...shot("kenzo_fireball", "Fire Dragon", 20, 16, 0.65, 330, 420, REVERSE, L(0.55), { homing: true, cooldown: 1000, life: 1900 }), dragon: true, lift: 8 },
 ];
 
 /** Dragon Line (E): a lunging reverse punch that covers ground in a blink and breaks the guard, fire rising where it lands. */

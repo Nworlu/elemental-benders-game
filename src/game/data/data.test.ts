@@ -214,6 +214,36 @@ describe("heavy strings", () => {
   });
 });
 
+describe("signature bending", () => {
+  const finisher = (id: string) => STYLES[id].slots.ultimate?.flurry.at(-1);
+  it("no two styles end their ultimate in the same thing, besides fire's rings (each has its own)", () => {
+    const seen = new Map<string, string>();
+    for (const style of Object.values(STYLES)) {
+      const fx = finisher(style.id)?.fx;
+      if (!fx || fx === "firering") continue;
+      expect(seen.get(fx), `${style.id} ends in ${fx}, as ${seen.get(fx)} does`).toBeUndefined();
+      seen.set(fx, style.id);
+    }
+  });
+  it("gives the water, earth and air ultimates their own techniques", () => {
+    expect(finisher("tai-chi")?.fx).toBe("tentacles");
+    expect(finisher(ELEMENT_DEFAULT_STYLE.earth as string)?.fx).toBe("lava");
+    expect(finisher(ELEMENT_DEFAULT_STYLE.air as string)?.fx).toBe("sphere");
+  });
+  it("each technique belongs to an element that can bend it", () => {
+    const allowed: Record<string, readonly string[]> = {
+      lightning: ["fire"], whip: ["fire", "water"], tentacles: ["water"], icespikes: ["water"], lava: ["earth"], sphere: ["air"],
+    };
+    for (const style of Object.values(STYLES)) {
+      const moves = Object.values(style.slots).flatMap((v) => (Array.isArray(v) ? v : v && "flurry" in v ? v.flurry : v ? [v] : []));
+      for (const m of moves as MeleeAbility[]) {
+        const ok = m.fx ? allowed[m.fx] : undefined;
+        if (ok) expect(ok, `${m.id} (${m.fx}) in ${style.id}`).toContain(m.element);
+      }
+    }
+  });
+});
+
 describe("combo names", () => {
   it("every style names each of its combos, its dive slam and its shots, with no name used twice", () => {
     for (const style of Object.values(STYLES)) {
