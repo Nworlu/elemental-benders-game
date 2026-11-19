@@ -130,6 +130,8 @@ export const muayThai: StyleDef = {
   stance: "/animations/rin/boxing-idle.fbx",
   clips: ACROBAT_CLIPS,
   comboNames: { light: "Eight Limbs", heavy: "Burning Clinch", forward: "Flying Fire", back: "Fire Line", side: "Ring of Fire", sideLeft: "Wildfire Path", air: "Falling Knee", slam: "Meteor Knee", shot: "Ember Snap" },
+  // How it feels: relentless and hard, always coming forward.
+  feel: { pace: 1.12, weight: 1.15, move: 1.08, jump: 1 },
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,

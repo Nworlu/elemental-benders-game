@@ -187,6 +187,8 @@ export const karate: StyleDef = {
   stance: K("fight-idle"),
   // What each combo is called in the move list.
   comboNames: { light: "Kihon", heavy: "Kime", forward: "Advancing Line", back: "Giving Ground", side: "Turning Line", sideLeft: "Open Gate", air: "Flying Line", slam: "Falling Kick", shot: "Ember Points" },
+  // How it feels: exact: each strike lands with a crunch.
+  feel: { pace: 1, weight: 1.35, move: 1, jump: 1 },
   slots: {
     light: KENZO_LIGHT,
     heavy: KENZO_HEAVY,

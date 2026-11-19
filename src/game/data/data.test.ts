@@ -270,3 +270,21 @@ describe("held bending (X)", () => {
     expect(resolveKit(CHARACTERS.kael, STYLES).slots.bend?.channel?.power).toBe("flameStream");
   });
 });
+
+describe("how a style feels", () => {
+  it("gives every style its own feel, and its pace sets the kit's timing", () => {
+    const seen = new Set<string>();
+    for (const style of Object.values(STYLES)) {
+      expect(style.feel, style.id).toBeDefined();
+      seen.add(JSON.stringify(style.feel));
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(Object.keys(STYLES).length - 1); // (no two alike, Kael is the standard)
+    const mei = buildKit(JSON.parse(readFileSync(path.join(publicDir, "characters/mei.json"), "utf8")));
+    const toren = buildKit(JSON.parse(readFileSync(path.join(publicDir, "characters/toren.json"), "utf8")));
+    if (!mei.ok || !toren.ok) throw new Error("kits");
+    const meiFirst = mei.kit.slots.light![0], meiRaw = STYLES["wing-chun"].slots.light![0];
+    expect(meiFirst.windupMs).toBeLessThan(meiRaw.windupMs); // Mei's pace: quicker than written
+    expect(toren.kit.slots.light![0].windupMs).toBeGreaterThan(STYLES["hung-gar"].slots.light![0].windupMs); // Toren's: slower
+    expect(toren.kit.feel.weight).toBeGreaterThan(mei.kit.feel.weight);
+  });
+});

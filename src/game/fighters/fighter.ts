@@ -280,7 +280,10 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   // Hit pause: both hold still a moment, longer the harder the blow (the striker only for a strike it is
   // still throwing; a shot or a wave lands while its thrower does something else).
   const knockedDown = f.combat.knockedDownAt === now;
-  const stop = knockedDown ? HITSTOP.knockdown : special ? HITSTOP.special : heavy ? HITSTOP.heavy : HITSTOP.light;
+  // The attacker's weight (its style's feel): a heavy style's blows hold longer and throw further.
+  const weight = by?.kit.feel?.weight ?? 1;
+  if (weight !== 1 && f.combat.knockUntil > now) f.combat.knockSpeed *= weight;
+  const stop = (knockedDown ? HITSTOP.knockdown : special ? HITSTOP.special : heavy ? HITSTOP.heavy : HITSTOP.light) * Math.sqrt(weight);
   holdForHitstop(f.combat, now, stop, true);
   if (by && info.melee) holdForHitstop(by.combat, now, stop, false);
   // The camera answers a big blow the player gives or takes.

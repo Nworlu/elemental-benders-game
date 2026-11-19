@@ -64,6 +64,14 @@ export type Slots = {
  * Space, hovers upright, flies where the camera looks, and double-tapping Space
  * lets go.
  */
+/**
+ * How a style feels to fight with, beyond its moves: how quickly its strikes
+ * come (pace: 1.3 a flurry, 0.85 heavy and deliberate), how hard they land
+ * (weight: the hit pause and the knockback they cause), how fast it moves and
+ * how high it jumps. 1 is the standard for each.
+ */
+export type Feel = { pace?: number; weight?: number; move?: number; jump?: number };
+
 export type Traits = { flight?: boolean; doubleJump?: boolean; glide?: boolean; flightSeconds?: number; levitate?: boolean };
 
 export type StyleDef = {
@@ -83,6 +91,8 @@ export type StyleDef = {
   clips?: StyleClips;
   /** What each combo is called in the move list (the moves inside keep their own names). */
   comboNames?: ComboNames;
+  /** How it feels to fight with (see Feel). */
+  feel?: Feel;
 };
 
 /** A name for each combo, and for the dive slam (the air combo's finisher on right click). */
@@ -129,6 +139,8 @@ export type Kit = {
   model?: string;
   /** The fighting stance clip, if the style has its own. */
   stance?: string;
+  /** How it feels to fight with: pace, weight, movement and jump (1 each as standard). */
+  feel: Required<Feel>;
   /** Footwork while locked on to an opponent, if the style has its own. */
   footwork?: Footwork;
   /** The style's own body clips, if any. */
@@ -232,7 +244,10 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
   if (slots.ultimate && character.ultimateOverrides) slots = { ...slots, ultimate: { ...slots.ultimate, ...character.ultimateOverrides } };
 
   const patches = character.moveOverrides ?? {};
-  slots = mapSlots(slots, (a) => tweak(patches[a.id] ? ({ ...a, ...patches[a.id] } as Ability) : a, character.tweaks));
+  // The style's pace quickens (or slows) every move, on top of the character's own speed.
+  const feel: Required<Feel> = { pace: 1, weight: 1, move: 1, jump: 1, ...style.feel };
+  const tweaks = feel.pace !== 1 ? { ...character.tweaks, speed: (character.tweaks?.speed ?? 1) * feel.pace } : character.tweaks;
+  slots = mapSlots(slots, (a) => tweak(patches[a.id] ? ({ ...a, ...patches[a.id] } as Ability) : a, tweaks));
   if (slots.ultimate && character.tweaks) {
     const t = character.tweaks;
     slots = { ...slots, ultimate: { ...slots.ultimate!, explosionDamage: slots.ultimate!.explosionDamage * (t.damage ?? 1) } };
@@ -251,6 +266,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     traits: { ...style.traits, ...character.traits },
     model: character.model,
     stance: style.stance,
+    feel,
     footwork: style.footwork,
     clips: style.clips,
     comboNames: { ...style.comboNames, ...character.comboNames },

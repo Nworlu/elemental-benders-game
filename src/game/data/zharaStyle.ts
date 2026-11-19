@@ -7,7 +7,7 @@
 // her shoulders: scripts/assets/retie_cape.py), with capoeira's shared cuts.
 
 import type { StyleDef } from "../core/kit";
-import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
+import { ACROBAT_CLIPS, CAPOEIRA, GINGA_FOOTWORK } from "./moveLibrary";
 import { BOTH, cutOf, FEET, L, LF, R, RF, styleMoves } from "./styleKit";
 
 const cut = cutOf("zhara");
@@ -114,7 +114,11 @@ export const kalaripayattu: StyleDef = {
   element: "fire",
   summary: "The fire dancer: leaping, spinning kicks that change height all the time, a cape spin that turns blows aside and sends shots back, and rings and veils of flame left where she lands.",
   clips: ACROBAT_CLIPS,
+  // She never stands still: the swaying dance steps of the ginga, facing her opponent.
+  footwork: GINGA_FOOTWORK,
   comboNames: { light: "Fire Dance", heavy: "Wings of Flame", forward: "Phoenix Leap", back: "Fire Veil", side: "Ring of the Sun", sideLeft: "Burning Butterfly", air: "Falling Star", slam: "Comet Fall", shot: "Cape Fire" },
+  // How it feels: a leaping dancer: high jumps, wide sweeping kicks.
+  feel: { pace: 0.95, weight: 1, move: 1.1, jump: 1.22 },
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,

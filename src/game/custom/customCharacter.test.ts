@@ -30,7 +30,8 @@ describe("a custom fighter", () => {
     expect(pointsLeft(c.stats)).toBe(0);
     const kit = kitOf(c);
     expect(kit.model).toBe(BODIES["lean-m"].model);
-    expect(kit.slots.air).toEqual(air.slots.air); // the air combo and the specials stay the element's
+    // the air combo and the specials stay the element's (timed to its style's pace)
+    expect(kit.slots.air!.map((m) => m.id)).toEqual(air.slots.air!.map((m) => m.id));
   });
 
   it("gets the same style every time from its id, and another one on a reroll", () => {

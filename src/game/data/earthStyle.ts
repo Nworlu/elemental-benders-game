@@ -200,6 +200,8 @@ export const hungGar: StyleDef = {
   summary: "Low, rooted and heavy. Tiger claws and bridge hands, stomps that shake the ground, and stone torn from the earth: pillars, spikes and boulders.",
   // What each combo is called in the move list.
   comboNames: { light: "Iron Fist", heavy: "Mountain Breaker", forward: "Landslide", back: "Rooted Retreat", side: "Shifting Stone", sideLeft: "Fault Line", air: "Meteor Fist", slam: "Meteor Slam", shot: "Stone Volley" },
+  // How it feels: slow, rooted and crushing: every blow holds and throws.
+  feel: { pace: 0.82, weight: 1.5, move: 0.86, jump: 0.88 },
   slots: {
     light: EARTH_LIGHT,
     heavy: EARTH_HEAVY,

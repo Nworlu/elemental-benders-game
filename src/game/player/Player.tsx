@@ -93,7 +93,8 @@ export function Player({ fighterId }: { fighterId: string }) {
     );
     const moving = _dir.lengthSq() > 0;
     if (moving) _dir.normalize();
-    const speed = sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+    // (how fast this style moves: a heavy one slower, a light one quicker)
+    const speed = (sprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * (kit.feel?.move ?? 1);
 
     // A safety net: a fighter that has somehow ended up under the floor (it should never happen) is put
     // back on it, over its spawn's side of the arena, at once, instead of falling out of the world.
@@ -143,7 +144,7 @@ export function Player({ fighterId }: { fighterId: string }) {
       }
     }
     if (input.jumpQueued && grounded && vy < 0.5) {
-      vy = JUMP_SPEED;
+      vy = JUMP_SPEED * (kit.feel?.jump ?? 1);
     } else if (input.jumpQueued && !grounded && kit.traits.flight && combat.fuel > FLIGHT.minFuelToStart && m.airJumped) {
       combat.flightOn = true; // a press after the flip lights the jets (or lifts an air bender into flight)
     } else if (input.jumpQueued && !grounded && !m.airJumped && !combat.down) {
