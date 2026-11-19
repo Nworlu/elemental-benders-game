@@ -113,7 +113,8 @@ const SIDE_LEFT = [
   m("mei_slip_upper", "Slipping Uppercut", 9, 1.7, 0.8, 220, 240, UPPERCUT, R(0.45), { step: 0, side: 2.2 }),
   m("mei_side_compasso", "Turning Wheel", 11, 2.4, 1.1, 380, 320, COMPASSO, RF(0.6), { step: 0, side: 1.4 }),
   m("mei_ice_spray", "Ice Spray", 10, 2.0, 0.9, 200, 300, CHAIN_4, R(0.5), { step: 0, cooldown: 1200, launch: { speed: 30, radius: 0.24, lifetimeMs: 800, fan: 3, ice: true } }),
-  m("mei_spout", "Rising Spout", 8, 2.6, 1.25, 380, 360, RAISE, BOTH(0.55), { step: 0, cooldown: 2500, evade: 300, fx: "vortex" }),
+  // ...then the water at her feet driven out ahead along the ground, freezing into a path of ice spikes.
+  m("mei_frozen_path", "Frozen Path", 10, 2.6, 1.0, 300, 380, RAISE, BOTH(0.55), { step: 0, cooldown: 2500, evade: 200, freeze: 1100, fx: "icespikes" }),
 ];
 
 // In the air: two chain punches and a falling elbow.

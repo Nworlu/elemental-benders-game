@@ -40,6 +40,7 @@ describe("parry", () => {
     const shot = {
       alive: true, x: 0, y: 1, z: 1, vx: 0, vy: 0, vz: -20, bornAt: 0, radius: 0.3, lifetimeMs: 800,
       damage: 10, homing: false, ice: false, freezeMs: 0, snake: false, rock: false, elem: 0, owner: "a",
+      dragon: false, blade: false, push: 0, lift: 0, floors: false,
     };
     hitFighter(victim, 10, { x: 0, y: 0, z: -1 }, { shot });
     expect(shot.owner).toBe("v");

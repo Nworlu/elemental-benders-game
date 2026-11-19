@@ -29,7 +29,19 @@ type Base = {
   anim?: AnimCut;
   limb?: Limb;
   /** Extra effect when the move lands (a pillar of fire, a big explosion). */
-  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown" | "firewall" | "firering" | "entomb" | "stonewall" | "geyser" | "maelstrom";
+  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown" | "firewall" | "firering" | "entomb" | "stonewall" | "geyser" | "maelstrom"
+    /** Lightning: a bolt from the fingertips to whoever is in front, far and instant; it locks them up for a moment. */
+    | "lightning"
+    /** A whip of the element (fire, water) that cracks out and sweeps across in front, reaching far. */
+    | "whip"
+    /** Octopus form: tentacles of water burst out all round her and lash, again and again, then freeze. */
+    | "tentacles"
+    /** The ground under them splits and lava erupts: thrown up, and the pool burns for a while. */
+    | "lava"
+    /** A sphere of wind swallows them and carries them off, spinning, then bursts. */
+    | "sphere"
+    /** Spikes of ice race along the ground in a line, freezing whoever they reach. */
+    | "icespikes";
   /**
    * The clip is drawn moving one way; when the player moves the other way (this
    * strafe sign: 1 = right, -1 = left), a mirrored copy plays instead.
@@ -122,6 +134,14 @@ export type ProjectileAbility = Base & {
   ice?: boolean;
   /** A water snake: a long serpent of water that weaves toward its target. */
   snake?: boolean;
+  /** A dragon of fire: a great weaving serpent of flame that throws whoever it bites. */
+  dragon?: boolean;
+  /** A blade of wind: a thin crescent of air. */
+  blade?: boolean;
+  /** On whoever it hits: driven away (m/s), thrown up (m/s), floored. */
+  push?: number;
+  lift?: number;
+  floors?: boolean;
 };
 
 export type DashAbility = Base & {
@@ -155,8 +175,10 @@ export const TIGER_COMBO: readonly MeleeAbility[] = [
   { id: "fire_hook", name: "Hook", element: "fire", kind: "melee", damage: 7, range: 1.7, radius: 0.75, stepSpeed: 1.2, cooldownMs: 0, windupMs: 210, activeMs: 80, recoveryMs: 270 },
   { id: "fire_hook2", name: "Hook", element: "fire", kind: "melee", damage: 7, range: 1.7, radius: 0.75, stepSpeed: 1.2, cooldownMs: 0, windupMs: 170, activeMs: 80, recoveryMs: 270 },
   { id: "fire_haymaker", name: "Haymaker", element: "fire", kind: "melee", damage: 11, range: 1.9, radius: 0.85, stepSpeed: 1.6, cooldownMs: 0, windupMs: 230, activeMs: 80, recoveryMs: 300 },
-  // The finisher draws a big circle with both arms; when his hands join, the great flame is released.
-  { id: "fire_palm", name: "Great Circle", element: "fire", kind: "melee", damage: 20, range: 2.3, radius: 1.0, stepSpeed: 1, cooldownMs: 900, windupMs: 600, activeMs: 100, recoveryMs: 420, launch: { speed: 20, radius: 0.8, lifetimeMs: 1500, homing: true } },
+  // The finisher draws a big circle with both arms, gathering the fire's energy
+  // apart; when his hands join, it is let go as lightning from his fingertips:
+  // far, instant, and it locks whoever it strikes for a moment.
+  { id: "fire_palm", name: "Great Circle Lightning", element: "fire", kind: "melee", damage: 20, range: 2.3, radius: 1.0, stepSpeed: 1, cooldownMs: 900, windupMs: 600, activeMs: 100, recoveryMs: 420, fx: "lightning", push: 7 },
 ];
 
 /** A rising strike that throws a pillar of fire (special). */

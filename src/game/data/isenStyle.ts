@@ -100,7 +100,8 @@ const SIDE = [
   m("isen_side_pivot", "Pivot Round", 10, 2.2, 1.1, 320, 300, PIVOT, BOTH(0.55), { step: 0, side: 1.6, deflect: 500 }),
   m("isen_side_snap", "Snap Kick", 9, 2.2, 0.9, 260, 260, SNAP_KICK, LF(0.5), { step: 0, side: 1.8 }),
   m("isen_side_frost", "Frost Palm", 12, 2.2, 1.0, 280, 340, PALM, BOTH(0.55), { step: 0, side: 1, cooldown: 800, freeze: 1300 }),
-  m("isen_whirlpool", "Whirlpool", 8, 2.6, 1.25, 380, 360, RAISE, BOTH(0.55), { step: 0, cooldown: 2500, evade: 300, fx: "vortex" }),
+  // ...and the water drawn out into a long whip that cracks across and reels them in to him.
+  m("isen_water_lash", "Returning Lash", 11, 2.6, 1.1, 300, 340, TURN_ASIDE, BOTH(0.55), { step: 0, cooldown: 1800, evade: 250, pull: 9, fx: "whip" }),
 ];
 // Left: a slip the other way, a snap kick, a spinning crescent, and a ring of water at his waist.
 const SIDE_LEFT = [

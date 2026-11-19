@@ -42,7 +42,7 @@ const FRAG = /* glsl */ `
   }
 `;
 
-function windMaterial(spin: number): THREE.ShaderMaterial {
+export function windMaterial(spin: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uSpin: { value: spin } },
@@ -117,7 +117,7 @@ function updateOrbs(meshes: (THREE.Mesh | null)[], mat: THREE.ShaderMaterial, no
     const m = meshes[i];
     const pr = projectiles[i];
     if (!m) continue;
-    if (!pr || !pr.alive || pr.elem !== 3) { m.visible = false; continue; }
+    if (!pr || !pr.alive || pr.elem !== 3 || pr.blade) { m.visible = false; continue; }
     m.visible = true;
     m.position.set(pr.x, pr.y, pr.z);
     const grow = Math.min(1, (now - pr.bornAt) / 120);

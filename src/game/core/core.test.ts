@@ -156,11 +156,10 @@ describe("grounded movement during attacks", () => {
 });
 
 describe("the great circle finisher", () => {
-  it("releases a big homing flame after a long wind-up (the arms draw a circle)", () => {
+  it("lets go lightning after a long wind-up (the arms draw a circle)", () => {
     const a = TIGER_COMBO[TIGER_COMBO.length - 1];
-    expect(a.launch).toBeDefined();
-    expect(a.launch!.radius).toBeGreaterThan(0.6);
-    expect(a.launch!.homing).toBe(true);
+    expect(a.fx).toBe("lightning");
+    expect(a.launch).toBeUndefined(); // the bolt, not a thrown flame
     expect(a.windupMs).toBeGreaterThanOrEqual(500);
   });
   it("is the heaviest hit and slowest step of the tiger chain", () => {

@@ -252,12 +252,13 @@ export const hungGar: StyleDef = {
       rush,
       // Its own sequence (nothing here is in the other combos): surf in, a pillar
       // uppercut, a spinning roundhouse, a leaping smash into a quake, then he
-      // heaves both arms overhead and the ground answers with a ring of pillars.
+      // heaves both arms up and the ground under them splits: lava erupts and
+      // throws them, and the pool it leaves burns whoever stands in it.
       flurry: [
         { ...flurryStep("wrath_pillar", 220, UPPERCUT, L(0.6), 12), fx: "pillar" as const },
         flurryStep("wrath_roundhouse", 260, ROUNDHOUSE, LF(0.6), 12),
         { ...flurryStep("wrath_smash", 380, JUMP_SMASH_IN_PLACE, BOTH(0.7), 14), fx: "quake" as const },
-        { ...flurryStep("wrath_finisher", 480, THROW, BOTH(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "explosion" as const },
+        { ...flurryStep("wrath_finisher", 480, THROW, BOTH(0.85), 30), name: "Molten Core", range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "lava" as const },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },

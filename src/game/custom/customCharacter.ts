@@ -133,10 +133,10 @@ const ELEMENT_WORDS: Record<Element, { words: RegExp; own: string }> = {
 };
 /** The extra effects a move may keep in each element (others belong to their own element). */
 const OWN_FX: Record<Element, readonly string[]> = {
-  fire: ["pillar", "explosion", "firewall", "firering"],
-  earth: ["quake", "spikes", "pillar", "entomb", "stonewall"],
-  water: ["geyser"],
-  air: ["gust", "shockwave"],
+  fire: ["pillar", "explosion", "firewall", "firering", "lightning", "whip"],
+  earth: ["quake", "spikes", "pillar", "entomb", "stonewall", "lava"],
+  water: ["geyser", "whip", "icespikes"],
+  air: ["gust", "shockwave", "sphere"],
 };
 
 /**

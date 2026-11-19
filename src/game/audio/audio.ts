@@ -293,6 +293,43 @@ export function sfxUltimate(el: Element, at?: Where): void {
   out.connect(send).connect(b.reverb);
 }
 
+/**
+ * A technique let loose: lightning cracks and rolls, lava rumbles up out of
+ * the ground, a whip snaps, water surges into arms, a sphere of wind howls.
+ */
+export function sfxTechnique(kind: "bolt" | "whip" | "tentacles" | "lava" | "sphere", el: Element, at?: Where): void {
+  const b = bus;
+  if (!b) return;
+  const t = b.ctx.currentTime;
+  const out = placed(b, at, 1);
+  if (kind === "bolt") {
+    // The crack (a sharp tear of bright noise, stuttering), then thunder rolling low.
+    for (let i = 0; i < 5; i++) noise(b, out, t + i * 0.025 + Math.random() * 0.01, { type: "highpass", freq: 2500 + Math.random() * 2500, gain: 0.7 - i * 0.1, decay: 0.03 });
+    noise(b, out, t, { type: "bandpass", freq: 5200, to: 1800, q: 0.6, gain: 0.5, decay: 0.18 });
+    noise(b, out, t + 0.05, { type: "lowpass", freq: 400, to: 60, gain: 0.8, attack: 0.04, decay: 1.1 });
+    tone(b, out, t + 0.05, { freq: 55, to: 32, gain: 0.5, decay: 0.9 });
+  } else if (kind === "whip") {
+    noise(b, out, t, { type: "bandpass", freq: 600, to: 2800, q: 1.2, gain: 0.4, attack: 0.08, decay: 0.12 });
+    noise(b, out, t + 0.2, { type: "highpass", freq: 3500, gain: 0.8, decay: 0.035 }); // the snap at the tip
+    elementLayer(b, out, t + 0.05, el, 0.6);
+  } else if (kind === "tentacles") {
+    noise(b, out, t, { type: "bandpass", freq: 250, to: 1400, q: 0.9, gain: 0.6, attack: 0.15, decay: 0.5 });
+    elementLayer(b, out, t + 0.1, el, 1);
+    tone(b, out, t + 0.1, { freq: 160, to: 320, gain: 0.15, decay: 0.4 });
+  } else if (kind === "lava") {
+    noise(b, out, t, { type: "lowpass", freq: 300, to: 90, gain: 0.7, attack: 0.25, decay: 0.5 }); // the ground groaning
+    noise(b, out, t + 0.42, { type: "lowpass", freq: 1800, to: 150, gain: 1, decay: 0.7 }); // breaking through
+    tone(b, out, t + 0.42, { freq: 60, to: 28, gain: 0.9, decay: 0.9 });
+    for (let i = 0; i < 6; i++) noise(b, out, t + 0.5 + Math.random() * 0.6, { type: "bandpass", freq: 900 + Math.random() * 600, q: 3, gain: 0.25, decay: 0.05 }); // bubbling
+  } else {
+    noise(b, out, t, { type: "bandpass", freq: 400, to: 1600, q: 1.5, gain: 0.55, attack: 0.2, decay: 1.2 }); // a howl
+    tone(b, out, t, { type: "triangle", freq: 220, to: 330, gain: 0.08, attack: 0.2, decay: 1 });
+  }
+  const send = b.ctx.createGain();
+  send.gain.value = 0.35;
+  out.connect(send).connect(b.reverb);
+}
+
 /** Leaving the ground, and coming down on it. */
 export function sfxJump(at?: Where): void {
   const b = bus;

@@ -157,7 +157,8 @@ export const AIR_AIR: readonly MeleeAbility[] = [
 // Air blasts (Q): balls of air thrown from the palm, then a compressed gale from both.
 export const AIR_SHOTS: readonly ProjectileAbility[] = [
   shot("air_blast1", "Air Blast", 6, 30, 0.35, 220, 150, GUST, R(0.4)),
-  shot("air_blast2", "Air Blast", 7, 30, 0.35, 220, 150, GUST, R(0.4)),
+  // A blade of wind: a thin crescent of air, sliced off the edge of the hand, that carries whoever it cuts.
+  { ...shot("air_blade", "Wind Blade", 9, 34, 0.45, 240, 160, GUST, R(0.45)), blade: true, push: 7 },
   shot("air_gale", "Compressed Gale", 16, 24, 0.7, 420, 380, TWIN, BOTH(0.6), { homing: true, cooldown: 900, life: 1500 }),
 ];
 
@@ -222,14 +223,15 @@ export const baguazhang: StyleDef = {
       id: "eye_of_the_storm", name: "Eye of the Storm", maxCharge: 100, startCharge: 100, chargePerDamage: 1.6,
       rush,
       // She rides the wind in, then a storm of kicks: a snapping martelo, a
-      // spinning compasso, the armada, a kick off the floor, and the whirlwind
-      // that bursts outward as a great shockwave.
+      // spinning compasso, the armada, a kick off the floor, then the whirlwind
+      // closes into a sphere of wind round them and carries them off, spinning,
+      // until it bursts and throws them down.
       flurry: [
         flurryStep("storm_martelo", 200, MARTELO, LF(0.55), 9),
         flurryStep("storm_compasso", 260, MEIA_COMPASSO, RF(0.6), 11),
         flurryStep("storm_armada", 280, ARMADA, LF(0.6), 12),
         { ...flurryStep("storm_chao", 320, MARTELO_CHAO, RF(0.65), 13), fx: "shockwave" as const },
-        { ...flurryStep("storm_finisher", 460, WHIRL, BOTH(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "explosion" as const },
+        { ...flurryStep("storm_finisher", 460, WHIRL, BOTH(0.85), 24), name: "Eye of the Storm", range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "sphere" as const },
       ],
       rushMaxDistance: 10, rushMinDistance: 1.4, explosionRadius: 7, explosionDamage: 42,
     },

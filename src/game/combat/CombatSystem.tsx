@@ -20,6 +20,8 @@ import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from
 import { addShake, emitHit } from "./events";
 import { burning, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
 import type { Geyser } from "./effectsState";
+import { borrowLook, dragonWeave, restoreLook, spawnTechnique, techniques, TENTACLES, TENTACLE_LASH_MS, tentaclePoint, whipAngle, whipExtent, whipPoint } from "./effectsState";
+import type { Technique } from "./effectsState";
 /** The wave she rides (her Tidal Wave) rolls slower and longer, so there is time to fight from it. */
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
@@ -66,6 +68,15 @@ const _dir = new THREE.Vector3();
 const _side2 = new THREE.Vector3();
 const _evadeDir = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Moves whose effect is a technique of its own, not a blow from the hand (see techFx). */
+const TECH_FX: ReadonlySet<string> = new Set(["lightning", "whip", "tentacles", "lava", "sphere", "icespikes"]);
+/** How fast a sphere of wind carries its catch away (m/s), and how long it takes to form first. */
+const SPHERE_SPEED = 6.5;
+const SPHERE_FORM_MS = 240;
+/** When lava breaks through the cracks, and how often the pool burns whoever stands in it. */
+const LAVA_ERUPT_MS = 420;
+const LAVA_TICK_MS = 450;
 
 /** One fighter's combat: its presses become moves, and its moves hit things. */
 export function CombatSystem({ fighterId }: { fighterId: string }) {
@@ -197,6 +208,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
   const _pos = new THREE.Vector3();
   const _aim = new THREE.Vector3();
+  const _tmpP = { x: 0, y: 0, z: 0 };
 
   function fire(a: Ability, now: number) {
     const rb = playerBody.current;
@@ -207,6 +219,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     if (a.kind === "melee" && a.channel) {
       releaseBend(a, now, p, dir);
+      return;
+    }
+    // Bending that is more than a blow (lightning, a whip, tentacles, lava, a sphere of wind, a path of ice).
+    if (a.kind === "melee" && a.fx && TECH_FX.has(a.fx)) {
+      techFx(a, now, p, dir);
       return;
     }
     if (a.kind === "melee" && a.launch) {
@@ -349,7 +366,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       aimPoint(_aim, _pos);
       const { x: mx, y: my, z: mz } = throwOrigin(now, p.x, p.y, p.z, true);
       _dir.set(_aim.x - mx, _aim.y - my, _aim.z - mz).normalize();
-      spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, a.speed, a.radius, a.lifetimeMs, a.damage, a.homing ?? false, { ice: a.ice, freezeMs: a.freezeMs, snake: a.snake });
+      spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, a.speed, a.radius, a.lifetimeMs, a.damage, a.homing ?? false, { ice: a.ice, freezeMs: a.freezeMs, snake: a.snake, dragon: a.dragon, blade: a.blade, push: a.push, lift: a.lift, floors: a.floors });
     }
   }
 
@@ -1085,6 +1102,319 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     if (f) f.combat.suspend = null;
   }
 
+  // --- techniques: bending that is more than a blow ------------------------------
+
+  /** A hit from a technique: lands it (or not: dodged, parried), and gives the meter and the numbers. */
+  function techHit(t: Target, damage: number, from: { x: number; z: number }, info: Parameters<Target["onHit"]>[3], element: "fire" | "water" | "earth" | "air", label?: string): boolean {
+    const c = t.center();
+    if (t.onHit(damage, c, { x: c.x - from.x, y: 0.4, z: c.z - from.z }, info) === false) return false;
+    gainSpecial(damage);
+    emitHit({ point: c, damage, element, heavy: !!info?.heavy, label });
+    return true;
+  }
+
+  /** Locks a fighter up for a while (lightning through them, held in a sphere of wind). */
+  function hold(t: Target, until: number) {
+    const f = fighterOf(t);
+    if (!f) return;
+    f.combat.hitUntil = Math.max(f.combat.hitUntil, until);
+    f.combat.lockUntil = Math.max(f.combat.lockUntil, until);
+  }
+
+  function techFx(a: MeleeAbility, now: number, p: { x: number; y: number; z: number }, dir: { x: number; z: number }) {
+    const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+    if (a.fx === "lightning") {
+      lightning(a, now, p, dir);
+    } else if (a.fx === "whip") {
+      // It cracks out ahead and sweeps across; each lash goes the other way from the last.
+      const sweep = combat.actionSeq % 2 === 0 ? 1 : -1;
+      spawnTechnique(now, "whip", {
+        ms: 520, x: combat.muzzleX, y: combat.muzzleY, z: combat.muzzleZ, dx: dir.x, dz: dir.z,
+        reach: Math.max(5.2, a.range * 2.3), damage: a.damage, sweep,
+        pull: a.push && a.push < 0 ? -a.push : 0, ignite: a.ignite ?? (a.element === "fire" ? 1800 : 0),
+      });
+      addShake(0.25);
+    } else if (a.fx === "tentacles") {
+      spawnTechnique(now, "tentacles", { ms: 1800, x: p.x, y: feet, z: p.z, reach: 4.6, damage: a.damage, sweep: 1 });
+      combat.parryUntil = Math.max(combat.parryUntil, now + 1500); // the arms turn blows aside while they lash
+      spawnSplash(now, p.x, feet + 0.1, p.z, 2);
+      addShake(0.5);
+    } else if (a.fx === "lava") {
+      // Under the one in front, wherever they stand (a pace ahead if nobody is).
+      const found = targetInFront(p.x, p.z, dir, 12, 0.3);
+      const c = found ? found.t.center() : { x: p.x + dir.x * 4.5, y: p.y, z: p.z + dir.z * 4.5 };
+      spawnTechnique(now, "lava", { ms: 4600, x: c.x, y: feet, z: c.z, reach: 2.4, damage: a.damage });
+      // The ground cracks first: a moment to see it coming.
+      dust(now, c.x, feet + 0.1, c.z, 18, 1.8);
+      for (let k = 0; k < 5; k++) {
+        const ang = (k / 5) * Math.PI * 2 + Math.random() * 0.4;
+        spawnStone(now, 2, c.x + Math.cos(ang) * 1.9, feet, c.z + Math.sin(ang) * 1.9, 0.35, 0.5, LAVA_ERUPT_MS + 200, (Math.random() - 0.5) * 0.6);
+      }
+      addShake(0.6);
+    } else if (a.fx === "sphere") {
+      const found = targetInFront(p.x, p.z, dir, 8, 0.3);
+      const c = found ? found.t.center() : { x: p.x + dir.x * 3, y: p.y, z: p.z + dir.z * 3 };
+      spawnTechnique(now, "sphere", { ms: 1700, x: c.x, y: feet + 1.9, z: c.z, tx: c.x, ty: feet + 1.9, tz: c.z, dx: dir.x, dz: dir.z, reach: 1.6, damage: a.damage });
+      gustFx(now, p.x, p.y, p.z, dir.x, dir.z, 4);
+      addShake(0.5);
+    } else if (a.fx === "icespikes") {
+      // A path of ice spikes racing out along the ground; whoever it reaches is frozen where they stand.
+      const done = new Set<string>();
+      const freezeMs = a.freezeMs ?? 1100;
+      for (let i = 0; i < 9; i++) {
+        const d = 1.4 + i * 0.95;
+        const sx = p.x + dir.x * d, sz = p.z + dir.z * d;
+        for (const side of i % 2 ? [-0.35, 0.35] : [0]) {
+          spawnStone(now + i * 40, 1, sx - dir.z * side + (Math.random() - 0.5) * 0.25, feet, sz + dir.x * side + (Math.random() - 0.5) * 0.25, 0.8 + i * 0.1, 0.26 + i * 0.025, 700, (Math.random() - 0.5) * 0.35, "ice");
+        }
+        for (const t of allTargets()) {
+          if (!t.isAlive() || done.has(t.id)) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - sx, c.z - sz) > 0.9 + t.radius) continue;
+          done.add(t.id);
+          if (techHit(t, a.damage, p, { heavy: true, freezeMs }, "water")) spawnIceShell(now, c.x, c.y, c.z, t.radius, freezeMs);
+        }
+      }
+      spawnSplash(now, p.x + dir.x * 1.4, feet + 0.1, p.z + dir.z * 1.4, 0.9);
+      addShake(0.45);
+    }
+  }
+
+  /**
+   * Lightning: drawn out of the circle of the arms and let go from the
+   * fingertips. It reaches far and lands at once: whoever it strikes is locked
+   * up for a moment, and only a wall (or a dodge, or a parry) stops it.
+   */
+  function lightning(a: MeleeAbility, now: number, p: { x: number; y: number; z: number }, dir: { x: number; z: number }) {
+    const from = { x: combat.muzzleX, y: combat.muzzleY, z: combat.muzzleZ };
+    const found = targetInFront(p.x, p.z, dir, 16, 0.8);
+    let to: { x: number; y: number; z: number };
+    if (found) {
+      const c = found.t.center();
+      to = { x: c.x, y: c.y + 0.2, z: c.z };
+    } else {
+      aimPoint(_aim, _pos);
+      const dx = _aim.x - from.x, dy = _aim.y - from.y, dz = _aim.z - from.z;
+      const d = Math.hypot(dx, dy, dz) || 1, len = Math.min(16, d);
+      to = { x: from.x + (dx / d) * len, y: from.y + (dy / d) * len, z: from.z + (dz / d) * len };
+    }
+    const walled = !!found && iceWallBetween(from, to);
+    spawnTechnique(now, "bolt", { ms: 320, x: from.x, y: from.y, z: from.z, tx: to.x, ty: to.y, tz: to.z, damage: a.damage });
+    const was = borrowLook("air"); // (white-blue sparks, not orange)
+    for (let k = 0; k < 14; k++) spawnSpark(now, from.x, from.y, from.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.07, 300);
+    if (walled) shatter(now, to.x, to.y, to.z, true);
+    else if (found && techHit(found.t, a.damage, p, { heavy: true, push: a.push ?? 7 }, "fire", "Lightning!")) {
+      hold(found.t, now + 750);
+      for (let k = 0; k < 26; k++) spawnSpark(now, to.x, to.y, to.z, (Math.random() - 0.5) * 9, (Math.random() - 0.2) * 7, (Math.random() - 0.5) * 9, 0.08, 520);
+    }
+    restoreLook(was);
+    addShake(0.75);
+  }
+
+  /** This fighter's techniques, every frame: what they strike, and the element thrown off them. */
+  function tendTechniques(now: number) {
+    const rb = playerBody.current;
+    const me = rb ? rb.translation() : null;
+    for (const t of techniques) {
+      if (!t.alive || t.owner !== fighterId) continue;
+      const age = now - t.bornAt;
+      if (age > t.ms) {
+        // (a long frame must not swallow it: a whip still lands what it swept, the arms still strike)
+        if (t.kind === "whip") whipHits(t, now, 1);
+        endTechnique(t, now);
+        t.alive = false;
+        continue;
+      }
+      if (t.kind === "bolt") {
+        if (Math.random() < 0.7) {
+          const was = borrowLook("air");
+          spawnSpark(now, t.tx, t.ty, t.tz, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.06, 300);
+          restoreLook(was);
+        }
+      } else if (t.kind === "whip") tendWhip(t, now, age);
+      else if (t.kind === "tentacles" && me) tendTentacles(t, now, age, me);
+      else if (t.kind === "lava") tendLava(t, now, age);
+      else if (t.kind === "sphere") tendSphere(t, now, age);
+    }
+  }
+
+  function tendWhip(t: Technique, now: number, age: number) {
+    // It stays in the hand that cracks it.
+    t.x = combat.muzzleX; t.y = combat.muzzleY; t.z = combat.muzzleZ;
+    const k = age / t.ms;
+    // The element thrown off along its length.
+    for (let n = 0; n < 5; n++) {
+      const sN = Math.random();
+      whipPoint(t, sN, now, _tmpP);
+      spawnFlame(now, _tmpP.x, _tmpP.y, _tmpP.z, (Math.random() - 0.5) * 0.8, 0.4, (Math.random() - 0.5) * 0.8, 0.28 + 0.2 * (1 - sN), 260, 0.8);
+    }
+    whipHits(t, now, k);
+  }
+
+  /** Whoever the whip has swept across by this point of its lash (k: 0..1), struck once each. */
+  function whipHits(t: Technique, now: number, k: number) {
+    if (k < 0.12) return;
+    // (judged at full stretch once it has cracked out, up to where its sweep ends)
+    const kk = Math.min(k, 0.86);
+    const ang = whipAngle(t, kk), reach = t.reach * whipExtent(Math.max(0.18, kk));
+    for (const target of allTargets()) {
+      if (!target.isAlive() || t.struck.includes(target.id)) continue;
+      const c = target.center();
+      const vx = c.x - t.x, vz = c.z - t.z, d = Math.hypot(vx, vz);
+      if (d > reach + target.radius + 0.3 || d < 0.01) continue;
+      const phi = Math.atan2(t.dx * vz - t.dz * vx, t.dx * vx + t.dz * vz);
+      if (Math.abs(phi) > 1.35 || t.sweep * (ang - phi) < -0.25) continue;
+      t.struck.push(target.id);
+      const fire = t.elem === 0;
+      if (!techHit(target, t.damage, t, { heavy: true, melee: true, push: t.pull ? -t.pull : 4 }, fire ? "fire" : "water")) continue;
+      burst(now, c.x, c.y, c.z, true);
+      if (fire && t.ignite) spawnBurning(now, fighterId, c.x, t.y - 1.3, c.z, t.ignite);
+      if (!fire) spawnSplash(now, c.x, c.y, c.z, 0.8);
+      addShake(0.35);
+    }
+  }
+
+  function tendTentacles(t: Technique, now: number, age: number, me: { x: number; y: number; z: number }) {
+    t.x = me.x; t.z = me.z; t.y = me.y - (PLAYER.halfHeight + PLAYER.radius);
+    // Spray off the tips as they lash.
+    for (let i = 0; i < TENTACLES; i++) {
+      if (Math.random() > 0.35) continue;
+      tentaclePoint(t, i, 1, now, _tmpP);
+      spawnFlame(now, _tmpP.x, _tmpP.y, _tmpP.z, (Math.random() - 0.5) * 2, Math.random(), (Math.random() - 0.5) * 2, 0.35, 320, 0);
+    }
+    // A lash every beat: everyone in their reach is struck and thrown back a little.
+    const beat = Math.floor(age / TENTACLE_LASH_MS);
+    if (beat > t.phase && age < t.ms - 320) {
+      t.phase = beat;
+      for (const target of allTargets()) {
+        if (!target.isAlive()) continue;
+        const c = target.center();
+        if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius) continue;
+        const dmg = Math.max(2, Math.round(t.damage * 0.22));
+        if (techHit(target, dmg, t, { heavy: false, special: true, push: 3 }, "water")) spawnSplash(now, c.x, c.y, c.z, 0.6);
+      }
+      addShake(0.2);
+    }
+    // ...and to end, every arm strikes at once and freezes where it lands.
+    if (t.sweep && age >= t.ms - 320) tentacleFinale(t, now);
+  }
+
+  function tentacleFinale(t: Technique, now: number) {
+    t.sweep = 0;
+    for (const target of allTargets()) {
+      if (!target.isAlive()) continue;
+      const c = target.center();
+      if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius + 0.5) continue;
+      if (techHit(target, t.damage, t, { heavy: true, special: true, freezeMs: 1500 }, "water", "Octopus Form!")) spawnIceShell(now, c.x, c.y, c.z, target.radius, 1500);
+    }
+    for (let k = 0; k < 14; k++) {
+      const ang = (k / 14) * Math.PI * 2;
+      spawnIceTile(now, t.x + Math.cos(ang) * 2.4, t.y + 0.03, t.z + Math.sin(ang) * 2.4);
+    }
+    spawnSplash(now, t.x, t.y + 0.1, t.z, 2.6);
+    addShake(0.8);
+  }
+
+  function tendLava(t: Technique, now: number, age: number) {
+    const was = borrowLook("fire"); // (molten rock burns as fire, whoever bent it)
+    if (age < LAVA_ERUPT_MS) {
+      // Glowing through the cracks: embers and smoke rising before it breaks.
+      if (Math.random() < 0.6) spawnSpark(now, t.x + (Math.random() - 0.5) * 2, t.y + 0.1, t.z + (Math.random() - 0.5) * 2, 0, 2 + Math.random() * 2, 0, 0.07, 500);
+    } else if (t.phase === 0) {
+      t.phase = 1;
+      // It breaks through: a column of lava, molten rock thrown up round it.
+      for (let k = 0; k < 22; k++) {
+        const ang = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * 1.2;
+        spawnFlame(now, t.x + Math.cos(ang) * r, t.y + 0.2, t.z + Math.sin(ang) * r, Math.cos(ang) * 2.5, 5 + Math.random() * 8, Math.sin(ang) * 2.5, 0.45 + Math.random() * 0.4, 650, 0.5);
+      }
+      // (dark rock flung out with it)
+      const rock = borrowLook("earth");
+      for (let k = 0; k < 14; k++) spawnSpark(now, t.x, t.y + 0.4, t.z, (Math.random() - 0.5) * 9, 4 + Math.random() * 6, (Math.random() - 0.5) * 9, 0.14, 900);
+      restoreLook(rock);
+      for (let k = 0; k < 24; k++) spawnSpark(now, t.x, t.y + 0.5, t.z, (Math.random() - 0.5) * 8, 5 + Math.random() * 7, (Math.random() - 0.5) * 8, 0.12, 900);
+      for (let k = 0; k < 7; k++) {
+        const ang = (k / 7) * Math.PI * 2 + Math.random() * 0.3;
+        spawnStone(now, 1, t.x + Math.cos(ang) * 1.5, t.y, t.z + Math.sin(ang) * 1.5, 1.2 + Math.random() * 0.8, 0.38, 900, Math.cos(ang) * 0.35, "molten");
+      }
+      for (const target of allTargets()) {
+        if (!target.isAlive()) continue;
+        const c = target.center();
+        if (Math.hypot(c.x - t.x, c.z - t.z) > 1.9 + target.radius) continue;
+        if (techHit(target, t.damage, t, { heavy: true, special: true, lift: 12 }, "earth", "Molten Core!")) burst(now, c.x, c.y, c.z, true);
+      }
+      addShake(1);
+    } else {
+      // The pool: it bubbles, and burns whoever stands in it.
+      if (Math.random() < 0.8) {
+        const ang = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * t.reach * 0.85;
+        spawnFlame(now, t.x + Math.cos(ang) * r, t.y + 0.05, t.z + Math.sin(ang) * r, 0, 1.2, 0, 0.3 + Math.random() * 0.3, 480, 1.2);
+      }
+      if (now - t.lastTick > LAVA_TICK_MS && t.ms - age > 300) {
+        t.lastTick = now;
+        for (const target of allTargets()) {
+          if (!target.isAlive()) continue;
+          const c = target.center();
+          if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius * 0.5 || c.y - t.y > 2.2) continue;
+          techHit(target, 4, t, { heavy: false }, "earth");
+        }
+      }
+    }
+    restoreLook(was);
+  }
+
+  /** Where the sphere of wind is now: it forms where it caught them, then carries them off along the way she sent it. */
+  function spherePos(t: Technique, age: number) {
+    const go = (Math.max(0, age - SPHERE_FORM_MS) / 1000) * SPHERE_SPEED;
+    t.x = t.tx + t.dx * go;
+    t.z = t.tz + t.dz * go;
+    t.y = t.ty + Math.min(0.6, go * 0.12);
+  }
+
+  function tendSphere(t: Technique, now: number, age: number) {
+    spherePos(t, age);
+    // Wind tearing round it.
+    for (let n = 0; n < 3; n++) {
+      const a1 = Math.random() * Math.PI * 2, a2 = (Math.random() - 0.5) * Math.PI;
+      const r = t.reach * 1.05;
+      const ox = Math.cos(a1) * Math.cos(a2) * r, oy = Math.sin(a2) * r, oz = Math.sin(a1) * Math.cos(a2) * r;
+      spawnFlame(now, t.x + ox, t.y + oy, t.z + oz, -oz * 5, 0.5, ox * 5, 0.4, 260, 0);
+    }
+    if (!t.victim) {
+      for (const target of allTargets()) {
+        if (!target.isAlive()) continue;
+        const c = target.center();
+        if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius + 0.4) continue;
+        if (!techHit(target, Math.round(t.damage * 0.4), t, { heavy: true, special: true }, "air", "Caught!")) continue;
+        t.victim = target.id;
+        break;
+      }
+    }
+    const v = t.victim ? getTarget(t.victim) : undefined;
+    if (!v || !v.isAlive()) return;
+    const f = fighterOf(v);
+    if (f) f.combat.suspend = { x: t.x, y: t.y, z: t.z, until: t.bornAt + t.ms + 60 };
+    hold(v, t.bornAt + t.ms + 150);
+    if (now - t.lastTick > 300 && t.ms - age > 250) {
+      t.lastTick = now;
+      techHit(v, 3, t, { heavy: false, special: true }, "air");
+    }
+  }
+
+  /** A technique running out: a sphere bursts and throws its catch; anything held is let go. */
+  function endTechnique(t: Technique, now: number) {
+    const v = t.victim ? getTarget(t.victim) : undefined;
+    const f = v ? fighterOf(v) : undefined;
+    if (f) f.combat.suspend = null;
+    if (t.kind === "tentacles" && t.sweep) tentacleFinale(t, now);
+    if (t.kind === "sphere") {
+      spawnShockwave(now, t.x, t.y - 1.4, t.z, 4.5, 460);
+      gustFx(now, t.x, t.y, t.z, t.dx, t.dz, 4);
+      if (v && v.isAlive()) techHit(v, Math.round(t.damage * 1.2), { x: t.x - t.dx, z: t.z - t.dz }, { heavy: true, special: true, push: 15, lift: 7, floors: true }, "air", "Eye of the Storm!");
+      addShake(0.9);
+    }
+    t.victim = null;
+  }
+
   /** The ground this fighter set burning: flames on it, and it hurts whoever stands in it. */
   function tendBurning(now: number) {
     for (const b of burning) {
@@ -1191,8 +1521,17 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (hitT !== null && (bestT === null || hitT < bestT)) { bestT = hitT; bestTarget = t; }
       }
       const hitPoint = bestT !== null ? { x: a.x + (b.x - a.x) * bestT, y: a.y + (b.y - a.y) * bestT, z: a.z + (b.z - a.z) * bestT } : null;
-      if (bestTarget && hitPoint && bestTarget.onHit(pr.damage, hitPoint, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr }) !== false) {
+      if (bestTarget && hitPoint && bestTarget.onHit(pr.damage, hitPoint, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr, push: pr.push || undefined, lift: pr.lift || undefined, floors: pr.floors }) !== false) {
         const point = hitPoint;
+        if (pr.dragon) {
+          // The dragon bites: a burst of fire that rears up round them.
+          for (let k = 0; k < 18; k++) {
+            const ang = (k / 18) * Math.PI * 2;
+            spawnFlame(now, point.x + Math.cos(ang) * 0.6, point.y - 0.6, point.z + Math.sin(ang) * 0.6, Math.cos(ang) * 2.5, 4 + Math.random() * 3, Math.sin(ang) * 2.5, 1.0, 520, 2);
+          }
+          emitHit({ point, damage: 0, element: "fire", heavy: true, label: "Fire Dragon!" });
+        }
+        if (pr.blade) spawnShockwave(now, point.x, point.y - 0.6, point.z, 2.2, 320);
         gainSpecial(pr.damage);
         emitHit({ point, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
         burst(now, point.x, point.y, point.z, true);
@@ -1227,7 +1566,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           const struck = parent ? fighterByBody(parent.handle) : undefined;
           if (struck && struck.id !== fighterId) {
             const t = [...allTargets()].find((q) => q.owner === struck.id);
-            if (t && t.isAlive() && t.onHit(pr.damage, { x: hx, y: hy, z: hz }, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr }) !== false) {
+            if (t && t.isAlive() && t.onHit(pr.damage, { x: hx, y: hy, z: hz }, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr, push: pr.push || undefined, lift: pr.lift || undefined, floors: pr.floors }) !== false) {
+              if (pr.dragon) emitHit({ point: { x: hx, y: hy, z: hz }, damage: 0, element: "fire", heavy: true, label: "Fire Dragon!" });
               gainSpecial(pr.damage);
               emitHit({ point: { x: hx, y: hy, z: hz }, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
               if (pr.freezeMs) { const tc = t.center(); spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, pr.freezeMs); }
@@ -1247,6 +1587,30 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       // Everything scales with its size, so the great flame is a real blaze.
       const k = pr.radius / 0.35;
       const j = 0.12 * k;
+      if (airLook && pr.blade) {
+        // A blade of wind: a thin hiss of air off its two horns (the crescent is drawn by TechniqueEffects).
+        const sp = Math.hypot(pr.vx, pr.vz) || 1;
+        const sx = -pr.vz / sp, sz = pr.vx / sp;
+        for (const side of [-1, 1]) {
+          spawnFlame(now, pr.x + sx * side * pr.radius * 1.6, pr.y, pr.z + sz * side * pr.radius * 1.6, -pr.vx * 0.1, 0, -pr.vz * 0.1, 0.3, 200, 0);
+        }
+        continue;
+      }
+      if (pr.dragon && !waterLook && !earthLook && !airLook) {
+        // A dragon of fire (its body is drawn by TechniqueEffects): flame shed off its weaving body, a white-hot maw, horns of fire.
+        const sp = Math.hypot(pr.vx, pr.vz) || 1;
+        const sx = -pr.vz / sp, sz = pr.vx / sp;
+        const w = dragonWeave(now - pr.bornAt);
+        const hx = pr.x + sx * w.side, hy = pr.y + w.up, hz = pr.z + sz * w.side;
+        for (let n = 0; n < 2; n++) {
+          const back = Math.random() * 0.25;
+          spawnFlame(now, hx - pr.vx * back, hy - pr.vy * back + (Math.random() - 0.5) * 0.3, hz - pr.vz * back, (Math.random() - 0.5), 0.8, (Math.random() - 0.5), 0.55, 420, 1.4);
+        }
+        spawnFlame(now, hx, hy, hz, pr.vx * 0.15, 0, pr.vz * 0.15, 0.85, 110, 0);
+        for (const side of [-1, 1]) spawnFlame(now, hx + sx * side * 0.28, hy + 0.3, hz + sz * side * 0.28, -pr.vx * 0.08, 1.6, -pr.vz * 0.08, 0.32, 200, 1);
+        if (Math.random() < 0.6) spawnSpark(now, hx, hy, hz, (Math.random() - 0.5) * 4, Math.random() * 3, (Math.random() - 0.5) * 4, 0.08, 500);
+        continue;
+      }
       if (airLook) {
         // A ball of air: wisps spiralling round it and streaming off behind (the ball is drawn by AirEffects).
         const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
@@ -1480,6 +1844,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
     tendBurning(now);
     tendGeysers(now);
+    tendTechniques(now);
     // The wave ridden rolls out: she comes down off it as it falls.
     if (combat.waveRide && (now - combat.waveRide.bornAt > WAVE_RISE_MS + combat.waveRide.travelMs || combat.down)) combat.waveRide = null;
 

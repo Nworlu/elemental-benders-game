@@ -7,6 +7,7 @@ import { allFighters } from "../fighters/fighter";
 import { AirEffects } from "./AirEffects";
 import { EarthEffects } from "./EarthEffects";
 import { ShieldEffects } from "./ShieldEffects";
+import { TechniqueEffects } from "./TechniqueEffects";
 import { WaterEffects } from "./WaterEffects";
 import { PARTICLE_COUNT, particles, projectiles } from "./effectsState";
 
@@ -322,6 +323,7 @@ export function Effects() {
       <WaterEffects />
       <EarthEffects />
       <AirEffects />
+      <TechniqueEffects />
       <ShieldEffects />
       <pointLight ref={lightRef} color="#ff8a2a" intensity={0} distance={8} decay={2} />
       <pointLight ref={flightLightRef} color="#ff9a30" intensity={0} distance={11} decay={2} />

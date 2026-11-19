@@ -8,13 +8,16 @@
 import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { onHit } from "../combat/events";
+import { techniques } from "../combat/effectsState";
 import { allFighters } from "../fighters/fighter";
-import { sfxBlock, sfxHit, sfxJump, sfxLand, sfxParry, sfxShot, sfxSpecial, sfxSwing, sfxUltimate } from "./audio";
+import { sfxBlock, sfxHit, sfxJump, sfxLand, sfxParry, sfxShot, sfxSpecial, sfxSwing, sfxTechnique, sfxUltimate } from "./audio";
 
 type Seen = { actionSeq: number; ult: boolean; grounded: boolean; fallSpeed: number };
 
 export function AudioDirector() {
   const seen = useRef(new Map<string, Seen>());
+  // (techniques heard already, by when they began)
+  const heard = useRef<number[]>([]);
 
   // Blows: landed, blocked or parried.
   useEffect(
@@ -23,12 +26,21 @@ export function AudioDirector() {
         const at = { x: e.point.x, z: e.point.z };
         if (e.label === "Blocked" || e.label === "Guard break!" || e.label === "Armour" || e.label === "Armour shattered!") sfxBlock(at);
         else if (e.label === "Parry!") sfxParry(at);
-        else if (!e.label && e.damage > 0) sfxHit(e.element, e.heavy, at);
+        // (a named blow, as "Lightning!" or "Slammed!", lands with its sound too)
+        else if (e.damage > 0) sfxHit(e.element, e.heavy, at);
       }),
     [],
   );
 
   useFrame(() => {
+    // A technique let loose: its own sound, where it starts.
+    for (let i = 0; i < techniques.length; i++) {
+      const t = techniques[i];
+      if (!t.alive || heard.current[i] === t.bornAt) continue;
+      heard.current[i] = t.bornAt;
+      const owner = allFighters().find((f) => f.id === t.owner);
+      sfxTechnique(t.kind, owner?.kit.element ?? "fire", { x: t.x, z: t.z });
+    }
     for (const f of allFighters()) {
       const rb = f.body.current;
       if (!rb) continue;
