@@ -9,7 +9,7 @@ import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepar
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
 import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
-import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
+import { createWindowRetargeter, pingPong, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
 import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
@@ -92,7 +92,8 @@ function handClosure(kit: Kit, a: Ability | undefined): number {
   const label = a ? `${a.id} ${a.name}` : "";
   if (a && PALM.test(label)) return 0.12;
   if (a && PUNCH.test(label)) return 1;
-  return kit.element === "fire" || kit.element === "earth" ? 1 : 0.4;
+  // (a water or air guard is an open palm, the fingers together and softly curved)
+  return kit.element === "fire" || kit.element === "earth" ? 1 : a ? 0.4 : 0.22;
 }
 
 /** This fighter's side has just won the round or the match (the knockout or result is showing). */
@@ -171,7 +172,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     if (kit.stance) {
       const g = fbx[CLIP_NAMES.indexOf("fightIdle")];
       const d = g?.animations[0]?.duration ?? 0;
-      if (g && d > 0) clips.fightIdle = retarget(g, "fightIdle", 0, d, { mode: "clamp", standingY: standingHipsY });
+      // (only its guard, if the style names one: played forward and back, so it breathes)
+      const cut = kit.stanceCut;
+      if (g && d > 0) {
+        const clip = retarget(g, "fightIdle", cut?.start ?? 0, Math.min(d, cut?.end ?? d), { mode: "clamp", standingY: standingHipsY });
+        // (and without that rig's fingers, which splay this hand like a claw: the hands are shaped here instead)
+        clip.tracks = clip.tracks.filter((t) => !/Hand(Thumb|Index|Middle|Ring|Pinky)\d/.test(t.name));
+        clips.fightIdle = cut ? pingPong(clip) : clip;
+      }
     }
     for (const m of moves) {
       const anim = m.anim!;
@@ -232,7 +240,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx, emoteFbx]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx]);
 
   // Bones that carry fire, looked up once.
   /**
