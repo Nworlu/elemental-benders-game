@@ -87,6 +87,8 @@ export const northernShaolin: StyleDef = {
   summary: "Long, fast and linear. Kicks, lunges, flame arcs and relentless pressure.",
   // What each combo is called in the move list.
   comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", sideLeft: "Ember Arc", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
+  // How it feels: the standard: long, fast and linear.
+  feel: { pace: 1, weight: 1, move: 1, jump: 1 },
   slots: {
     light: KAEL_LIGHT,
     // Hook, Hook, Haymaker, a jumping Spinning Heel, then the Great Circle

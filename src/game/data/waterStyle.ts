@@ -230,6 +230,8 @@ export const taiChi: StyleDef = {
   summary: "Flowing and circular. Bends water from pools or a flask (never from nothing): lashes, pushes, waves, and ice that freezes, slides and spears.",
   // What each combo is called in the move list.
   comboNames: { light: "Flowing River", heavy: "Crashing Tide", forward: "Rising Current", back: "Ebbing Tide", side: "Whirlpool Step", sideLeft: "Undertow", air: "Falling Rain", slam: "Waterfall Drop", spout: "Geyser Barrage", shot: "Frost Shards" },
+  // How it feels: flowing: unhurried, a light touch.
+  feel: { pace: 0.95, weight: 0.85, move: 1, jump: 1 },
   slots: {
     light: WATER_LIGHT,
     heavy: WATER_HEAVY,

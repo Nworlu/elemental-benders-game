@@ -176,6 +176,8 @@ export const baguazhang: StyleDef = {
   footwork: GINGA_FOOTWORK,
   // An acrobat: loose legs falling, a soft crouched landing, a kip-up off her back.
   clips: ACROBAT_CLIPS,
+  // How it feels: quick and floaty, never still.
+  feel: { pace: 1.12, weight: 0.8, move: 1.15, jump: 1.15 },
   slots: {
     light: AIR_LIGHT,
     heavy: AIR_HEAVY,

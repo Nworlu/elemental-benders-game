@@ -125,6 +125,8 @@ export const wingChun: StyleDef = {
   summary: "Close, fast and straight: long runs of chain punches with water riding them, a trapping hand that turns blows aside, and strings that end in water: a wave, a wall of ice, a ring of water, a spout.",
   clips: ACROBAT_CLIPS,
   comboNames: { light: "Centre Line", heavy: "Trapping Hands", forward: "Driving Tide", back: "Still Pool", side: "Tidal Ring", sideLeft: "Rising Spout", air: "Falling Rain", slam: "Ice Drop", shot: "Ice Shards" },
+  // How it feels: a blur of light, quick hits.
+  feel: { pace: 1.35, weight: 0.6, move: 1.05, jump: 1 },
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,

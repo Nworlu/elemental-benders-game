@@ -119,6 +119,8 @@ export const aikido: StyleDef = {
   summary: "Calm and patient: most of his moves turn the other fighter's blows aside and send their shots back, and his water answers: a hurled disc, a whirlpool, a ring of water, ice.",
   clips: ACROBAT_CLIPS,
   comboNames: { light: "Still Water", heavy: "Redirection", forward: "Tide Disc", back: "Slip Away", side: "Whirlpool", sideLeft: "Tide Ring", air: "Falling Tide", slam: "Frozen Fall", shot: "Water Disc" },
+  // How it feels: patient: he waits, and his throws hurl you.
+  feel: { pace: 0.88, weight: 1.3, move: 0.95, jump: 1 },
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
