@@ -257,8 +257,11 @@ export const taiChi: StyleDef = {
   comboNames: { light: "Flowing River", heavy: "Crashing Tide", heavyForward: "Octopus Reach", heavyBack: "Undertow Guard", heavySide: "Riptide", forward: "Rising Current", back: "Ebbing Tide", side: "Whirlpool Step", sideLeft: "Undertow", air: "Falling Rain", slam: "Waterfall Drop", spout: "Geyser Barrage", shot: "Frost Shards" },
   // How it feels: flowing: unhurried, a light touch.
   feel: { pace: 0.95, weight: 0.85, move: 1, jump: 1 },
-  // Her stance between moves: the slow Tai Chi form itself.
+  // Her stance between moves: a posture from the Tai Chi form, the weight sunk
+  // over wide feet and both hands raised in front, palms out, ready to draw the
+  // water (19.75-22.75 s of the form), breathing forward and back.
   stance: "/animations/water/taichi.fbx",
+  stanceCut: { start: 19.75, end: 22.75 },
   slots: {
     light: WATER_LIGHT,
     heavy: WATER_HEAVY,

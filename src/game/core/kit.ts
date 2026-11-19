@@ -92,6 +92,11 @@ export type StyleDef = {
   traits?: Traits;
   /** The style's fighting stance (a looping clip under /public), used instead of the shared one. */
   stance?: string;
+  /**
+   * Only this stretch of the stance clip (seconds), played forward and back: a
+   * long form (Lian's Tai Chi) has one posture that is a guard, and the rest is not.
+   */
+  stanceCut?: { start: number; end: number };
   /** Footwork while facing a locked-on opponent: clips for advancing, retreating and sidestepping, and the pace (m/s). */
   footwork?: Footwork;
   /** The style's own body clips in place of the shared ones (an acrobat's kip-up instead of standing up slowly). */
@@ -146,6 +151,8 @@ export type Kit = {
   model?: string;
   /** The fighting stance clip, if the style has its own. */
   stance?: string;
+  /** The stretch of it that is the stance (played forward and back), if not all of it. */
+  stanceCut?: { start: number; end: number };
   /** How it feels to fight with: pace, weight, movement and jump (1 each as standard). */
   feel: Required<Feel>;
   /** Footwork while locked on to an opponent, if the style has its own. */
@@ -273,6 +280,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     traits: { ...style.traits, ...character.traits },
     model: character.model,
     stance: style.stance,
+    stanceCut: style.stanceCut,
     feel,
     footwork: style.footwork,
     clips: style.clips,

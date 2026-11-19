@@ -56,6 +56,26 @@ export type Retargeter = (
 const otherSide = (n: string) => n.replace(/Left|Right/, (m) => (m === "Left" ? "Right" : "Left"));
 
 /** `character` is Kael's loaded scene, at rest (it is left untouched). */
+/** A clip played forward then back, so a held posture breathes without a jump at the loop. */
+export function pingPong(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const d = clip.duration;
+  const tracks = clip.tracks.map((t) => {
+    const n = t.times.length, size = t.getValueSize();
+    const times = new Float32Array(n * 2 - 1);
+    const values = new Float32Array((n * 2 - 1) * size);
+    times.set(t.times);
+    values.set(t.values);
+    for (let i = 1; i < n; i++) {
+      const src = n - 1 - i;
+      times[n - 1 + i] = d + (d - t.times[src]);
+      values.set(t.values.subarray(src * size, src * size + size), (n - 1 + i) * size);
+    }
+    const Ctor = t.constructor as new (name: string, times: Float32Array, values: Float32Array) => THREE.KeyframeTrack;
+    return new Ctor(t.name, times, values);
+  });
+  return new THREE.AnimationClip(clip.name, d * 2, tracks);
+}
+
 export function createWindowRetargeter(character: THREE.Object3D): Retargeter {
   const ref = clone(character);
   ref.updateMatrixWorld(true);
