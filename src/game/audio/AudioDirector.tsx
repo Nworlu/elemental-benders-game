@@ -21,7 +21,7 @@ export function AudioDirector() {
     () =>
       onHit((e) => {
         const at = { x: e.point.x, z: e.point.z };
-        if (e.label === "Blocked" || e.label === "Guard break!") sfxBlock(at);
+        if (e.label === "Blocked" || e.label === "Guard break!" || e.label === "Armour" || e.label === "Armour shattered!") sfxBlock(at);
         else if (e.label === "Parry!") sfxParry(at);
         else if (!e.label && e.damage > 0) sfxHit(e.element, e.heavy, at);
       }),

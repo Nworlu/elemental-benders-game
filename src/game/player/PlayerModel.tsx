@@ -13,7 +13,7 @@ import { applyHands, clipMovesFingers, createHands, resetHands } from "../animat
 import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
-import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
+import { dust, emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
 import type { Kit } from "../core/kit";
@@ -222,6 +222,50 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   }, [scene, fbx, combatFbx, moves, animFiles, kit.look, pose, poseFbx, emoteFbx]);
 
   // Bones that carry fire, looked up once.
+  /**
+   * Stone armour (earth, G): chunks of rock on the forearms, upper arms, shins
+   * and chest, parented to the bones so they move with every strike. They grow
+   * in when the armour goes on, crumble off one by one as it wears, and burst
+   * apart when it shatters.
+   */
+  // (built and attached in an effect, not during render: attached once, removed when the model goes)
+  const armourRef = useRef<{ plates: { mesh: THREE.Mesh; size: number; bone: THREE.Object3D }[] } | null>(null);
+  useEffect(() => {
+    if (kit.element !== "earth") return;
+    const mat = new THREE.MeshStandardMaterial({ color: "#b3a48c", roughness: 0.9, metalness: 0, flatShading: true, emissive: "#3a2c1a", emissiveIntensity: 0.25 });
+    const geo = new THREE.DodecahedronGeometry(1, 0);
+    const spans: [string, string, number][] = [
+      ["LeftForeArm", "LeftHand", 0.055], ["RightForeArm", "RightHand", 0.055], ["LeftArm", "LeftForeArm", 0.06], ["RightArm", "RightForeArm", 0.06],
+      ["LeftLeg", "LeftFoot", 0.06], ["RightLeg", "RightFoot", 0.06], ["LeftUpLeg", "LeftLeg", 0.065], ["RightUpLeg", "RightLeg", 0.065],
+      ["Spine2", "Neck", 0.105], ["Spine1", "Spine2", 0.1],
+    ];
+    const plates: { mesh: THREE.Mesh; size: number; bone: THREE.Object3D }[] = [];
+    let seed = 1;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const [b, c, size] of spans) {
+      const bone = object.getObjectByName(`mixamorig${b}`), child = object.getObjectByName(`mixamorig${c}`);
+      if (!bone || !child) continue;
+      for (const t of [0.22, 0.5, 0.78]) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(child.position).multiplyScalar(t);
+        mesh.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+        mesh.visible = false;
+        mesh.castShadow = true;
+        bone.add(mesh);
+        plates.push({ mesh, size: size * (0.85 + rnd() * 0.3), bone });
+      }
+    }
+    armourRef.current = { plates };
+    return () => {
+      for (const p of plates) p.bone.remove(p.mesh);
+      geo.dispose();
+      mat.dispose();
+      armourRef.current = null;
+    };
+  }, [object, kit.element]);
+  const armourGrow = useRef(0);
+  const armourBroken = useRef(0);
+
   const bones = useMemo(() => {
     const names = new Set<string>([
       ...moves.flatMap((m) => (m.limb?.also ? [m.limb.also] : [])),
@@ -395,12 +439,12 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     } else if (actions.current.victory && !combat.actionId && wonJustNow(fighter.human)) {
       // Won the round or the match: the victory pose, once, held at its end.
       play("victory", 1, 0, 0.25, getMatch().round);
-    } else if (performance.now() < combat.parryEndsAt || combat.guardMode !== "none") {
+    } else if (performance.now() < combat.parryEndsAt || combat.guardMode === "guard" || combat.guardMode === "element") {
       // The guard: snapped up fast (the clip raises it over 0.4 s; this takes 0.15),
       // and held up while blocking (the clip holds its guard from 0.45 s to 1.2 s).
       play("parry", 2.6, 0.05, 0.05, combat.parrySeq);
       const g = actions.current.parry;
-      if (g && combat.guardMode !== "none" && g.time > 0.8) g.time = 0.8;
+      if (g && (combat.guardMode === "guard" || combat.guardMode === "element") && g.time > 0.8) g.time = 0.8;
     } else if (performance.now() < combat.rollUntil) {
       // Landing roll: the Falling To Roll clip (Player.tsx carries him along the ground).
       play("roll", 1, ROLL.startAt, 0.08, Math.floor(combat.rollStartedAt));
@@ -544,6 +588,34 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       (window as unknown as { __anim?: unknown }).__anim = a
         ? { name: current.current, t: +a.time.toFixed(3), dur: +a.getClip().duration.toFixed(3), ts: +a.timeScale.toFixed(2), action: combat.actionId, phase: combat.phase }
         : null;
+    }
+
+    // Stone armour: grown in while worn, the plates crumbling off as it wears, and bursting when it shatters.
+    const armour = armourRef.current;
+    if (armour) {
+      const tNow2 = performance.now();
+      const on = combat.guardMode === "armor";
+      armourGrow.current += ((on ? 1 : 0) - armourGrow.current) * Math.min(1, (on ? 12 : 20) * delta);
+      const burst = combat.armorBrokenAt !== armourBroken.current;
+      if (burst) armourBroken.current = combat.armorBrokenAt;
+      const n = armour.plates.length;
+      armour.plates.forEach((pl, i) => {
+        // (plates go one by one as the armour wears, the last at the very end)
+        const keep = on && combat.guard > (i / n) * 0.85;
+        const was = pl.mesh.visible;
+        pl.mesh.visible = armourGrow.current > 0.05 && (keep || (!on && !burst && armourGrow.current > 0.3));
+        if ((was && !pl.mesh.visible) || (burst && was)) {
+          pl.mesh.getWorldPosition(_world);
+          for (let k = 0; k < (burst ? 5 : 3); k++) {
+            spawnSpark(tNow2, _world.x, _world.y, _world.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.07, 500);
+          }
+          if (burst) dust(tNow2, _world.x, _world.y, _world.z, 3, 0.4);
+        }
+        if (pl.mesh.visible) {
+          pl.bone.getWorldScale(_hand2);
+          pl.mesh.scale.setScalar((pl.size * armourGrow.current) / (_hand2.x || 1));
+        }
+      });
     }
 
     // Flight: swing both arms out to the sides (blended in and out smoothly).

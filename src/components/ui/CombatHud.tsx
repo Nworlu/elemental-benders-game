@@ -44,7 +44,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     const bend = kit.slots.bend;
     if (bend) out.push({ key: "X", name: bend.name, id: bend.id, cooldownMs: bend.cooldownMs });
     out.push({ key: "V", name: "Parry / Guard", id: "__parry", cooldownMs: 0 });
-    out.push({ key: "G", name: "Shield", id: "__shield", cooldownMs: 0 });
+    out.push({ key: "G", name: kit.element === "earth" ? "Stone Armour" : "Shield", id: "__shield", cooldownMs: 0 });
     const ult = kit.slots.ultimate;
     if (ult) out.push({ key: "R", name: ult.name, id: ult.id, cooldownMs: 0, ultimate: { max: ult.maxCharge } });
     return out;
