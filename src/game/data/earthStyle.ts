@@ -57,7 +57,7 @@ const PACE = 0.76;
 const quick = (ms: number) => Math.round(ms * PACE);
 
 type Opts = {
-  step?: number; side?: number; evade?: number; cooldown?: number; active?: number;
+  step?: number; side?: number; evade?: number; cooldown?: number; active?: number; freeze?: number; stepAll?: boolean; mirrorWhen?: 1 | -1;
   fx?: MeleeAbility["fx"]; leap?: MeleeAbility["leap"]; launch?: MeleeAbility["launch"];
 };
 const m = (id: string, name: string, damage: number, range: number, radius: number, windupMs: number, recoveryMs: number, anim: AnimCut, limb: Limb, o: Opts = {}): MeleeAbility => ({
@@ -66,7 +66,10 @@ const m = (id: string, name: string, damage: number, range: number, radius: numb
   anim, limb, blendMs: BLEND,
   ...(o.side ? { stepSide: o.side } : {}), ...(o.evade ? { evasionMs: o.evade } : {}),
   ...(o.fx ? { fx: o.fx } : {}), ...(o.leap ? { leap: o.leap } : {}), ...(o.launch ? { launch: o.launch } : {}),
+  ...(o.freeze ? { freezeMs: o.freeze } : {}), ...(o.stepAll ? { stepAll: true } : {}), ...(o.mirrorWhen ? { mirrorWhen: o.mirrorWhen } : {}),
 });
+/** Rock shrapnel: three stones torn up and punched forward, fanned. */
+const SHRAPNEL = { speed: 24, radius: 0.32, lifetimeMs: 800, fan: 3 };
 const shot = (id: string, name: string, damage: number, speed: number, radius: number, windupMs: number, recoveryMs: number, anim: AnimCut, limb: Limb, o: { homing?: boolean; cooldown?: number; life?: number } = {}): ProjectileAbility => ({
   id, name, element: "earth", kind: "projectile", damage, speed, radius, lifetimeMs: o.life ?? 1300,
   cooldownMs: o.cooldown ?? 0, windupMs: quick(windupMs), activeMs: 0, recoveryMs: quick(recoveryMs), anim, limb, blendMs: BLEND, ...(o.homing ? { homing: true } : {}),
@@ -93,6 +96,8 @@ export const EARTH_HEAVY: readonly MeleeAbility[] = [
   m("earth_compass", "Rooted Compass", 13, 2.6, 1.2, 420, 380, CAPOEIRA.meiaLuaCompasso, LF(0.6), { step: 0.6 }),
   m("earth_heavy_round", "Stone Roundhouse", 11, 2.4, 1.0, 350, 320, ROUNDHOUSE, LF(0.55), { step: 1.2 }),
   m("earth_spike_push", "Spike Push", 14, 2.4, 1.0, 300, 380, PUSH, BOTH(0.55), { step: 0, cooldown: 700, fx: "spikes" }),
+  // Earth Grip: the ground closes round their legs and holds them for the slam.
+  m("earth_grip", "Earth Grip", 10, 2.4, 1.1, 300, 320, STOMP, RF(0.55), { step: 0.4, fx: "entomb", freeze: 1100 }),
   m("earth_mountain_slam", "Mountain Slam", 18, 2.6, 1.3, 520, 480, SLAM, BOTH(0.65), { step: 0, cooldown: 1000, fx: "quake" }),
 ];
 
@@ -100,6 +105,10 @@ export const EARTH_HEAVY: readonly MeleeAbility[] = [
 export const EARTH_FORWARD: readonly MeleeAbility[] = [
   m("earth_front_kick", "Rooted Kick", 9, 2.4, 0.9, 320, 300, FRONT_KICK, RF(0.5), { step: 2.2 }),
   m("earth_roundhouse", "Stone Roundhouse", 11, 2.4, 1.0, 350, 320, ROUNDHOUSE, LF(0.55), { step: 1.5 }),
+  // Three rocks torn out of the ground as he drives in, punched forward in a fan.
+  m("earth_shrapnel", "Shrapnel Fist", 12, 2.2, 0.9, 300, 320, CROSS, R(0.5), { step: 1.6, launch: SHRAPNEL }),
+  // A charging shoulder behind a line of spikes ripping up ahead.
+  m("earth_charge", "Avalanche Charge", 14, 2.6, 1.1, 320, 360, PUSH, BOTH(0.6), { step: 5, cooldown: 900, fx: "spikes" }),
   // A pillar of rock bursts up under him and launches him about 3 m; he comes down
   // in the smash and the ground erupts the moment he lands (landFx).
   // Timing: the physics jump (up 11 m/s) is 1.1 s in the air, the clip's is 0.97 s
@@ -115,6 +124,9 @@ export const EARTH_BACK: readonly MeleeAbility[] = [
   m("earth_sweep", "Ground Sweep", 7, 2.2, 1.0, 300, 300, SWEEP, RF(0.5), { step: -1.8, evade: 220 }),
   m("earth_low_sweep", "Low Sweep", 8, 2.2, 1.0, 320, 320, LOW_SWEEP, RF(0.5), { step: -1.5, evade: 220 }),
   m("earth_guard_pillar", "Guarding Pillar", 12, 2.6, 1.0, 280, 340, UPPERCUT, L(0.5), { step: -1, cooldown: 600, fx: "pillar" }),
+  // A wall of stone torn up between you (it stops shots for a while).
+  m("earth_back_wall", "Stone Wall", 6, 2.2, 1.2, 320, 400, ERUPT, BOTH(0.6), { step: -0.8, cooldown: 2500, evade: 300, fx: "stonewall" }),
+  m("earth_back_grip", "Earth Grip", 10, 2.4, 1.1, 300, 340, STOMP, RF(0.55), { step: -0.4, cooldown: 1200, fx: "entomb", freeze: 1300 }),
 ];
 
 // Moving sideways. To the right: slipping punches, then the ground erupts around
@@ -123,6 +135,9 @@ export const EARTH_BACK: readonly MeleeAbility[] = [
 export const EARTH_SIDE: readonly MeleeAbility[] = [
   m("earth_slip_hook", "Slipping Claw", 8, 2.0, 0.85, 290, 280, HOOK_PUNCH, R(0.45), { step: 0, side: 2.4, evade: 220 }),
   m("earth_slip_cross", "Slipping Fist", 8, 2.0, 0.85, 300, 280, CROSS, R(0.45), { step: 0, side: 2.4, evade: 220 }),
+  // Low and turning, a hand on the ground: the stone answers under the heel.
+  m("earth_side_compass", "Rooted Compass", 12, 2.6, 1.2, 420, 360, CAPOEIRA.meiaLuaCompasso, LF(0.6), { step: 0, side: 1.4, fx: "pillar" }),
+  m("earth_side_shrapnel", "Shrapnel Fist", 11, 2.2, 0.9, 300, 300, HOOK_PUNCH, R(0.5), { step: 0, side: 1.6, launch: SHRAPNEL }),
   m("earth_eruption", "Eruption", 14, 2.6, 1.2, 420, 420, ERUPT, BOTH(0.6), { step: 0, cooldown: 800, fx: "quake" }),
 ];
 export const EARTH_SIDE_LEFT: readonly MeleeAbility[] = [
@@ -131,12 +146,15 @@ export const EARTH_SIDE_LEFT: readonly MeleeAbility[] = [
   m("earth_rock_toss", "Rock Toss", 16, 2.4, 1.1, 840, 420, TOSS, R(0.6), {
     step: 0, cooldown: 900, launch: { speed: 20, radius: 0.7, lifetimeMs: 1300, homing: true },
   }),
+  m("earth_rock_fan", "Rock Fan", 12, 2.2, 1.0, 340, 340, PUSH, BOTH(0.55), { step: 0, side: 1, cooldown: 1200, launch: { ...SHRAPNEL, fan: 5, radius: 0.36 } }),
+  m("earth_side_grip", "Earth Grip", 10, 2.4, 1.1, 300, 340, STOMP, RF(0.55), { step: 0, cooldown: 1200, fx: "entomb", freeze: 1200 }),
 ];
 
 // In the air: punches, then he slams down into a quake.
 export const EARTH_AIR: readonly MeleeAbility[] = [
   m("earth_air_claw", "Air Claw", 7, 2.0, 0.85, 260, 260, HOOK_PUNCH, R(0.45), { step: 1.2 }),
   m("earth_air_fist", "Air Fist", 8, 2.0, 0.85, 260, 260, CROSS, R(0.45), { step: 1.2 }),
+  m("earth_air_rock", "Falling Rock", 10, 2.2, 0.9, 280, 280, HOOK, L(0.5), { step: 1, launch: { speed: 24, radius: 0.5, lifetimeMs: 900 } }),
   m("earth_meteor", "Meteor Slam", 15, 2.6, 1.2, 420, 420, SLAM, BOTH(0.6), { step: 0, cooldown: 800, fx: "quake" }),
 ];
 

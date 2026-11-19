@@ -29,7 +29,7 @@ type Base = {
   anim?: AnimCut;
   limb?: Limb;
   /** Extra effect when the move lands (a pillar of fire, a big explosion). */
-  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown";
+  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown" | "firewall" | "firering" | "entomb" | "stonewall";
   /**
    * The clip is drawn moving one way; when the player moves the other way (this
    * strafe sign: 1 = right, -1 = left), a mirrored copy plays instead.
@@ -69,7 +69,7 @@ export type MeleeAbility = Base & {
    * Instead of a melee hit, release a flame from the strike's muzzle (between
    * both hands for a two-handed move) at the end of the wind-up.
    */
-  launch?: { speed: number; radius: number; lifetimeMs: number; homing?: boolean; ice?: boolean };
+  launch?: { speed: number; radius: number; lifetimeMs: number; homing?: boolean; ice?: boolean; fan?: number };
   /**
    * Hold to charge (Kenzo's kime). While the heavy key stays held, the move
    * stops at this share of its wind-up, coiled, and builds for up to `maxMs`.
@@ -79,6 +79,10 @@ export type MeleeAbility = Base & {
   charge?: { holdAt: number; maxMs: number; damageMul: number };
   /** Breaks a guard outright when it is blocked. */
   guardBreak?: boolean;
+  /** Turns blows aside from its start for this long (a parry built into the move: a strike is stopped, a shot sent back). */
+  deflectMs?: number;
+  /** Sets the ground under whoever it hits burning, for this long. */
+  ignite?: number;
   /**
    * Held bending (X): the move stops at this share of its wind-up and the
    * element is worked for as long as X is held (up to `maxMs`): a stream of

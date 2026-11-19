@@ -133,8 +133,8 @@ const ELEMENT_WORDS: Record<Element, { words: RegExp; own: string }> = {
 };
 /** The extra effects a move may keep in each element (others belong to their own element). */
 const OWN_FX: Record<Element, readonly string[]> = {
-  fire: ["pillar", "explosion"],
-  earth: ["quake", "spikes", "pillar"],
+  fire: ["pillar", "explosion", "firewall", "firering"],
+  earth: ["quake", "spikes", "pillar", "entomb", "stonewall"],
   water: [],
   air: ["gust", "shockwave"],
 };
@@ -150,6 +150,7 @@ export function recast(m: MeleeAbility, element: Element): MeleeAbility {
   const out: MeleeAbility = { ...m, id: `${m.id}@${element}`, element, name: m.name.replace(ELEMENT_WORDS[m.element].words, ELEMENT_WORDS[element].own) };
   delete out.freezeMs;
   delete out.landFx;
+  if (element !== "fire") delete out.ignite; // (only fire sets the ground alight)
   if (out.fx && !OWN_FX[element].includes(out.fx)) delete out.fx;
   if (out.launch) out.launch = { speed: out.launch.speed, radius: out.launch.radius, lifetimeMs: out.launch.lifetimeMs, ...(out.launch.homing ? { homing: true } : {}) };
   if (element !== "earth" && out.leap && m.landFx) delete out.leap; // an earth bender's rock-launched leap needs the rock
