@@ -33,6 +33,8 @@ const TURN_RATE = 14; // how quickly the model turns toward its movement
 // or one jet would launch him far above the arena.
 const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
+/** How close fighters come: an attack step stops at `reach` (centre to centre, m); closer than `overlap` they ease apart. */
+const SPACING = { reach: 1.1, overlap: 0.85, easeSpeed: 4 };
 
 /** A fighter: its physics capsule, its movement, and its animated model. */
 /** Below this height a fighter has gone through the floor (the arenas' floors are at 0). */
@@ -370,6 +372,27 @@ export function Player({ fighterId }: { fighterId: string }) {
       vx = _dir.x * kit.footwork.speed;
       vz = _dir.z * kit.footwork.speed;
       if (moving) footwork = forward > 0 ? "forward" : forward < 0 ? "back" : "side";
+    }
+
+    // Never inside each other: an attack step stops at arm's length from another
+    // fighter, and two who end up overlapping ease apart (no standing in, or on, them).
+    if (!(combat.suspend && nowMs < combat.suspend.until) && !combat.waveRide) {
+      const me = rb.translation();
+      for (const o of allFighters()) {
+        const ob = o.body.current;
+        if (!ob || ob === rb || o.combat.down) continue;
+        const op = ob.translation();
+        if (Math.abs(op.y - me.y) > 1.6) continue; // (one above the other, mid-air: let them pass)
+        const dx = op.x - me.x, dz = op.z - me.z, d = Math.hypot(dx, dz);
+        if (d > SPACING.reach || d < 1e-4) continue;
+        const nx = dx / d, nz = dz / d;
+        const toward = vx * nx + vz * nz;
+        if (ability && toward > 0) { vx -= nx * toward; vz -= nz * toward; }
+        if (d < SPACING.overlap) {
+          const out = SPACING.easeSpeed * (1 - d / SPACING.overlap);
+          vx -= nx * out; vz -= nz * out;
+        }
+      }
     }
 
     // Guarding: a slow walk behind a plain guard, still behind an element shield.
