@@ -1,0 +1,50 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { applyInertia, beginInertia, createInertia, inertiaWeight } from "./inertia";
+
+function rig() {
+  const hips = new THREE.Bone(); hips.name = "mixamorigHips";
+  const arm = new THREE.Bone(); arm.name = "mixamorigRightArm";
+  const finger = new THREE.Bone(); finger.name = "mixamorigRightHandIndex1";
+  hips.add(arm); arm.add(finger);
+  return { hips, arm, finger };
+}
+const turn = (deg: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (deg * Math.PI) / 180);
+
+describe("inertial blending", () => {
+  it("eases from all of the old pose to none of it, gently at both ends", () => {
+    expect(inertiaWeight(0)).toBe(1);
+    expect(inertiaWeight(1)).toBe(0);
+    expect(inertiaWeight(0.5)).toBeCloseTo(0.5);
+    expect(1 - inertiaWeight(0.05)).toBeLessThan(0.01); // barely moved at the start
+    expect(inertiaWeight(0.95)).toBeLessThan(0.01); // and settles softly at the end
+  });
+
+  it("starts on the pose that was on screen, melts into the new animation, and ends exactly on it", () => {
+    const { hips, arm } = rig();
+    const i = createInertia(hips);
+    arm.quaternion.copy(turn(0)); hips.position.set(0, 1, 0);
+    beginInertia(i, 0.2);
+    // The new animation poses the arm at 90 degrees, the hips lower.
+    const pose = () => { arm.quaternion.copy(turn(90)); hips.position.set(0, 0.8, 0); };
+    pose(); applyInertia(i, 0.016);
+    expect(arm.quaternion.angleTo(turn(0))).toBeLessThan(1e-6); // first frame: still where it was
+    expect(hips.position.y).toBeCloseTo(1);
+    pose(); applyInertia(i, 0.1); // halfway
+    expect((arm.quaternion.angleTo(turn(0)) * 180) / Math.PI).toBeCloseTo(45, 0);
+    pose(); applyInertia(i, 0.12); // past the end
+    expect(arm.quaternion.angleTo(turn(90))).toBeLessThan(1e-6);
+    expect(hips.position.y).toBeCloseTo(0.8);
+    expect(i.state).toBe("idle");
+  });
+
+  it("holds still in a hit pause (no time passes) and leaves the fingers to the hands", () => {
+    const { hips, arm, finger } = rig();
+    const i = createInertia(hips);
+    expect(i.bones).not.toContain(finger);
+    beginInertia(i, 0.2);
+    arm.quaternion.copy(turn(60)); applyInertia(i, 0.016);
+    arm.quaternion.copy(turn(60)); applyInertia(i, 0);
+    expect(arm.quaternion.angleTo(turn(0))).toBeLessThan(1e-6);
+  });
+});

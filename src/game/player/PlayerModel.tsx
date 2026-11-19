@@ -10,6 +10,7 @@ import type { ClipName } from "../animation/clips";
 import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
 import { emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
@@ -260,6 +261,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const diveLanded = useRef(-1);
 
   const moveIds = useMemo(() => new Set(moves.map((m) => m.id)), [moves]);
+  /** Inertial blending: each change of animation melts out of the pose on screen (animation/inertia.ts). */
+  const inertia = useRef<ReturnType<typeof createInertia> | null>(null);
 
   useEffect(() => {
     const m = new THREE.AnimationMixer(object);
@@ -274,6 +277,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     mixer.current = m;
     actions.current = a;
     current.current = null;
+    inertia.current = createInertia(object);
     return () => {
       m.stopAllAction();
       m.uncacheRoot(object);
@@ -287,12 +291,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     if (!next) return;
     next.timeScale = timeScale;
     if (current.current === name && currentSeq.current === seq) return;
-    extra.current?.fadeOut(fade);
+    // Switch at once (as responsive as a cut), and let the pose on screen melt into the new one.
+    if (inertia.current) beginInertia(inertia.current, inertiaSeconds(fade));
+    extra.current?.stop();
     extra.current = null;
     const prev = current.current ? actions.current[current.current] : null;
-    next.reset().fadeIn(fade).play();
+    if (prev && prev !== next) prev.stop();
+    next.reset().setEffectiveWeight(1).play();
     next.time = startAt;
-    if (prev && prev !== next) prev.fadeOut(fade);
     current.current = name;
     currentSeq.current = seq;
   }
@@ -307,17 +313,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const lower = actions.current[lowerKey];
     if (!upper || !lower) return;
     upper.timeScale = timeScale;
+    const changing = current.current !== key || currentSeq.current !== seq || extra.current !== lower;
+    if (changing && inertia.current) beginInertia(inertia.current, inertiaSeconds(ATTACK_FADE));
     if (current.current !== key || currentSeq.current !== seq) {
       const prev = current.current ? actions.current[current.current] : null;
-      upper.reset().fadeIn(ATTACK_FADE).play();
+      if (prev && prev !== upper) prev.stop();
+      upper.reset().setEffectiveWeight(1).play();
       upper.time = startAt;
-      if (prev && prev !== upper) prev.fadeOut(ATTACK_FADE);
       current.current = key;
       currentSeq.current = seq;
     }
     if (extra.current !== lower) {
-      extra.current?.fadeOut(ATTACK_FADE);
-      lower.reset().fadeIn(ATTACK_FADE).play();
+      extra.current?.stop();
+      lower.reset().setEffectiveWeight(1).play();
       extra.current = lower;
     }
     lower.timeScale = lowerScale;
@@ -483,7 +491,10 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     if (hands) resetHands(hands);
     // Hit pause: the pose holds (both fighters, for a moment, when a blow lands).
-    m.update(tNow < combat.hitstopUntil ? 0 : delta);
+    const step = tNow < combat.hitstopUntil ? 0 : delta;
+    m.update(step);
+    // The change of animation melts in (paused with the hit pause, like the clip).
+    if (inertia.current) applyInertia(inertia.current, step);
     // Hit flash: whoever is hit flashes white for an instant.
     if (combat.hitSeq !== flashSeq.current) {
       flashSeq.current = combat.hitSeq;
