@@ -97,6 +97,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     parryPressedAt: -1e9,
     lastFurrow: 0,
     fired: false,
+    /** Which way the last neutral evade sidestepped (1 right, -1 left). */
+    sidestep: 1,
     /** Holding a charging move (heavy kept down). */
     charging: false,
     lastBoostFx: 0,
@@ -678,7 +680,23 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     let dx = -Math.sin(input.yaw) * f + Math.cos(input.yaw) * r;
     let dz = -Math.cos(input.yaw) * f - Math.sin(input.yaw) * r;
     const len = Math.hypot(dx, dz);
-    if (len === 0) { dx = -Math.sin(input.yaw); dz = -Math.cos(input.yaw); } else { dx /= len; dz /= len; }
+    if (len === 0) {
+      dx = -Math.sin(input.yaw); dz = -Math.cos(input.yaw);
+      // No direction held, with the opponent close in front: a sidestep round them (alternating
+      // sides), not a dash straight into them.
+      const rb = playerBody.current;
+      const p = rb?.translation();
+      const foe = p ? nearestTarget(p.x, p.z, 6) : null;
+      const c = foe?.center();
+      if (p && c) {
+        const fx = c.x - p.x, fz = c.z - p.z;
+        const d = Math.hypot(fx, fz) || 1;
+        if ((fx * dx + fz * dz) / d > 0.3) {
+          s.sidestep = -s.sidestep;
+          dx = (-fz / d) * s.sidestep; dz = (fx / d) * s.sidestep;
+        }
+      }
+    } else { dx /= len; dz /= len; }
     let elevation = evade.kind === "dash" && evade.ground ? 0 : Math.asin(Math.max(-1, Math.min(1, -Math.sin(input.pitch))));
     if (playerState.grounded && elevation < 0) elevation = 0;
     const flat = Math.cos(elevation);
