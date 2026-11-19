@@ -118,6 +118,29 @@ describe("blocking", () => {
     expect(v.combat.hitUntil).toBeGreaterThan(performance.now() + 900);
   });
 
+  it("stone armour (earth) takes a share of a blow from any side, without a flinch, and wears", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    v.combat.guardMode = "armor";
+    v.combat.guard = 1;
+    expect(hitFighter(v, 20, fromBehind, { melee: true })).toBe(true);
+    expect(v.health.current).toBe(v.health.max - 8); // 40% gets through, even from behind
+    expect(v.combat.hitUntil).toBe(0); // no stagger: he fights on
+    expect(v.combat.guard).toBeLessThan(1);
+    expect(v.combat.guardMode).toBe("armor");
+  });
+
+  it("stone armour shatters when it is worn through, leaving him reeling", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    v.combat.guardMode = "armor";
+    v.combat.guard = 0.05;
+    hitFighter(v, 30, fromFront, { melee: true });
+    expect(v.combat.guardMode).toBe("none");
+    expect(v.combat.armorBrokenAt).toBeGreaterThan(0);
+    expect(v.combat.hitUntil).toBeGreaterThan(performance.now() + 500);
+  });
+
   it("a guard-breaking blow (a full kime) breaks a full guard in one hit", () => {
     const v = make("v");
     bindFighter(make("a"));

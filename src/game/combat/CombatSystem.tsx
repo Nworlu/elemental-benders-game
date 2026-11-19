@@ -1212,14 +1212,18 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const free = !combat.actionId && !combat.down && now >= combat.hitUntil && now >= combat.rollUntil && now >= combat.dashUntil;
       const wantShield = input.keys.has("KeyG") && combat.guard > 0.05 && (!waterLook || combat.water > 0.03);
       const wantGuard = input.keys.has("KeyV") && now >= combat.parryUntil;
-      combat.guardMode = free && wantShield ? "element" : free && wantGuard ? "guard" : "none";
-      if (combat.guardMode === "element") {
+      // An earth bender's G is stone armour: worn while moving and fighting, so it does not need him free.
+      const armour = earthLook && wantShield && !combat.down && (combat.guardMode === "armor" || combat.guard > 0.2);
+      combat.guardMode = armour ? "armor" : free && wantShield && !earthLook ? "element" : free && wantGuard ? "guard" : "none";
+      if (combat.guardMode === "armor") {
+        combat.guard = Math.max(0, combat.guard - GUARD.ARMOR_DRAIN * dt);
+      } else if (combat.guardMode === "element") {
         combat.guard = Math.max(0, combat.guard - GUARD.ELEMENT_DRAIN * dt);
         if (waterLook) combat.water = Math.max(0, combat.water - 0.12 * dt); // a shield of water uses water
       } else if (combat.guardMode === "none") {
         combat.guard = Math.min(1, combat.guard + GUARD.REGEN * dt);
       }
-      if (combat.guardMode !== "none") {
+      if (combat.guardMode === "guard" || combat.guardMode === "element") {
         combat.lockUntil = Math.max(combat.lockUntil, now + 120);
         combat.parryEndsAt = Math.max(combat.parryEndsAt, now + 60); // holds the guard pose
       }

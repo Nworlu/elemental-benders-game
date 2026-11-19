@@ -158,6 +158,8 @@ export function createCombat(kit: Kit) {
   guardMode: "none" as GuardMode,
   /** The guard meter (0..1): blocked hits wear it down; empty, the guard breaks. */
   guard: 1,
+  /** When the stone armour last shattered (for the burst of rock). */
+  armorBrokenAt: 0,
   /** When a hit was last blocked (the shield flashes). */
   blockedAt: -1e9,
   /** A ground slam: diving from the air (right click while airborne); the impact goes off on landing. */
@@ -168,7 +170,8 @@ export function createCombat(kit: Kit) {
 }
 
 export type CombatState = ReturnType<typeof createCombat>;
-export type GuardMode = "none" | "guard" | "element";
+/** "armor": an earth bender's stone armour (G): moves and fights, takes a share of every blow, never flinches. */
+export type GuardMode = "none" | "guard" | "element" | "armor";
 
 /**
  * Blocking. A plain guard takes a share of the damage from the front and lets
@@ -182,6 +185,13 @@ export const GUARD = {
   ELEMENT_DRAIN: 0.22, // per second while an element shield is up
   REGEN: 0.3, // per second while not guarding
   BREAK_STUN_MS: 1100,
+  /** Stone armour (earth, G): the share of a blow that gets through, the meter lost per point of damage, and its slow drain while worn. */
+  ARMOR_SHARE: 0.4,
+  ARMOR_WEAR: 1 / 150,
+  ARMOR_DRAIN: 0.07,
+  /** How fast an armoured fighter moves (share of normal), and how long the shattered armour stuns. */
+  ARMOR_WALK: 0.8,
+  ARMOR_BREAK_STUN_MS: 700,
   WALK: 0.4, // walking speed while guarding (share of normal)
   FRONT: -0.15, // a hit counts as from the front if its travel against the facing is past this
 } as const;

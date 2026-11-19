@@ -355,7 +355,8 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     // Guarding: a slow walk behind a plain guard, still behind an element shield.
     if (combat.guardMode !== "none" && !combat.down) {
-      const k = combat.guardMode === "guard" ? GUARD.WALK : 0;
+      // (stone armour only weighs him down; a guard is a slow walk; an element shield holds him still)
+      const k = combat.guardMode === "armor" ? GUARD.ARMOR_WALK : combat.guardMode === "guard" ? GUARD.WALK : 0;
       vx = _dir.x * PLAYER.walkSpeed * k;
       vz = _dir.z * PLAYER.walkSpeed * k;
     }

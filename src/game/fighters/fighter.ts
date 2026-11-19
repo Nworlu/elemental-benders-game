@@ -211,8 +211,36 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   }
   const heavy = info.heavy ?? damage >= 12;
 
-  // Blocked: from the front, while guarding. Only part of the damage gets through (none through an element shield).
   const c = f.combat;
+  // Stone armour (earth): from any side, a share of the blow gets through and he does not flinch; it wears with
+  // every blow, and shatters when it runs out, leaving him reeling a moment.
+  if (c.guardMode === "armor" && now >= c.invulnerableUntil && !held) {
+    c.guard = info.guardBreak ? 0 : Math.max(0, c.guard - damage * GUARD.ARMOR_WEAR);
+    holdForHitstop(c, now, HITSTOP.blocked, true);
+    if (by && info.melee) holdForHitstop(by.combat, now, HITSTOP.blocked, false);
+    const broken = c.guard <= 0;
+    const p = f.body.current?.translation();
+    if (p) emitHit({ point: { x: p.x, y: p.y + 0.6, z: p.z }, damage: 0, element: "earth", heavy: broken, label: broken ? "Armour shattered!" : "Armour" });
+    if (broken) {
+      c.guardMode = "none";
+      c.armorBrokenAt = now;
+      stunFromParry(c, now);
+      c.hitUntil = now + GUARD.ARMOR_BREAK_STUN_MS;
+      c.lockUntil = now + GUARD.ARMOR_BREAK_STUN_MS;
+      addShake(0.4);
+    }
+    if (by?.human) noteHitLanded(hitKind(by, info), now);
+    const through = Math.round(damage * GUARD.ARMOR_SHARE * (current && current !== f ? current.damageMul : 1));
+    if (through > 0 && !f.remote) {
+      f.health = applyDamage(f.health, through);
+      if (f.human) noteDamageTaken(through);
+      if (isDefeated(f.health)) knockOut(f, now, from);
+    }
+    changed();
+    return true;
+  }
+
+  // Blocked: from the front, while guarding. Only part of the damage gets through (none through an element shield).
   const fx = Math.sin(c.bodyYaw), fz = Math.cos(c.bodyYaw);
   const len = Math.hypot(from.x, from.z) || 1;
   const front = (from.x * fx + from.z * fz) / len < GUARD.FRONT; // the blow travels toward its face
