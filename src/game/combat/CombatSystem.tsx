@@ -18,7 +18,8 @@ import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from ".
 import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
-import { burning, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnIceWall } from "./effectsState";
+import { burning, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
+import type { Geyser } from "./effectsState";
 /** The wave she rides (her Tidal Wave) rolls slower and longer, so there is time to fight from it. */
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
@@ -26,7 +27,7 @@ import type { IceWall } from "./effectsState";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
-import { allTargets } from "./targets";
+import { allTargets, getTarget } from "./targets";
 import { bufferScale } from "../inputBuffer";
 import type { Target } from "./targets";
 
@@ -251,7 +252,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           emitHit({ point, damage: 0, element: "water", heavy: false, label: "Ice blocks it" });
           continue;
         }
-        if (t.onHit(damage, point, dir, { heavy, freezeMs, melee: true, guardBreak: full || a.guardBreak }) === false) continue; // dodged or parried
+        if (t.onHit(damage, point, dir, { heavy, freezeMs, melee: true, guardBreak: full || a.guardBreak, lift: a.lift, push: a.push, floors: a.floors }) === false) continue; // dodged or parried
         landed = true;
         gainSpecial(damage);
         emitHit({ point, damage, element: a.element, heavy });
@@ -308,6 +309,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         addShake(0.3);
       }
       if (a.fx === "calldown") calldown(a, now, p.x, p.z, dir);
+      if (a.fx === "geyser" || a.fx === "maelstrom") geyserFx(a, now, p, dir);
       // A wall of stone torn up in front (it stops shots), standing for a while.
       if (a.fx === "stonewall") {
         const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
@@ -320,7 +322,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       // Fire built into the ground (a move with a landing does it when it lands instead).
       if ((a.fx === "firewall" || a.fx === "firering") && !a.landFx) fireGroundFx(a.fx, now, p, dir);
       // (moves with an effect of their own, like a wave or a quake, do not also throw a shot)
-      const ownFx = a.fx === "calldown" || a.fx === "firewall" || a.fx === "firering" || a.fx === "stonewall" || a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
+      const ownFx = a.fx === "calldown" || a.fx === "firewall" || a.fx === "firering" || a.fx === "stonewall" || a.fx === "wave" || a.fx === "geyser" || a.fx === "maelstrom" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
         a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado";
       if (!hitAny && !combat.specialActive && !ownFx) {
         aimPoint(_aim, _pos);
@@ -685,6 +687,20 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     return "light";
   }
 
+  /** Which chain right mouse plays: its own string for each direction held (falls back to the plain heavy chain). */
+  function heavyChain(): ChainId {
+    const slots = getKit().slots;
+    const pick = (want: ChainId): ChainId => (slots[want] ? want : "heavy");
+    const k = input.keys;
+    const f = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
+    const r = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+    if (f < 0) return pick("heavyBack");
+    if (f > 0) return pick("heavyForward");
+    if (r < 0 && slots.heavySideLeft) return "heavySideLeft";
+    if (r !== 0) return pick("heavySide");
+    return "heavy";
+  }
+
   /**
    * A water bender needs water for every move: take it from the reserve and
    * pull it to her hands (from a pool if one is near, else from the flask at
@@ -926,13 +942,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         addShake(0.2);
         break;
       case "spinGuard": {
-        // It bursts out: a ring of fire round them, or a wave rolling forward.
+        // It bursts out: a ring of fire round them, or the still pool erupts under whoever is in front.
         if (a.element === "fire") fireGroundFx("firering", now, p, dir);
-        else {
-          const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
-          spawnWave(now, p.x + dir.x * 1.4, feet, p.z + dir.z * 1.4, dir.x, dir.z, 5, 3, a.damage);
-          addShake(0.45);
-        }
+        else geyserFx(a, now, p, dir);
         break;
       }
       case "stoneWall":
@@ -962,6 +974,115 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         break;
       }
     }
+  }
+
+  /**
+   * A geyser bursts out of the ground under whoever is in front (or a few
+   * metres ahead): it throws them up. A maelstrom is a great one that catches
+   * them, carries them high, holds them spinning, then drives them into the floor.
+   */
+  function geyserFx(a: MeleeAbility, now: number, p: { x: number; y: number; z: number }, dir: { x: number; z: number }) {
+    const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+    const big = a.fx === "maelstrom";
+    const found = targetInFront(p.x, p.z, dir, big ? 10 : 8, 0.35);
+    const at = found ? found.t.center() : { x: p.x + dir.x * 3.2, y: feet, z: p.z + dir.z * 3.2 };
+    const c = { x: at.x, z: at.z };
+    if (big) {
+      // (it tears up a pace beyond him, never round him: it draws its catch to its centre)
+      const d = Math.hypot(c.x - p.x, c.z - p.z);
+      if (d < 2.4) { c.x = p.x + dir.x * 2.4; c.z = p.z + dir.z * 2.4; }
+    }
+    if (big) spawnGeyser(now, c.x, feet, c.z, 4, { height: 4.6, width: 1.5, maelstrom: { holdMs: 1700, slamDamage: Math.round(a.damage * 1.5) } });
+    else spawnGeyser(now, c.x, feet, c.z, Math.round(a.damage * 0.8), { height: 3.6 });
+    spawnSplash(now, c.x, feet + 0.1, c.z, big ? 1.8 : 1.1);
+    addShake(big ? 0.5 : 0.3);
+  }
+
+  /** The fighter a target is, if it is one (a dummy is not). */
+  const fighterOf = (t: Target) => (t.owner ? getFighter(t.owner) : undefined);
+
+  /** This fighter's geysers: each throws whoever is over it; a maelstrom holds its catch up high, then slams it down. */
+  function tendGeysers(now: number) {
+    const rb = playerBody.current;
+    const me = rb ? rb.translation() : { x: 0, y: 0, z: 0 };
+    for (const g of geysers) {
+      if (!g.alive || g.owner !== fighterId) continue;
+      const age = now - g.bornAt;
+      if (age > g.ms) { releaseGeyser(g); g.alive = false; continue; }
+      if (age < GEYSER_RISE_MS) continue;
+      const from = (c: { x: number; z: number }) => ({ x: c.x - me.x, y: 0.4, z: c.z - me.z });
+      if (!g.maelstrom) {
+        if (g.struck) continue;
+        g.struck = true;
+        for (const t of allTargets()) {
+          if (!t.isAlive()) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - g.x, c.z - g.z) > g.width + t.radius + 0.3 || c.y - g.y > g.height + 1) continue;
+          if (t.onHit(g.damage, c, from(c), { heavy: true, lift: 11 }) === false) continue;
+          gainSpecial(g.damage);
+          emitHit({ point: c, damage: g.damage, element: "water", heavy: true });
+          spawnSplash(now, c.x, c.y, c.z, 0.9);
+        }
+        continue;
+      }
+      // A maelstrom: it catches the first one in reach as it rises.
+      if (!g.victim && !g.slammed && now < g.slamAt - 400) {
+        for (const t of allTargets()) {
+          if (!t.isAlive()) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - g.x, c.z - g.z) > g.width + t.radius + 0.8 || c.y - g.y > g.height + 1) continue;
+          if (t.onHit(g.damage, c, from(c), { heavy: true, special: true, lift: fighterOf(t) ? 0 : 12 }) === false) continue;
+          g.victim = t.id;
+          gainSpecial(g.damage);
+          emitHit({ point: c, damage: g.damage, element: "water", heavy: true, label: "Maelstrom!" });
+          break;
+        }
+      }
+      const t = g.victim ? getTarget(g.victim) : undefined;
+      const f = t ? fighterOf(t) : undefined;
+      if (t && !g.slammed && now < g.slamAt) {
+        // Held up in it, spinning, helpless; it grinds at them.
+        if (f) {
+          f.combat.suspend = { x: g.x, y: g.y + g.height * 0.62, z: g.z, until: g.slamAt + 40 };
+          f.combat.hitUntil = Math.max(f.combat.hitUntil, g.slamAt + 120);
+          f.combat.lockUntil = Math.max(f.combat.lockUntil, g.slamAt + 120);
+        }
+        if (now - g.lastTick > 320 && g.slamAt - now > 220 && t.isAlive()) {
+          g.lastTick = now;
+          const c = t.center();
+          if (t.onHit(3, c, from(c), { heavy: false, special: true }) !== false) {
+            gainSpecial(3);
+            emitHit({ point: c, damage: 3, element: "water", heavy: false });
+          }
+        }
+      } else if (!g.slammed && now >= g.slamAt) {
+        // ...then it collapses, and drives them down into the floor.
+        g.slammed = true;
+        if (f) f.combat.suspend = null;
+        if (t && t.isAlive()) {
+          const c = t.center();
+          if (t.onHit(g.slamDamage, c, from(c), { heavy: true, special: true, lift: -30, floors: true }) !== false) {
+            gainSpecial(g.slamDamage);
+            emitHit({ point: c, damage: g.slamDamage, element: "water", heavy: true, label: "Slammed!" });
+          }
+        }
+        // The water comes down with them: a crash of spray where they land.
+        spawnSplash(now, g.x, g.y + 0.1, g.z, 2.4);
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2;
+          spawnIceTile(now, g.x + Math.cos(ang) * 1.6, g.y + 0.03, g.z + Math.sin(ang) * 1.6);
+        }
+        addShake(0.9);
+      }
+    }
+  }
+
+  /** A geyser ending lets go of whoever it held. */
+  function releaseGeyser(g: Geyser) {
+    if (!g.victim) return;
+    const t = getTarget(g.victim);
+    const f = t ? fighterOf(t) : undefined;
+    if (f) f.combat.suspend = null;
   }
 
   /** The ground this fighter set burning: flames on it, and it hurts whoever stands in it. */
@@ -1358,6 +1479,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       }
     }
     tendBurning(now);
+    tendGeysers(now);
     // The wave ridden rolls out: she comes down off it as it falls.
     if (combat.waveRide && (now - combat.waveRide.bornAt > WAVE_RISE_MS + combat.waveRide.travelMs || combat.down)) combat.waveRide = null;
 
@@ -1469,7 +1591,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       if (cur && cur.kind === "melee" && combat.phase === "recovery" && !combat.specialActive && !combat.slamming) {
         const into = now - combat.actionStartedAt - cur.windupMs - cur.activeMs;
         if (into >= cur.recoveryMs * CANCEL_SHARE) {
-          const chain: ChainId | null = queued(s.heavyPressedAt, now) ? "heavy" : queued(s.attackPressedAt, now) ? lightChain() : null;
+          const chain: ChainId | null = queued(s.heavyPressedAt, now) ? heavyChain() : queued(s.attackPressedAt, now) ? lightChain() : null;
           const steps = chain ? kit.slots[chain] : undefined;
           const state = chain ? combat.chains[chain] : undefined;
           if (chain && steps && state && state.step >= 0 && steps[state.step]?.id === cur.id) {
@@ -1509,7 +1631,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (drawWater(kit.slots.special, now)) startAction(kit.slots.special, now);
       } else if (specialQueued(s.boltPressedAt, now) && tryChain("shot", now)) {
         s.boltPressedAt = input.keys.has("KeyQ") ? now : -1e9; // hold Q to keep firing
-      } else if (queued(s.heavyPressedAt, now) && tryChain("heavy", now)) {
+      } else if (queued(s.heavyPressedAt, now) && tryChain(heavyChain(), now)) {
         s.heavyPressedAt = input.heavyHeld ? now : -1e9;
       } else if (queued(s.attackPressedAt, now) && tryChain(lightChain(), now)) {
         s.attackPressedAt = input.attackHeld ? now : -1e9;

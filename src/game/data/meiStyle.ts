@@ -2,7 +2,7 @@
 // chain punches run on and on, and the water she bends rides them: the last of
 // a string throws a bolt of water, her trapping hand (bong sau) turns a blow
 // aside (deflect), and her strings end in water built into the fight the way
-// Lian's do: a wave thrown ahead as she drives in, a wall of ice as she backs
+// Lian's do: a geyser burst up under them as she drives in, a wall of ice as she backs
 // off, a ring of water at her waist firing blasts as she circles, and the spout
 // rising under her. Built from Mei's own Mixamo clips, and Lian's for casting.
 
@@ -56,13 +56,38 @@ const HEAVY = [
   m("mei_frozen_palm", "Frozen Palm", 14, 2.0, 1.0, 260, 360, PALM, BOTH(0.55), { step: 0.8, cooldown: 800, freeze: 1300 }),
 ];
 
-// Forward: chain punches driving in, a side kick, and a wave thrown ahead.
+// Forward: chain punches driving in, a side kick, and a fist that bursts a geyser up under them.
 const FORWARD = [
   m("mei_fwd_chain1", "Driving Chain", 5, 1.8, 0.7, 130, 130, CHAIN_1, L(0.4), { step: 2.8 }),
   m("mei_fwd_chain2", "Driving Chain", 5, 1.8, 0.7, 120, 130, CHAIN_2, R(0.4), { step: 2.8 }),
   m("mei_fwd_side_kick", "Side Kick", 11, 2.5, 0.9, 260, 300, SIDE_KICK, RF(0.55), { step: 2 }),
   m("mei_fwd_bolt", "Water Bolt", 10, 2.0, 0.8, 200, 280, STRAIGHT, R(0.5), { step: 1.6, launch: { speed: 30, radius: 0.35, lifetimeMs: 900 } }),
-  m("mei_wave", "Rolling Wave", 15, 2.4, 1.0, 300, 380, PALM, BOTH(0.6), { step: 0.6, cooldown: 900, fx: "wave" }),
+  m("mei_geyser_fist", "Geyser Fist", 14, 2.2, 1.0, 260, 380, STRAIGHT, R(0.6), { step: 0.8, cooldown: 900, fx: "geyser" }),
+];
+
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Straight Blast): chain punches run straight down the centre line,
+// each one a step deeper, then an ice-cased fist that blows them away.
+const HEAVY_FORWARD = [
+  m("mei_hf_blast1", "Straight Blast", 5, 1.8, 0.7, 120, 110, CHAIN_1, L(0.4), { step: 3.2 }),
+  m("mei_hf_blast2", "Straight Blast", 5, 1.8, 0.7, 110, 110, CHAIN_2, R(0.4), { step: 3.2 }),
+  m("mei_hf_blast3", "Straight Blast", 5, 1.8, 0.7, 110, 110, CHAIN_3, L(0.4), { step: 3.2 }),
+  m("mei_hf_blast4", "Straight Blast", 6, 1.8, 0.7, 110, 140, CHAIN_4, R(0.42), { step: 3.2 }),
+  m("mei_hf_ram", "Ice Ram", 14, 2.0, 0.95, 260, 380, STRAIGHT, R(0.6), { step: 2, cooldown: 900, guardBreak: true, push: 15 }),
+];
+// Back (Sticky Hands): the trapping arm turns their blow aside, a whip of water
+// from her sleeve drags them back in, a freezing elbow, and the rising fist that launches them.
+const HEAVY_BACK = [
+  m("mei_hb_bong", "Sticky Hands", 6, 1.7, 0.9, 200, 220, BONG_SAU, BOTH(0.45), { step: -1.4, deflect: 700 }),
+  m("mei_hb_whip", "Sleeve Whip", 8, 3.4, 0.8, 200, 220, CHAIN_4, R(0.45), { step: -0.2, pull: 8 }),
+  m("mei_hb_elbow", "Frozen Elbow", 11, 1.6, 0.85, 220, 260, ELBOW, RE(0.5), { step: 1.2, freeze: 700 }),
+  m("mei_hb_rise", "Rising Fist", 13, 1.8, 0.9, 220, 340, UPPERCUT, R(0.55), { step: 1, cooldown: 900, lift: 9 }),
+];
+// Sideways (Tidal Pivot): a turning wheel round them, a stopping side kick, and a sweep on ice that floors them.
+const HEAVY_SIDE = [
+  m("mei_hs_wheel", "Pivoting Wheel", 11, 2.4, 1.1, 380, 320, COMPASSO, RF(0.6), { step: 0, side: 1.8 }),
+  m("mei_hs_side", "Stopping Side Kick", 12, 2.5, 0.9, 260, 300, SIDE_KICK, RF(0.55), { step: 0.6, side: 1 }),
+  m("mei_hs_sweep", "Ice Sweep", 12, 2.2, 1.0, 220, 340, LOW_KICK, LF(0.55), { step: 0.6, cooldown: 800, freeze: 600, floors: true }),
 ];
 
 // Back: the trapping arm as she gives ground, a low kick, and a wall of ice between you.
@@ -122,15 +147,15 @@ export const wingChun: StyleDef = {
   name: "Wing Chun",
   art: "Wing Chun",
   element: "water",
-  summary: "Close, fast and straight: long runs of chain punches with water riding them, a trapping hand that turns blows aside, and strings that end in water: a wave, a wall of ice, a ring of water, a spout.",
+  summary: "Close, fast and straight: long runs of chain punches with water riding them, a trapping hand that turns blows aside, and strings that end in water: a geyser, a wall of ice, a ring of water, a spout.",
   clips: ACROBAT_CLIPS,
-  comboNames: { light: "Centre Line", heavy: "Trapping Hands", forward: "Driving Tide", back: "Still Pool", side: "Tidal Ring", sideLeft: "Rising Spout", air: "Falling Rain", slam: "Ice Drop", shot: "Ice Shards" },
+  comboNames: { light: "Centre Line", heavy: "Trapping Hands", heavyForward: "Straight Blast", heavyBack: "Sticky Hands", heavySide: "Tidal Pivot", forward: "Driving Tide", back: "Still Pool", side: "Tidal Ring", sideLeft: "Rising Spout", air: "Falling Rain", slam: "Ice Drop", shot: "Ice Shards" },
   // How it feels: a blur of light, quick hits.
   feel: { pace: 1.35, weight: 0.6, move: 1.05, jump: 1 },
   // A tight guard on the centre line between moves (until her own idle: a boxer's guard).
   stance: "/animations/rin/boxing-idle.fbx",
   slots: {
-    light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
+    light: LIGHT, heavy: HEAVY, heavyForward: HEAVY_FORWARD, heavyBack: HEAVY_BACK, heavySide: HEAVY_SIDE, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
     // X, held: water drawn up her arms and frozen round her fists; for a while after, every strike freezes.
     bend: bend(m("mei_ice_fists", "Ice Fists", 1, 1.6, 0.8, 260, 300, BONG_SAU, BOTH(0.6), { step: 0, cooldown: 9000 }), "imbue", 1600),

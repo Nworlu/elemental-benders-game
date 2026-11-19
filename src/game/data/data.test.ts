@@ -187,11 +187,38 @@ describe("Aera (air, Baguazhang)", () => {
   });
 });
 
+describe("heavy strings", () => {
+  it("every hero's style has its own heavy string for each direction, each ending in something the plain heavy does not", () => {
+    for (const style of Object.values(STYLES)) {
+      const s = style.slots;
+      for (const c of ["heavyForward", "heavyBack", "heavySide"] as const) {
+        const chain = s[c];
+        expect(chain?.length ?? 0, `${style.id} ${c}`).toBeGreaterThanOrEqual(3);
+        const last = chain![chain!.length - 1];
+        // (a finisher that changes the fight: a launch, a push, a pull, a floor, a guard break, or the element worked)
+        const changes = !!(last.lift || last.push || last.floors || last.guardBreak || last.fx || last.launch || last.charge || last.freezeMs);
+        expect(changes, `${style.id} ${c} finisher`).toBe(true);
+      }
+    }
+  });
+
+  it("only Lian throws a tidal wave: the other water styles end in their own water", () => {
+    for (const style of Object.values(STYLES)) {
+      if (style.id === "tai-chi") continue;
+      const moves = Object.values(style.slots).flatMap((v) => (Array.isArray(v) ? v : []));
+      const wave = moves.filter((m) => (m as MeleeAbility).fx === "wave").map((m) => m.id);
+      expect(wave, style.id).toEqual([]);
+      const flurry = style.slots.ultimate?.flurry ?? [];
+      expect(flurry.some((m) => m.fx === "wave"), `${style.id} ultimate`).toBe(false);
+    }
+  });
+});
+
 describe("combo names", () => {
   it("every style names each of its combos, its dive slam and its shots, with no name used twice", () => {
     for (const style of Object.values(STYLES)) {
       const n = style.comboNames ?? {};
-      const missing = (["light", "heavy", "forward", "back", "side", "sideLeft", "air", "spout", "shot"] as const)
+      const missing = (["light", "heavy", "forward", "back", "side", "sideLeft", "air", "spout", "shot", "heavyForward", "heavyBack", "heavySide", "heavySideLeft"] as const)
         .filter((c) => style.slots[c]?.length && !n[c]);
       if (style.slots.air?.length && !n.slam) missing.push("slam" as never);
       expect(missing, style.id).toEqual([]);

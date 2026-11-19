@@ -29,7 +29,7 @@ type Base = {
   anim?: AnimCut;
   limb?: Limb;
   /** Extra effect when the move lands (a pillar of fire, a big explosion). */
-  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown" | "firewall" | "firering" | "entomb" | "stonewall";
+  fx?: "pillar" | "explosion" | "wave" | "vortex" | "ring" | "icewall" | "quake" | "spikes" | "gust" | "tornado" | "shockwave" | "calldown" | "firewall" | "firering" | "entomb" | "stonewall" | "geyser" | "maelstrom";
   /**
    * The clip is drawn moving one way; when the player moves the other way (this
    * strafe sign: 1 = right, -1 = left), a mirrored copy plays instead.
@@ -79,6 +79,12 @@ export type MeleeAbility = Base & {
   charge?: { holdAt: number; maxMs: number; damageMul: number };
   /** Breaks a guard outright when it is blocked. */
   guardBreak?: boolean;
+  /** Launches whoever it hits straight up (m/s): a juggle starter. */
+  lift?: number;
+  /** Drives whoever it hits away (m/s): a blow that carries them across the floor. Below zero, it pulls them in. */
+  push?: number;
+  /** Floors whoever it hits at once (a sweep, a slam), however short the combo before it. */
+  floors?: boolean;
   /** Turns blows aside from its start for this long (a parry built into the move: a strike is stopped, a shot sent back). */
   deflectMs?: number;
   /** Sets the ground under whoever it hits burning, for this long. */

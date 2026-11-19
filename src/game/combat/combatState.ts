@@ -125,6 +125,8 @@ export function createCombat(kit: Kit) {
   /** Imbued (a bend): until when every strike carries the element, and which (fire burns, water freezes). */
   imbueUntil: 0,
   /** Riding a tidal wave (water's special): the wave's start, way and height, while it rolls. */
+  /** Held up in the element (a geyser, a maelstrom): carried to this point until then, helpless. */
+  suspend: null as null | { x: number; y: number; z: number; until: number },
   waveRide: null as null | { x: number; y: number; z: number; dx: number; dz: number; bornAt: number; height: number; travelMs: number; speed: number },
   /** A water bender's reserve (0..1): every move draws from it; it refills by a pool or slowly from the flask. */
   water: 1,
@@ -237,7 +239,7 @@ export function resetCombatForKit(c: CombatState, kit: Kit): void {
  * a long combo ends in a knockdown and a moment of safety, so nobody is
  * juggled forever. Returns false when the hit was dodged (invulnerable).
  */
-export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, dirZ = 0, freezeMs = 0, push = 0, lift = 0, special = false): boolean {
+export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, dirZ = 0, freezeMs = 0, push = 0, lift = 0, special = false, floors = false): boolean {
   if (now < c.invulnerableUntil) return false; // dodging, rolling or mid-special: untouched
   c.actionId = null;
   c.phase = "idle";
@@ -252,10 +254,10 @@ export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, 
   // (a special's hits do not count toward a knockdown: it plays out in full, its finisher does the throwing)
   if (!special) c.comboTaken++;
   c.comboTakenAt = now;
-  const knockdown = c.comboTaken >= KNOCKDOWN_HITS;
+  const knockdown = floors || c.comboTaken >= KNOCKDOWN_HITS;
   const stagger = Math.max(knockdown ? KNOCKDOWN_MS : heavy ? HEAVY_STAGGER_MS : LIGHT_STAGGER_MS, freezeMs);
   if (knockdown) c.knockedDownAt = now;
-  if (lift > 0) c.launchVy = lift;
+  if (lift !== 0) c.launchVy = lift; // (below zero: driven down into the floor)
   c.hitUntil = now + stagger;
   c.lockUntil = now + stagger;
   // Brief safety after a knockdown (or any hit, for the dummies' old rules), none in the middle of a combo.
@@ -263,12 +265,14 @@ export function receiveHit(c: CombatState, now: number, heavy = true, dirX = 0, 
   if (knockdown) c.comboTaken = 0;
   // Every blow moves its victim: a little for a light one (not so far that a combo stops reaching),
   // more for a heavy one, and a knockdown throws them.
+  // (a push below zero is a pull: a water whip, a vacuum, yanking them in toward the one who struck)
   const len = Math.hypot(dirX, dirZ);
   if (len > 0) {
-    c.knockDirX = dirX / len;
-    c.knockDirZ = dirZ / len;
-    c.knockSpeed = Math.max(push, knockdown ? 9 : heavy ? 5.5 : KNOCK.lightSpeed);
-    c.knockUntil = now + (knockdown ? 260 : push > 0 ? 240 : heavy ? 170 : KNOCK.lightMs);
+    const pull = push < 0;
+    c.knockDirX = (pull ? -dirX : dirX) / len;
+    c.knockDirZ = (pull ? -dirZ : dirZ) / len;
+    c.knockSpeed = pull ? -push : Math.max(push, knockdown ? 9 : heavy ? 5.5 : KNOCK.lightSpeed);
+    c.knockUntil = now + (knockdown && !pull ? 260 : push !== 0 ? 240 : heavy ? 170 : KNOCK.lightMs);
   }
   return true;
 }

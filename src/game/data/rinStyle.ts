@@ -47,6 +47,28 @@ const HEAVY = [
   m("rin_clinch_finish", "Eight Limbs", 17, 2.2, 1.2, 340, 420, BODY_KICK, RF(0.65), { step: 0.6, cooldown: 900, fx: "firering" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Burning Charge): the teep, a spear elbow that splits any guard, and a
+// rising knee that launches them off a column of fire.
+const HEAVY_FORWARD = [
+  m("rin_hf_teep", "Driving Teep", 10, 2.6, 0.9, 230, 260, TEEP, RF(0.5), { step: 2.6 }),
+  m("rin_hf_spear", "Splitting Elbow", 13, 1.8, 0.9, 280, 300, SPEAR_ELBOW, RE(0.55), { step: 3, guardBreak: true, ignite: 1500 }),
+  m("rin_hf_knee", "Skyward Knee", 15, 1.9, 1.0, 280, 380, RISING_KNEE, RK(0.6), { step: 2, cooldown: 900, fx: "pillar", lift: 9 }),
+];
+// Back (Counter Fire): a checking kick that turns their blow aside as she gives
+// ground, a counter hook that sets them alight, and a fist driven down that floors them.
+const HEAVY_BACK = [
+  m("rin_hb_check", "Check", 9, 2.0, 0.9, 220, 250, LOW_KICK, RF(0.5), { step: -1.6, evade: 250, deflect: 400 }),
+  m("rin_hb_hook", "Counter Hook", 12, 1.9, 0.9, 250, 280, HOOK, L(0.55), { step: 1, ignite: 1500 }),
+  m("rin_hb_hammer", "Hammer of Embers", 15, 1.9, 1.0, 280, 400, DROP_FIST, R(0.6), { step: 1, cooldown: 900, fx: "firering", floors: true }),
+];
+// Sideways (Dump): a turning knee, a body kick, and the dump: a sweep that drops them onto burning ground.
+const HEAVY_SIDE = [
+  m("rin_hs_knee", "Turning Knee", 11, 1.6, 0.85, 270, 260, KNEE, LK(0.5), { step: 0, side: 2.2, evade: 200 }),
+  m("rin_hs_body", "Turning Body Kick", 13, 2.4, 1.0, 320, 320, BODY_KICK, RF(0.55), { step: 0.4, side: 1.4 }),
+  m("rin_hs_dump", "Burning Dump", 12, 2.1, 1.1, 260, 360, LOW_KICK, RF(0.6), { step: 0.6, cooldown: 800, ignite: 3000, floors: true }),
+];
+
 // Forward: the teep, a burning cross, and a flying knee that comes down in flames.
 const FORWARD = [
   m("rin_teep", "Teep", 9, 2.6, 0.9, 220, 260, TEEP, RF(0.5), { step: 2.4 }),
@@ -129,11 +151,11 @@ export const muayThai: StyleDef = {
   summary: "The art of eight limbs, burning: elbows and knees that set the ground alight, shin kicks, and fire built into her strings (a wall of flame as she backs off, a ring of fire as she circles).",
   stance: "/animations/rin/boxing-idle.fbx",
   clips: ACROBAT_CLIPS,
-  comboNames: { light: "Eight Limbs", heavy: "Burning Clinch", forward: "Flying Fire", back: "Fire Line", side: "Ring of Fire", sideLeft: "Wildfire Path", air: "Falling Knee", slam: "Meteor Knee", shot: "Ember Snap" },
+  comboNames: { light: "Eight Limbs", heavy: "Burning Clinch", heavyForward: "Burning Charge", heavyBack: "Counter Fire", heavySide: "Burning Dump", forward: "Flying Fire", back: "Fire Line", side: "Ring of Fire", sideLeft: "Wildfire Path", air: "Falling Knee", slam: "Meteor Knee", shot: "Ember Snap" },
   // How it feels: relentless and hard, always coming forward.
   feel: { pace: 1.12, weight: 1.15, move: 1.08, jump: 1 },
   slots: {
-    light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
+    light: LIGHT, heavy: HEAVY, heavyForward: HEAVY_FORWARD, heavyBack: HEAVY_BACK, heavySide: HEAVY_SIDE, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
     // X, held: fire gathered into her fists, elbows, knees and shins; for a while after, every strike burns.
     bend: bend(m("rin_burning_limbs", "Burning Limbs", 1, 1.6, 0.8, 300, 300, ELBOW, RE(0.6), { step: 0, cooldown: 9000 }), "imbue", 1600),

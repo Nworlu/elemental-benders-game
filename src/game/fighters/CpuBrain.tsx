@@ -266,7 +266,7 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
         if (b.heavy) {
           input.heavyQueued = true;
           // A heavy that charges (Kenzo's kime): often held a while before it is let go.
-          if (me.kit.slots.heavy?.[0]?.charge && !me.combat.actionId && rnd() < 0.6) {
+          if (me.kit.slots.heavy?.[0]?.charge && !b.chainKey && !me.combat.actionId && rnd() < 0.6) {
             b.holdHeavyUntil = now + 300 + rnd() * 900;
             input.heavyHeld = true;
           }
@@ -397,7 +397,17 @@ function startCombo(me: Fighter, p: CpuProfile, b: Brain, now: number): void {
   if (slots.sideLeft || slots.side) keys.push("KeyA");
   b.plan = "pressure";
   b.heavy = rnd() < p.heavyChance;
-  b.chainKey = b.heavy ? null : pick(keys);
+  if (b.heavy) {
+    // A heavy string: plain, or the one for a direction (the breaker only up close).
+    const hk: (string | null)[] = [null, null];
+    if (slots.heavyForward && b.range === "close") hk.push("KeyW");
+    if (slots.heavyBack) hk.push("KeyS");
+    if (slots.heavySide) hk.push("KeyD");
+    if (slots.heavySideLeft || slots.heavySide) hk.push("KeyA");
+    b.chainKey = pick(hk);
+  } else {
+    b.chainKey = pick(keys);
+  }
   b.presses = 1 + Math.floor(rnd() * p.comboMax);
   b.nextPressAt = now;
   b.planUntil = now + 4000;

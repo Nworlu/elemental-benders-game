@@ -78,6 +78,28 @@ const KAEL_LIGHT: MeleeAbility[] = [
   kaelAcro("fire_meia_lua", "Crescent Flame", 15, CAPOEIRA.meiaLuaFrente, "LeftFoot", { windupMs: 360, recoveryMs: 380, range: 2.6, radius: 1.2, stepSpeed: 1, fx: "pillar" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+/** Forward (Tiger Charge): a charging cross, a burning knee, and a leaping tiger kick that throws them across the floor. */
+const KAEL_HEAVY_FORWARD: MeleeAbility[] = [
+  kaelLib("lib_driving_cross", "fire_hf_cross", "Charging Tiger", { stepSpeed: 3.6, damage: 11 }),
+  kaelLib("lib_knee", "fire_hf_knee", "Burning Knee", { stepSpeed: 2, damage: 12, ignite: 1500 }),
+  kaelAcro("fire_hf_leap", "Tiger Leap Kick", 17, CAPOEIRA.jumpAttack, "RightFoot", { windupMs: 520, recoveryMs: 380, range: 2.6, radius: 1.2, stepSpeed: 1.2, cooldownMs: 900, push: 13, fx: "pillar" }),
+];
+/** Back (Dragon's Retreat): a stop kick, raking talons that set them alight, and a rising flip kick that launches whoever followed. */
+const KAEL_HEAVY_BACK: MeleeAbility[] = [
+  kaelLib("lib_rear_kick", "fire_hb_stop", "Stop Kick", { stepSpeed: -1.6, evasionMs: 250, damage: 10 }),
+  kaelLib("lib_claw", "fire_hb_claw", "Raking Talons", { stepSpeed: -0.6, damage: 12, ignite: 2000 }),
+  kaelAcro("fire_hb_rising", "Rising Dragon", 15, CAPOEIRA.flipKick, "RightFoot", {
+    windupMs: 520, evasionMs: 450, cooldownMs: 900, lift: 9, fx: "pillar", leap: { up: 5.5, forward: 3, ms: 420, delayMs: 140 },
+  }),
+];
+/** Sideways (Burning Circle): a circling hook, a low compass, and a sweep that takes their legs onto burning ground. */
+const KAEL_HEAVY_SIDE: MeleeAbility[] = [
+  kaelLib("lib_looping_hook", "fire_hs_hook", "Circling Hook", { stepSpeed: 0, stepSide: 2.4, evasionMs: 200, damage: 11 }),
+  kaelAcro("fire_hs_compass", "Ember Compass", 13, CAPOEIRA.meiaLuaCompasso, "RightFoot", { windupMs: 400, recoveryMs: 340, stepSide: 1.4, cooldownMs: 0 }),
+  kaelAcro("fire_hs_sweep", "Ash Rasteira", 14, CAPOEIRA.rasteira, "LeftFoot", { windupMs: 360, recoveryMs: 380, cooldownMs: 900, floors: true, ignite: 2500 }),
+];
+
 /** Fire: Northern Shaolin. Long, fast, linear; big kicks; aggressive pressure. */
 export const northernShaolin: StyleDef = {
   id: "northern-shaolin",
@@ -86,7 +108,7 @@ export const northernShaolin: StyleDef = {
   element: "fire",
   summary: "Long, fast and linear. Kicks, lunges, flame arcs and relentless pressure.",
   // What each combo is called in the move list.
-  comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", sideLeft: "Ember Arc", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
+  comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", heavyForward: "Tiger Charge", heavyBack: "Dragon's Retreat", heavySide: "Burning Circle", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", sideLeft: "Ember Arc", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
   // How it feels: the standard: long, fast and linear.
   feel: { pace: 1, weight: 1, move: 1, jump: 1 },
   slots: {
@@ -98,6 +120,9 @@ export const northernShaolin: StyleDef = {
       kaelAcro("fire_chapeu", "Burning Chapeu", 13, CAPOEIRA.chapeuDeCouro, "LeftFoot", { windupMs: 420, recoveryMs: 340, range: 2.6, radius: 1.15, stepSpeed: 0.8, cooldownMs: 0 }),
       ...withCuts(TIGER_COMBO).slice(3),
     ],
+    heavyForward: KAEL_HEAVY_FORWARD,
+    heavyBack: KAEL_HEAVY_BACK,
+    heavySide: KAEL_HEAVY_SIDE,
     air: withCuts(AIR_COMBO),
     // Lunges in, then the comet kick: a leap on a jet of fire that lands in a ring of flame.
     forward: [

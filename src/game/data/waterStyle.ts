@@ -171,6 +171,30 @@ export const WATER_HEAVY: readonly MeleeAbility[] = [
   { ...m("water_great_tide", "Great Tide", 18, 2.4, 1.0, 420, 460, cut(FCAST, 0.5, 0.9, 1.5), both(0.65), { step: 0, cooldown: 900 }), fx: "wave" as const },
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Octopus Reach): her water stretched into long whips: one lashes out
+// and drags them in, both hands drive a torrent into them, and the ground under
+// them erupts in a geyser that throws them up for her to follow.
+export const WATER_HEAVY_FORWARD: readonly MeleeAbility[] = [
+  { ...m("water_hf_whip", "Water Whip", 10, 3.4, 0.85, 280, 260, LASH(), right(0.5), { step: 1.6 }), push: -8 },
+  m("water_hf_torrent", "Twin Torrent", 12, 2.6, 1.0, 260, 300, PUSH(), both(0.55), { step: 1.8 }),
+  m("water_hf_geyser", "Geyser Palm", 15, 2.6, 1.1, 320, 380, PALM(0.5), both(0.65), { step: 0.4, cooldown: 900, fx: "geyser" }),
+];
+// Back (Undertow): her guard turns their blow aside as she gives ground, a
+// freezing whip pulls whoever follows into reach, and a crescent of ice locks them.
+export const WATER_HEAVY_BACK: readonly MeleeAbility[] = [
+  { ...m("water_hb_ebb", "Ebbing Guard", 6, 2.0, 1.0, 240, 260, cut(FBLOCK, 0.05, 0.35, 1.3), both(0.45), { step: -1.8, evade: 300 }), deflectMs: 500 },
+  { ...m("water_hb_whip", "Freezing Whip", 9, 3.6, 0.85, 280, 260, LASH(), right(0.5), { step: -0.4, freeze: 700 }), push: -9 },
+  m("water_hb_crescent", "Frozen Crescent", 15, 2.6, 1.2, 400, 380, CRESCENT, foot(0.6), { step: 2, cooldown: 900, freeze: 1600 }),
+];
+// Sideways (Riptide): a cartwheel round them, a sweeping arm whose water
+// drags them off their line, and a low sweep that takes their legs.
+export const WATER_HEAVY_SIDE: readonly MeleeAbility[] = [
+  m("water_hs_wheel", "Riptide Wheel", 9, 2.2, 1.0, 360, 300, CARTWHEEL, rfoot(0.55), { step: 0, side: 4.5, evade: 600, stepAll: true, mirrorWhen: 1 }),
+  { ...m("water_hs_drag", "Riptide", 11, 3.0, 1.1, 300, 300, SWEEP, both(0.55), { step: 0, side: 1.2 }), push: -6 },
+  { ...m("water_hs_sweep", "Tidal Sweep", 13, 2.4, 1.2, 340, 360, CAPOEIRA.rasteira, foot(0.6), { step: 0.4, cooldown: 800 }), floors: true },
+];
+
 // Ice shots (Q): water drawn from the source freezes into shards as it leaves her
 // hands. Two quick shards, then a great spear that freezes what it hits.
 export const WATER_SHOTS: readonly ProjectileAbility[] = [
@@ -229,7 +253,7 @@ export const taiChi: StyleDef = {
   element: "water",
   summary: "Flowing and circular. Bends water from pools or a flask (never from nothing): lashes, pushes, waves, and ice that freezes, slides and spears.",
   // What each combo is called in the move list.
-  comboNames: { light: "Flowing River", heavy: "Crashing Tide", forward: "Rising Current", back: "Ebbing Tide", side: "Whirlpool Step", sideLeft: "Undertow", air: "Falling Rain", slam: "Waterfall Drop", spout: "Geyser Barrage", shot: "Frost Shards" },
+  comboNames: { light: "Flowing River", heavy: "Crashing Tide", heavyForward: "Octopus Reach", heavyBack: "Undertow Guard", heavySide: "Riptide", forward: "Rising Current", back: "Ebbing Tide", side: "Whirlpool Step", sideLeft: "Undertow", air: "Falling Rain", slam: "Waterfall Drop", spout: "Geyser Barrage", shot: "Frost Shards" },
   // How it feels: flowing: unhurried, a light touch.
   feel: { pace: 0.95, weight: 0.85, move: 1, jump: 1 },
   // Her stance between moves: the slow Tai Chi form itself.
@@ -237,6 +261,9 @@ export const taiChi: StyleDef = {
   slots: {
     light: WATER_LIGHT,
     heavy: WATER_HEAVY,
+    heavyForward: WATER_HEAVY_FORWARD,
+    heavyBack: WATER_HEAVY_BACK,
+    heavySide: WATER_HEAVY_SIDE,
     forward: WATER_FORWARD,
     back: WATER_BACK,
     side: WATER_SIDE,

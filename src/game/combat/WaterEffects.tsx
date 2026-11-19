@@ -7,7 +7,7 @@ import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import {
   ICE_SHELL_COUNT, ICE_TILE_COUNT, ICE_TILE_LIFE_MS, PROJECTILE_COUNT, RIBBON_COUNT, RIBBON_LIFE_MS, RIBBON_POINTS, SPLASH_COUNT, SPLASH_LIFE_MS,
-  WAVE_COUNT, WAVE_FALL_MS, WAVE_RISE_MS,
+  WAVE_COUNT, WAVE_FALL_MS, WAVE_RISE_MS, GEYSER_COUNT, GEYSER_RISE_MS, geysers,
   RING_MS, VORTEX_GATHER_MS, VORTEX_MS, VORTEX_RADIUS, iceShells, iceTiles, projectiles, pushRibbon, ribbons, shatter, spawnSpark, spawnSplash, splashes, waveDistance, waves,
 } from "./effectsState";
 
@@ -406,6 +406,43 @@ function updateVortex(f: Fighter | undefined, m: THREE.Mesh | null, mat: THREE.S
   }
 }
 
+/** Geysers: a column bursts up, foams at its crown, and falls; a maelstrom spins high, then crashes down. */
+function updateGeysers(cols: (THREE.Mesh | null)[], crowns: (THREE.Mesh | null)[], mats: THREE.ShaderMaterial[], now: number, dt: number, time: number) {
+  for (let i = 0; i < GEYSER_COUNT; i++) {
+    const m = cols[i], c = crowns[i], g = geysers[i];
+    if (!m || !c) continue;
+    if (!g.alive) { m.visible = false; c.visible = false; continue; }
+    const age = now - g.bornAt;
+    const rise = 1 - Math.pow(1 - Math.min(1, age / GEYSER_RISE_MS), 3);
+    const fade = Math.max(0, Math.min(1, (g.ms - age) / 260));
+    // (a maelstrom collapses fast once it has slammed its catch down)
+    const collapse = g.maelstrom && g.slammed ? Math.max(0, 1 - (now - g.slamAt) / 200) : 1;
+    const h = Math.max(0.05, g.height * rise * (g.maelstrom ? collapse : 0.35 + 0.65 * fade));
+    const w = g.width * (g.maelstrom ? 1 + 0.08 * Math.sin(time * 9) : 0.8 + 0.25 * (1 - rise));
+    m.visible = true;
+    m.position.set(g.x, g.y, g.z);
+    m.rotation.y += dt * (g.maelstrom ? 14 : 5);
+    m.scale.set(w, h, w);
+    mats[i].uniforms.uAlpha.value = g.maelstrom ? Math.min(fade, 0.62 * collapse) : fade; // (see-through: whoever it holds shows inside)
+    c.visible = true;
+    c.position.set(g.x, g.y + h - 0.25, g.z);
+    c.scale.set(w * 0.9, 0.5 + 0.3 * Math.sin(time * 14), w * 0.9);
+    // Spray off the crown, and for a maelstrom streams racing up round it.
+    if (Math.random() < 0.8) {
+      const a = Math.random() * Math.PI * 2;
+      spawnSpark(now, g.x + Math.cos(a) * w * 0.6, g.y + h, g.z + Math.sin(a) * w * 0.6, Math.cos(a) * 3, 2 + Math.random() * 3, Math.sin(a) * 3, 0.1, 520);
+    }
+    if (g.maelstrom && collapse > 0) {
+      for (let k = 0; k < 3; k++) {
+        const ang = time * 11 + k * 2.094;
+        const y = h * (0.5 + 0.48 * Math.sin(time * 3 + k * 2.1));
+        const r = (0.7 + (y / Math.max(0.1, h)) * 0.8) * g.width;
+        pushRibbon("geyser:" + i + ":" + k, now, g.x + Math.cos(ang) * r, g.y + y, g.z + Math.sin(ang) * r, 0.24);
+      }
+    }
+  }
+}
+
 /** The ring of water at her waist: spinning, rippling, with two streams racing around it. */
 function updateWaistRing(f: Fighter | undefined, m: THREE.Mesh | null, mat: THREE.ShaderMaterial, now: number, dt: number, time: number) {
   if (!m) return;
@@ -532,8 +569,10 @@ export function WaterEffects() {
   const gatherRefs = useRef<(THREE.Mesh | null)[]>([]);
   const ringRefs = useRef<(THREE.Mesh | null)[]>([]);
   const capRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const geyserRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const crownRefs = useRef<(THREE.Mesh | null)[]>([]);
 
-  const { ribbonGeoms, ribbonMat, orbGeom, orbMat, splashGeom, splashMats, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom } = useMemo(() => {
+  const { ribbonGeoms, ribbonMat, orbGeom, orbMat, splashGeom, splashMats, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom, geyserMats } = useMemo(() => {
     const geoms = Array.from({ length: RIBBON_COUNT }, () => {
       const g = new THREE.BufferGeometry();
       // Two crossed strips per ribbon, so a stream has body from any angle
@@ -615,6 +654,13 @@ export function WaterEffects() {
       }
       vortexGeom.computeVertexNormals();
     }
+    const geyserMats = Array.from({ length: GEYSER_COUNT }, () => new THREE.ShaderMaterial({
+      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      uniforms: {
+        uTime: { value: 0 }, uWobble: { value: 0.16 }, uAlpha: { value: 1 }, uFoamTop: { value: 0 }, uBase: { value: 0.5 },
+        uSwirl: { value: 1 }, uRipple: { value: 0.05 },
+      }, ...base,
+    }));
     const gatherMats = Array.from({ length: FIGHTER_SLOTS }, () => new THREE.ShaderMaterial({
       vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
       uniforms: {
@@ -636,7 +682,7 @@ export function WaterEffects() {
     // A crown: an open, flared cylinder from y = 0 to 1.
     const splashGeom = new THREE.CylinderGeometry(1.25, 0.5, 1, 40, 8, true);
     splashGeom.translate(0, 0.5, 0);
-    return { ribbonGeoms: geoms, ribbonMat, orbGeom, orbMat, splashGeom, splashMats, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom };
+    return { ribbonGeoms: geoms, ribbonMat, orbGeom, orbMat, splashGeom, splashMats, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom, geyserMats };
   }, []);
 
   useEffect(
@@ -646,8 +692,9 @@ export function WaterEffects() {
       iceMats.forEach((m) => m.dispose()); tileMat.dispose(); iceGeom.dispose(); tileGeom.dispose(); tiles.dispose(); spearGeom.dispose();
       waveMats.forEach((m) => m.dispose()); waveGeom.dispose(); vortexMats.forEach((m) => m.dispose()); vortexGeom.dispose();
       gatherMats.forEach((m) => m.dispose()); ringMats.forEach((m) => m.dispose()); ringGeom.dispose(); capGeom.dispose();
+      geyserMats.forEach((m) => m.dispose());
     },
-    [ribbonGeoms, ribbonMat, orbMat, splashMats, orbGeom, splashGeom, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom],
+    [ribbonGeoms, ribbonMat, orbMat, splashMats, orbGeom, splashGeom, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom, geyserMats],
   );
 
   useFrame(({ camera, clock }, delta) => {
@@ -663,8 +710,9 @@ export function WaterEffects() {
       updateVortex(f, vortexRefs.current[i], vortexMats[i], now, dt, time, gatherRefs.current[i], gatherMats[i], capRefs.current[i]);
       updateWaistRing(f, ringRefs.current[i], ringMats[i], now, dt, time);
     }
-    updateRibbons(ribbonGeoms, now, camera.position, [ribbonMat, orbMat, ...vortexMats, ...gatherMats, ...ringMats, tileMat, ...splashMats, ...waveMats, ...iceMats], time);
+    updateRibbons(ribbonGeoms, now, camera.position, [ribbonMat, orbMat, ...vortexMats, ...gatherMats, ...ringMats, ...geyserMats, tileMat, ...splashMats, ...waveMats, ...iceMats], time);
     updateWaves(waveRefs.current, waveMats, now, crashed.current);
+    updateGeysers(geyserRefs.current, crownRefs.current, geyserMats, now, dt, time);
     updateIceTiles(tiles, now);
     updateIceShells(iceRefs.current, iceMats, now);
     fadeSplashes(splashMats, now);
@@ -735,6 +783,12 @@ export function WaterEffects() {
       ))}
       {Array.from({ length: WAVE_COUNT }, (_, i) => (
         <mesh key={`w${i}`} ref={(m) => { waveRefs.current[i] = m; }} geometry={waveGeom} material={waveMats[i]} visible={false} frustumCulled={false} renderOrder={11} />
+      ))}
+      {Array.from({ length: GEYSER_COUNT }, (_, i) => (
+        <group key={`g${i}`}>
+          <mesh ref={(m) => { geyserRefs.current[i] = m; }} geometry={vortexGeom} material={geyserMats[i]} visible={false} frustumCulled={false} renderOrder={11} />
+          <mesh ref={(m) => { crownRefs.current[i] = m; }} geometry={splashGeom} material={geyserMats[i]} visible={false} frustumCulled={false} renderOrder={11} />
+        </group>
       ))}
       {Array.from({ length: ICE_SHELL_COUNT }, (_, i) => (
         <mesh key={`i${i}`} ref={(m) => { iceRefs.current[i] = m; }} geometry={iceGeom} material={iceMats[i]} visible={false} frustumCulled={false} renderOrder={12} />

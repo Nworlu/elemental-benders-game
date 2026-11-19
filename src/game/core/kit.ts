@@ -29,8 +29,11 @@ export type Ultimate = {
   explosionDamage: number;
 };
 
-/** Slots that hold a combo chain of melee moves. Left mouse picks among them by movement. */
-export const MELEE_CHAIN_IDS = ["light", "heavy", "air", "forward", "back", "side", "sideLeft", "spout"] as const;
+/** Slots that hold a combo chain of melee moves. Left and right mouse pick among them by movement. */
+export const MELEE_CHAIN_IDS = [
+  "light", "heavy", "air", "forward", "back", "side", "sideLeft", "spout",
+  "heavyForward", "heavyBack", "heavySide", "heavySideLeft",
+] as const;
 /** Every chain, including the projectile one on Q. */
 export const CHAIN_IDS = [...MELEE_CHAIN_IDS, "shot"] as const;
 export type ChainId = (typeof CHAIN_IDS)[number];
@@ -47,6 +50,10 @@ export type Slots = {
   side?: Chain; // left mouse while moving sideways (to the right, or either way without sideLeft)
   sideLeft?: Chain; // left mouse while moving left, when a style wants the two sides to differ
   spout?: Chain; // left mouse while riding a water spout (rapid palms)
+  heavyForward?: Chain; // right mouse while moving forward: the breaker, driving them back
+  heavyBack?: Chain; // right mouse while moving back: the trap, punishing whoever follows
+  heavySide?: Chain; // right mouse while moving sideways (to the right, or either way without heavySideLeft)
+  heavySideLeft?: Chain; // right mouse while moving left
   shot?: ShotChain; // Q: rapid projectile shots
   special?: MeleeAbility; // E
   evade?: DashAbility; // C

@@ -19,6 +19,8 @@ export type HitInfo = {
   special?: boolean;
   /** Breaks a guard outright (a fully charged kime). */
   guardBreak?: boolean;
+  /** Floors them at once, however few hits came before (a sweep, a slam). */
+  floors?: boolean;
 };
 
 export type Target = {

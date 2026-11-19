@@ -222,3 +222,42 @@ describe("caught in a special", () => {
     expect(v.combat.knockedDownAt).toBeLessThan(0);
   });
 });
+
+describe("what a blow does to its victim", () => {
+  const fromFront = { x: 0, y: 0, z: -1 }; // travelling toward -Z, into a victim facing +Z
+
+  it("a sweep floors them at once, however short the combo before it", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    hitFighter(v, 12, fromFront, { melee: true, floors: true });
+    expect(v.combat.knockedDownAt).toBeGreaterThan(0);
+  });
+
+  it("a whip pulls them in, toward the one who struck", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    hitFighter(v, 9, fromFront, { melee: true, push: -8 });
+    expect(v.combat.knockDirZ).toBeGreaterThan(0); // back the way the blow came
+    expect(v.combat.knockSpeed).toBeGreaterThanOrEqual(8);
+  });
+
+  it("a push carries them further than a plain heavy blow", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    hitFighter(v, 14, fromFront, { melee: true, push: 15 });
+    expect(v.combat.knockDirZ).toBeLessThan(0);
+    expect(v.combat.knockSpeed).toBeGreaterThanOrEqual(15);
+  });
+
+  it("a launcher throws them up, and a slam drives them down", () => {
+    const v = make("v");
+    bindFighter(make("a"));
+    hitFighter(v, 13, fromFront, { melee: true, lift: 9 });
+    expect(v.combat.launchVy).toBe(9);
+    v.combat.invulnerableUntil = 0;
+    v.combat.launchVy = 0;
+    hitFighter(v, 20, fromFront, { special: true, lift: -30, floors: true });
+    expect(v.combat.launchVy).toBe(-30);
+    expect(v.combat.knockedDownAt).toBeGreaterThan(0);
+  });
+});

@@ -23,6 +23,10 @@ export type MoveOpts = {
   step?: number; side?: number; evade?: number; cooldown?: number; active?: number; stepAll?: boolean; mirrorWhen?: 1 | -1;
   fx?: MeleeAbility["fx"]; leap?: MeleeAbility["leap"]; launch?: MeleeAbility["launch"]; freeze?: number;
   deflect?: number; ignite?: number; guardBreak?: boolean; landFx?: boolean;
+  /** On the victim: launched up (m/s), driven away (m/s), floored at once. */
+  lift?: number; push?: number; floors?: boolean;
+  /** Yanks whoever it hits in toward her (m/s): a water whip, a vacuum. */
+  pull?: number;
 };
 
 /** The move makers of a style: its element, how it blends into moves, and how quick it plays (a share of the written timings). */
@@ -36,6 +40,7 @@ export function styleMoves(element: Element, blendMs: number, pace = 1) {
     ...(o.mirrorWhen ? { mirrorWhen: o.mirrorWhen } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(o.leap ? { leap: o.leap } : {}),
     ...(o.launch ? { launch: o.launch } : {}), ...(o.freeze ? { freezeMs: o.freeze } : {}), ...(o.deflect ? { deflectMs: o.deflect } : {}),
     ...(o.ignite ? { ignite: o.ignite } : {}), ...(o.guardBreak ? { guardBreak: true } : {}), ...(o.landFx ? { landFx: true } : {}),
+    ...(o.lift ? { lift: o.lift } : {}), ...(o.push || o.pull ? { push: o.pull ? -o.pull : o.push } : {}), ...(o.floors ? { floors: true } : {}),
   });
   const shot = (id: string, name: string, damage: number, speed: number, radius: number, windupMs: number, recoveryMs: number, anim: AnimCut, l: Limb, o: { homing?: boolean; cooldown?: number; life?: number; ice?: boolean } = {}): ProjectileAbility => ({
     id, name, element, kind: "projectile", damage, speed, radius, lifetimeMs: o.life ?? 1200,

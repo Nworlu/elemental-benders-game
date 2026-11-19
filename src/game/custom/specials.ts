@@ -78,7 +78,7 @@ function allMoves(styles: Readonly<Record<string, StyleDef>>): Map<string, Melee
   const out = new Map<string, MeleeAbility>();
   for (const s of Object.values(styles)) {
     const sl = s.slots;
-    for (const chain of [sl.light, sl.heavy, sl.forward, sl.back, sl.side, sl.sideLeft, sl.air, sl.spout]) for (const m of chain ?? []) out.set(m.id, m);
+    for (const chain of [sl.light, sl.heavy, sl.forward, sl.back, sl.side, sl.sideLeft, sl.air, sl.spout, sl.heavyForward, sl.heavyBack, sl.heavySide, sl.heavySideLeft]) for (const m of chain ?? []) out.set(m.id, m);
     if (sl.special) out.set(sl.special.id, sl.special);
     if (sl.followup) out.set(sl.followup.id, sl.followup);
   }
