@@ -101,6 +101,32 @@ export const EARTH_HEAVY: readonly MeleeAbility[] = [
   m("earth_mountain_slam", "Mountain Slam", 18, 2.6, 1.3, 520, 480, SLAM, BOTH(0.65), { step: 0, cooldown: 1000, fx: "quake" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Bull of the Mountain): a bridge hand in, a shoulder charge that
+// breaks any guard, and an uppercut that drives a pillar up under them and
+// launches them for him to meet in the air.
+export const EARTH_HEAVY_FORWARD: readonly MeleeAbility[] = [
+  m("earth_hf_bridge", "Iron Bridge", 11, 2.1, 0.9, 260, 280, BRIDGE_1, R(0.5), { step: 2.6 }),
+  { ...m("earth_hf_shoulder", "Shoulder of the Mountain", 13, 2.4, 1.1, 320, 340, PUSH, BOTH(0.6), { step: 4, cooldown: 600 }), guardBreak: true },
+  { ...m("earth_hf_pillar", "Pillar Uppercut", 15, 2.4, 1.0, 300, 380, UPPERCUT, L(0.6), { step: 1, cooldown: 900, fx: "pillar" }), lift: 9 },
+];
+// Back (Rock Gloves): as he gives ground, stone closes over each fist and he
+// fires it after them, one then the other, then stamps a field of spikes up
+// toward whoever is still coming.
+const GLOVE = { speed: 24, radius: 0.55, lifetimeMs: 950, homing: true };
+export const EARTH_HEAVY_BACK: readonly MeleeAbility[] = [
+  m("earth_hb_glove1", "Rock Glove", 10, 2.2, 0.9, 300, 260, HOOK, L(0.55), { step: -1.4, evade: 220, launch: GLOVE }),
+  m("earth_hb_glove2", "Rock Glove", 11, 2.2, 0.9, 280, 280, CROSS, R(0.55), { step: -1, launch: GLOVE }),
+  m("earth_hb_spikes", "Spike Field", 14, 2.4, 1.1, 320, 400, STOMP, RF(0.6), { step: 0, cooldown: 1000, fx: "spikes" }),
+];
+// Sideways (Shifting Ground): a rooted sweep round them, a tiger claw that turns
+// them, and he takes hold and slams them into the ground.
+export const EARTH_HEAVY_SIDE: readonly MeleeAbility[] = [
+  m("earth_hs_sweep", "Rooted Sweep", 10, 2.2, 1.0, 320, 300, LOW_SWEEP, RF(0.55), { step: 0, side: 2.2, evade: 220 }),
+  m("earth_hs_claw", "Turning Claw", 11, 2.1, 0.9, 290, 300, HOOK_PUNCH, R(0.5), { step: 0.4, side: 1.6 }),
+  { ...m("earth_hs_slam", "Earthen Throw", 17, 2.4, 1.2, 480, 460, SLAM, BOTH(0.65), { step: 0.6, cooldown: 1000, fx: "quake" }), floors: true },
+];
+
 // Moving forward: kicks that advance, then a leaping smash that lands as a quake.
 export const EARTH_FORWARD: readonly MeleeAbility[] = [
   m("earth_front_kick", "Rooted Kick", 9, 2.4, 0.9, 320, 300, FRONT_KICK, RF(0.5), { step: 2.2 }),
@@ -199,7 +225,7 @@ export const hungGar: StyleDef = {
   element: "earth",
   summary: "Low, rooted and heavy. Tiger claws and bridge hands, stomps that shake the ground, and stone torn from the earth: pillars, spikes and boulders.",
   // What each combo is called in the move list.
-  comboNames: { light: "Iron Fist", heavy: "Mountain Breaker", forward: "Landslide", back: "Rooted Retreat", side: "Shifting Stone", sideLeft: "Fault Line", air: "Meteor Fist", slam: "Meteor Slam", shot: "Stone Volley" },
+  comboNames: { light: "Iron Fist", heavy: "Mountain Breaker", heavyForward: "Bull of the Mountain", heavyBack: "Rock Gloves", heavySide: "Shifting Ground", forward: "Landslide", back: "Rooted Retreat", side: "Shifting Stone", sideLeft: "Fault Line", air: "Meteor Fist", slam: "Meteor Slam", shot: "Stone Volley" },
   // How it feels: slow, rooted and crushing: every blow holds and throws.
   feel: { pace: 0.82, weight: 1.5, move: 0.86, jump: 0.88 },
   // His own rooted stance between moves.
@@ -207,6 +233,9 @@ export const hungGar: StyleDef = {
   slots: {
     light: EARTH_LIGHT,
     heavy: EARTH_HEAVY,
+    heavyForward: EARTH_HEAVY_FORWARD,
+    heavyBack: EARTH_HEAVY_BACK,
+    heavySide: EARTH_HEAVY_SIDE,
     forward: EARTH_FORWARD,
     back: EARTH_BACK,
     side: EARTH_SIDE,

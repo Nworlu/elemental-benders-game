@@ -135,7 +135,7 @@ const ELEMENT_WORDS: Record<Element, { words: RegExp; own: string }> = {
 const OWN_FX: Record<Element, readonly string[]> = {
   fire: ["pillar", "explosion", "firewall", "firering"],
   earth: ["quake", "spikes", "pillar", "entomb", "stonewall"],
-  water: [],
+  water: ["geyser"],
   air: ["gust", "shockwave"],
 };
 

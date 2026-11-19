@@ -276,7 +276,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     return true; // it landed, on the guard
   }
 
-  if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0, special)) return false;
+  if (!receiveHit(f.combat, now, heavy, from.x, from.z, info.freezeMs ?? 0, info.push ?? 0, info.lift ?? 0, special, info.floors)) return false;
   // Hit pause: both hold still a moment, longer the harder the blow (the striker only for a strike it is
   // still throwing; a shot or a wave lands while its thrower does something else).
   const knockedDown = f.combat.knockedDownAt === now;

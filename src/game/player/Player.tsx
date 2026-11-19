@@ -188,8 +188,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       vy = kit.element === "air" ? -2 : -3;
       braking = true;
     }
-    // Thrown upward by a hit (a tornado).
-    if (combat.launchVy > 0) {
+    // Thrown upward by a hit (a tornado, a launcher), or driven down by one (a slam).
+    if (combat.launchVy !== 0) {
       vy = combat.launchVy;
       combat.launchVy = 0;
     }
@@ -258,7 +258,14 @@ export function Player({ fighterId }: { fighterId: string }) {
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     const locked = nowMs < combat.lockUntil && grounded && !combat.flightOn;
     const dt = Math.min(delta, 0.05);
-    if (combat.waveRide) {
+    if (combat.suspend && nowMs < combat.suspend.until) {
+      // Caught up in the element (a geyser, a maelstrom): carried up to where it holds them, and held there.
+      const h = combat.suspend;
+      const p0 = rb.translation();
+      vx = (h.x - p0.x) * 6;
+      vz = (h.z - p0.z) * 6;
+      vy = Math.max(-8, Math.min(16, (h.y - p0.y) * 7));
+    } else if (combat.waveRide) {
       // Riding her tidal wave: up on its crest, carried along as it rolls (the keys lean her a little across it).
       const w = combat.waveRide;
       const rolled = (Math.max(0, Math.min(nowMs - w.bornAt, WAVE_RISE_MS + w.travelMs) - WAVE_RISE_MS) / 1000) * w.speed;
@@ -382,7 +389,7 @@ export function Player({ fighterId }: { fighterId: string }) {
       // Hit pause: held still (the knockback comes after it).
       vx = 0;
       vz = 0;
-    } else if (nowMs < combat.knockUntil) {
+    } else if (nowMs < combat.knockUntil && !(combat.suspend && nowMs < combat.suspend.until)) {
       const left = (combat.knockUntil - nowMs) / 260;
       vx = combat.knockDirX * combat.knockSpeed * Math.min(1, 0.4 + left);
       vz = combat.knockDirZ * combat.knockSpeed * Math.min(1, 0.4 + left);

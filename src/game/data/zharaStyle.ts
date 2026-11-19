@@ -42,6 +42,31 @@ const HEAVY = [
   m("zhara_wings", "Wings of Flame", 17, 2.4, 1.4, 360, 420, CAPE_SPIN, BOTH(0.75), { step: 0, cooldown: 900, deflect: 500, fx: "firering" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Sunfall): a running crescent, the butterfly, and a flying kick that
+// throws them across the floor and leaves a wall of fire where she lands.
+const HEAVY_FORWARD = [
+  m("zhara_hf_crescent", "Running Crescent", 11, 2.5, 1.0, 300, 280, CRESCENT, RF(0.55), { step: 2.4 }),
+  m("zhara_hf_butterfly", "Driving Butterfly", 13, 2.6, 1.2, 380, 340, BUTTERFLY, FEET(0.6), { step: 2 }),
+  m("zhara_hf_sunfall", "Sunfall", 16, 2.6, 1.2, 420, 380, FLYING_KICK, LF(0.65), {
+    step: 0, cooldown: 900, push: 14, fx: "firewall", landFx: true, leap: { up: 5, forward: 5, ms: 480, delayMs: 60 },
+  }),
+];
+// Back (Rising Sun): the cape turns their blow aside as she gives ground, an ash
+// sweep sets the floor burning, and a rising crescent launches them off a pillar of fire.
+const HEAVY_BACK = [
+  m("zhara_hb_veil", "Cape Veil", 8, 2.2, 1.2, 300, 300, CAPE_SPIN, BOTH(0.6), { step: -1.4, deflect: 700 }),
+  m("zhara_hb_sweep", "Ash Sweep", 11, 2.4, 1.2, 280, 300, SWEEP, RF(0.6), { step: -0.4, ignite: 2000 }),
+  m("zhara_hb_rising", "Rising Sun", 15, 2.5, 1.1, 340, 380, CRESCENT, RF(0.65), { step: 2.4, cooldown: 900, fx: "pillar", lift: 9 }),
+];
+// Sideways (Cape Wrap): a turning heel round them, the cape flung round them
+// and pulled tight, dragging them in, and a sweep onto burning ground.
+const HEAVY_SIDE = [
+  m("zhara_hs_heel", "Circling Heel", 11, 2.5, 1.1, 340, 300, SPIN_KICK, RF(0.55), { step: 0, side: 2, evade: 200 }),
+  m("zhara_hs_wrap", "Cape Wrap", 9, 2.8, 1.3, 300, 300, CAPE_SPIN, BOTH(0.6), { step: 0, side: 1.2, deflect: 400, pull: 6 }),
+  m("zhara_hs_floor", "Floor of Embers", 13, 2.4, 1.2, 300, 360, SWEEP, RF(0.6), { step: 0.4, cooldown: 800, ignite: 3000, floors: true }),
+];
+
 // Forward: a snap kick in, then the phoenix leap: up and over, coming down in a ring of fire.
 const FORWARD = [
   m("zhara_fwd_snap", "Stepping Kick", 8, 2.4, 0.9, 220, 250, SNAP_KICK, RF(0.5), { step: 2.4 }),
@@ -116,11 +141,11 @@ export const kalaripayattu: StyleDef = {
   clips: ACROBAT_CLIPS,
   // She never stands still: the swaying dance steps of the ginga, facing her opponent.
   footwork: GINGA_FOOTWORK,
-  comboNames: { light: "Fire Dance", heavy: "Wings of Flame", forward: "Phoenix Leap", back: "Fire Veil", side: "Ring of the Sun", sideLeft: "Burning Butterfly", air: "Falling Star", slam: "Comet Fall", shot: "Cape Fire" },
+  comboNames: { light: "Fire Dance", heavy: "Wings of Flame", heavyForward: "Sunfall", heavyBack: "Rising Sun", heavySide: "Cape Wrap", forward: "Phoenix Leap", back: "Fire Veil", side: "Ring of the Sun", sideLeft: "Burning Butterfly", air: "Falling Star", slam: "Comet Fall", shot: "Cape Fire" },
   // How it feels: a leaping dancer: high jumps, wide sweeping kicks.
   feel: { pace: 0.95, weight: 1, move: 1.1, jump: 1.22 },
   slots: {
-    light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
+    light: LIGHT, heavy: HEAVY, heavyForward: HEAVY_FORWARD, heavyBack: HEAVY_BACK, heavySide: HEAVY_SIDE, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
     // X, held: a cyclone of fire round her spinning cape; it turns everything aside, and bursts into a ring of fire.
     bend: bend(m("zhara_cyclone", "Fire Cyclone", 12, 2.4, 1.2, 260, 380, CAPE_SPIN, BOTH(0.6), { step: 0, cooldown: 5000 }), "spinGuard", 2200),

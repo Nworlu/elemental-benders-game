@@ -72,6 +72,29 @@ export const AIR_HEAVY: readonly MeleeAbility[] = [
   m("air_hurricane", "Hurricane Kick", 16, 2.8, 1.4, 760, 380, HURRICANE, LF(0.65), { step: 1, cooldown: 900, fx: "shockwave" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D).
+// Forward (Typhoon): kicks that drive in, then both palms fire compressed air
+// that blows them clean across the floor.
+export const AIR_HEAVY_FORWARD: readonly MeleeAbility[] = [
+  m("air_hf_chapa", "Driving Chapa", 10, 2.4, 0.95, 280, 280, CHAPA, RF(0.5), { step: 3 }),
+  m("air_hf_martelo", "Gale Martelo", 12, 2.5, 1.05, 360, 320, MARTELO_SEM_MAO, RF(0.55), { step: 2 }),
+  { ...m("air_hf_typhoon", "Typhoon Palm", 14, 2.6, 1.2, 380, 420, TWIN, BOTH(0.65), { step: 0.6, cooldown: 900, fx: "gust" }), push: 18 },
+];
+// Back (Vacuum): she spins away, a palm pulls the air out from in front of
+// her and drags them in, and a flip kick on a column of wind launches them.
+export const AIR_HEAVY_BACK: readonly MeleeAbility[] = [
+  m("air_hb_esquiva", "Spinning Esquiva", 7, 2.0, 0.9, 280, 260, ESQUIVA_SPIN, BOTH(0.45), { step: -1.8, evade: 400 }),
+  { ...m("air_hb_vacuum", "Vacuum Palm", 9, 3.4, 1.0, 280, 280, GUST, R(0.5), { step: 0 }), push: -9 },
+  { ...m("air_hb_rising", "Rising Gale", 14, 2.5, 1.1, 560, 360, FLIP_KICK, RF(0.6), { step: 0, evade: 450, cooldown: 900, leap: { up: 5.5, forward: 3, ms: 420, delayMs: 140 } }), lift: 10 },
+];
+// Sideways (Cyclone Step): an aerial round them, a spinning heel, and a sweep
+// on a ring of wind that takes them off their feet.
+export const AIR_HEAVY_SIDE: readonly MeleeAbility[] = [
+  m("air_hs_aerial", "Cyclone Aerial", 10, 2.4, 1.15, 700, 340, AERIAL, FEET(0.55), { step: 0, side: 4.4, evade: 700, stepAll: true, mirrorWhen: -1 }),
+  m("air_hs_chapeu", "Cyclone Heel", 12, 2.6, 1.15, 420, 340, CHAPEU, LF(0.6), { step: 0.4, side: 1.2 }),
+  { ...m("air_hs_sweep", "Sweeping Wind", 13, 2.5, 1.2, 400, 360, RASTEIRA_2, RF(0.6), { step: 0.4, cooldown: 800, fx: "shockwave" }), floors: true },
+];
+
 // Moving forward: kicks that drive in, then a leaping kick on a gust of wind.
 export const AIR_FORWARD: readonly MeleeAbility[] = [
   m("air_chapa", "Chapa", 8, 2.4, 0.9, 260, 260, CHAPA, RF(0.5), { step: 2.6 }),
@@ -171,7 +194,7 @@ export const baguazhang: StyleDef = {
   element: "air",
   summary: "Circling and evasive. Palm strikes that throw gusts, spinning kicks that cut the air, a double jump, flight on the wind, a glide, and a tornado.",
   // What each combo is called in the move list.
-  comboNames: { light: "Gale Palm", heavy: "Hurricane Ring", forward: "Wind Rush", back: "Backdraft", side: "Circling Breeze", sideLeft: "Turning Gust", air: "Sky Dance", slam: "Falling Gale", shot: "Wind Volley" },
+  comboNames: { light: "Gale Palm", heavy: "Hurricane Ring", heavyForward: "Typhoon", heavyBack: "Vacuum", heavySide: "Cyclone Step", forward: "Wind Rush", back: "Backdraft", side: "Circling Breeze", sideLeft: "Turning Gust", air: "Sky Dance", slam: "Falling Gale", shot: "Wind Volley" },
   stance: "/animations/aera/fight-idle.fbx",
   footwork: GINGA_FOOTWORK,
   // An acrobat: loose legs falling, a soft crouched landing, a kip-up off her back.
@@ -181,6 +204,9 @@ export const baguazhang: StyleDef = {
   slots: {
     light: AIR_LIGHT,
     heavy: AIR_HEAVY,
+    heavyForward: AIR_HEAVY_FORWARD,
+    heavyBack: AIR_HEAVY_BACK,
+    heavySide: AIR_HEAVY_SIDE,
     forward: AIR_FORWARD,
     back: AIR_BACK,
     side: AIR_SIDE,

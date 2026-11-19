@@ -94,6 +94,30 @@ export const KENZO_HEAVY: readonly MeleeAbility[] = [
   m("kenzo_spin_kick", "Ushiro Fire Wall", 16, 2.6, 1.2, 420, 420, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 900, fx: "firewall" }),
 ];
 
+// Heavy, with a direction held (right mouse with W, S, A or D): strings of their own.
+// Forward, the breaking line: he drives in, an elbow sets them alight, then a
+// kime he can hold that throws them across the floor in a column of fire.
+export const KENZO_HEAVY_FORWARD: readonly MeleeAbility[] = [
+  m("kenzo_hf_oi", "Oi-zuki Drive", 11, 2.0, 0.8, 240, 260, CROSS, R(0.5), { step: 3.8 }),
+  m("kenzo_hf_empi", "Burning Empi", 12, 1.7, 0.85, 250, 280, ELBOW, RE(0.5), { step: 2, ignite: 1500 }),
+  { ...m("kenzo_hf_kime", "Breaking Kime", 16, 2.1, 0.95, 340, 400, REVERSE, L(0.6), { step: 1.6, cooldown: 900, fx: "pillar", charge: KIME }), push: 14 },
+];
+// Back, the closing gate: a stop kick as he gives ground, a knife hand that
+// turns their blow aside, then the turning back kick that floors whoever
+// followed him onto ground that is burning.
+export const KENZO_HEAVY_BACK: readonly MeleeAbility[] = [
+  m("kenzo_hb_stop", "Stopping Yoko-geri", 10, 2.6, 0.9, 260, 280, SIDE_KICK, RF(0.55), { step: -1.6, evade: 250 }),
+  { ...m("kenzo_hb_uke", "Shuto-uke", 9, 2.0, 1.0, 220, 260, KNIFE_DOWN, R(0.55), { step: -0.6 }), deflectMs: 500 },
+  { ...m("kenzo_hb_gate", "Closing Gate", 16, 2.6, 1.2, 420, 420, SPIN_KICK, RF(0.65), { step: 2, cooldown: 900, ignite: 2500 }), floors: true },
+];
+// Sideways, the turning line: a sweeping knife hand round them, a round kick,
+// and a low sweep that takes their legs onto burning ground.
+export const KENZO_HEAVY_SIDE: readonly MeleeAbility[] = [
+  m("kenzo_hs_shuto", "Turning Shuto", 10, 2.0, 1.0, 240, 280, KNIFE_SWEEP, R(0.55), { step: 0, side: 2.4, evade: 220 }),
+  m("kenzo_hs_round", "Mawashi Breaker", 13, 2.4, 1.0, 330, 320, ROUNDHOUSE, LF(0.6), { step: 0.4, side: 1.4 }),
+  { ...m("kenzo_hs_sweep", "Ashi-barai", 13, 2.4, 1.2, 360, 380, CAPOEIRA.rasteira, RF(0.6), { step: 0.4, cooldown: 900, ignite: 2500 }), floors: true },
+];
+
 // Moving forward: the lead front kick, a side kick that throws an arc, the
 // spear hand lunging, and the dragon step: a leap forward on fire that lands in
 // a ring of flame.
@@ -186,12 +210,15 @@ export const karate: StyleDef = {
   summary: "Still and exact, then explosive. Straight punches and snapping kicks that carry fire, and kime: hold heavy to charge a reverse punch that breaks any guard.",
   stance: K("fight-idle"),
   // What each combo is called in the move list.
-  comboNames: { light: "Kihon", heavy: "Kime", forward: "Advancing Line", back: "Giving Ground", side: "Turning Line", sideLeft: "Open Gate", air: "Flying Line", slam: "Falling Kick", shot: "Ember Points" },
+  comboNames: { light: "Kihon", heavy: "Kime", heavyForward: "Breaking Line", heavyBack: "Closing Gate", heavySide: "Sweeping Storm", forward: "Advancing Line", back: "Giving Ground", side: "Turning Line", sideLeft: "Open Gate", air: "Flying Line", slam: "Falling Kick", shot: "Ember Points" },
   // How it feels: exact: each strike lands with a crunch.
   feel: { pace: 1, weight: 1.35, move: 1, jump: 1 },
   slots: {
     light: KENZO_LIGHT,
     heavy: KENZO_HEAVY,
+    heavyForward: KENZO_HEAVY_FORWARD,
+    heavyBack: KENZO_HEAVY_BACK,
+    heavySide: KENZO_HEAVY_SIDE,
     forward: KENZO_FORWARD,
     back: KENZO_BACK,
     side: KENZO_SIDE,

@@ -333,6 +333,35 @@ export function spawnWave(now: number, x: number, y: number, z: number, dx: numb
   w.travelMs = travelMs; w.speed = speed;
   return w;
 }
+/**
+ * A geyser: a column of water that bursts out of the ground under someone and
+ * throws them up. A maelstrom is a great spinning one: it carries whoever it
+ * caught high up in it, holds them there, then collapses and drives them down
+ * into the floor (its bender stays on the ground the whole time).
+ */
+export const GEYSER_COUNT = 6;
+export const GEYSER_RISE_MS = 170;
+export type Geyser = {
+  alive: boolean; x: number; y: number; z: number; bornAt: number; ms: number; height: number; width: number;
+  owner: string; damage: number; struck: boolean;
+  /** A maelstrom: who it holds, when it slams them down, and how hard. */
+  maelstrom: boolean; victim: string | null; slamAt: number; slamDamage: number; slammed: boolean; lastTick: number;
+};
+export const geysers: Geyser[] = Array.from({ length: GEYSER_COUNT }, () => ({
+  alive: false, x: 0, y: 0, z: 0, bornAt: 0, ms: 900, height: 3, width: 1, owner: "", damage: 0, struck: false,
+  maelstrom: false, victim: null, slamAt: 0, slamDamage: 0, slammed: false, lastTick: 0,
+}));
+let nextGeyser = 0;
+export function spawnGeyser(now: number, x: number, groundY: number, z: number, damage: number, o: { height?: number; width?: number; ms?: number; maelstrom?: { holdMs: number; slamDamage: number } } = {}): Geyser {
+  const g = geysers[nextGeyser++ % GEYSER_COUNT];
+  g.alive = true; g.x = x; g.y = groundY; g.z = z; g.bornAt = now; g.damage = damage; g.struck = false; g.owner = fxOwner;
+  g.height = o.height ?? 3.2; g.width = o.width ?? 1; g.ms = o.ms ?? 900;
+  g.maelstrom = !!o.maelstrom; g.victim = null; g.slammed = false; g.lastTick = now;
+  g.slamAt = o.maelstrom ? now + o.maelstrom.holdMs : 0; g.slamDamage = o.maelstrom?.slamDamage ?? 0;
+  if (o.maelstrom) g.ms = o.maelstrom.holdMs + 500;
+  return g;
+}
+
 /** How far the wave has rolled from where it rose, in metres. */
 export function waveDistance(w: Wave, now: number): number {
   return (Math.max(0, Math.min(now - w.bornAt, WAVE_RISE_MS + w.travelMs) - WAVE_RISE_MS) / 1000) * w.speed;
@@ -503,6 +532,7 @@ export function clearEffects(): void {
   for (const x of iceShells) x.alive = false;
   for (const x of iceTiles) x.alive = false;
   for (const x of waves) x.alive = false;
+  for (const x of geysers) x.alive = false;
   for (const x of stones) x.alive = false;
   for (const x of shockwaves) x.alive = false;
   for (const x of tornadoes) x.alive = false;
