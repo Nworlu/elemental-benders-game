@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
@@ -54,6 +55,10 @@ function cutTimeScale(a: Ability): number {
 }
 
 const _world = new THREE.Vector3();
+/** Characters whose model's hands need wrapped fists, and the wraps' colour. */
+const FIST_WRAPS: Readonly<Record<string, string>> = { zhara: "#7e2b22" };
+/** A wrapped fist's size, in metres (across the knuckles, along the hand, palm to back). */
+const FIST_SIZE = { width: 0.066, length: 0.085, depth: 0.058 };
 const _hand2 = new THREE.Vector3();
 
 // Arms that swing out to the sides while flying (blended toward the rest pose,
@@ -263,6 +268,34 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       armourRef.current = null;
     };
   }, [object, kit.element]);
+  /**
+   * Wrapped fists, for a model whose own hands came out as small, rough stubs
+   * (Zhara's): a closed fist of normal size in cloth wraps, on each hand bone,
+   * so she fights with proper fists. (Hand bones point along the hand: +Y.)
+   */
+  const fistsRef = useRef<{ mesh: THREE.Mesh; bone: THREE.Object3D }[] | null>(null);
+  useEffect(() => {
+    const colour = FIST_WRAPS[kit.characterId];
+    if (!colour) return;
+    const mat = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.85, metalness: 0 });
+    const geo = new RoundedBoxGeometry(1, 1, 1, 3, 0.32);
+    const fists: { mesh: THREE.Mesh; bone: THREE.Object3D }[] = [];
+    for (const side of ["Left", "Right"]) {
+      const bone = object.getObjectByName(`mixamorig${side}Hand`);
+      if (!bone) continue;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      bone.add(mesh);
+      fists.push({ mesh, bone });
+    }
+    fistsRef.current = fists;
+    return () => {
+      for (const f of fists) f.bone.remove(f.mesh);
+      geo.dispose();
+      mat.dispose();
+      fistsRef.current = null;
+    };
+  }, [object, kit.characterId]);
   const armourGrow = useRef(0);
   const armourBroken = useRef(0);
 
@@ -588,6 +621,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       (window as unknown as { __anim?: unknown }).__anim = a
         ? { name: current.current, t: +a.time.toFixed(3), dur: +a.getClip().duration.toFixed(3), ts: +a.timeScale.toFixed(2), action: combat.actionId, phase: combat.phase }
         : null;
+    }
+
+    // Wrapped fists: sized to the body each frame (a fist about 7% of the height long, set along the hand).
+    for (const f of fistsRef.current ?? []) {
+      f.bone.getWorldScale(_hand2);
+      const k = 1 / (_hand2.x || 1);
+      f.mesh.scale.set(FIST_SIZE.width * k, FIST_SIZE.length * k, FIST_SIZE.depth * k);
+      f.mesh.position.set(0, FIST_SIZE.length * 0.42 * k, 0);
     }
 
     // Stone armour: grown in while worn, the plates crumbling off as it wears, and bursting when it shatters.

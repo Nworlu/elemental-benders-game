@@ -223,6 +223,11 @@ export function ThirdPersonCamera() {
     const me = humanFighter();
     const rb = me?.body.current;
     if (!me || !rb) return;
+    // Development only: a test script can take the camera (close-ups for checking models and effects).
+    if (process.env.NODE_ENV !== "production") {
+      const take = (window as unknown as { __cameraTake?: (c: THREE.Camera) => boolean }).__cameraTake;
+      if (take && take(camera)) return;
+    }
     if (filmScene(camera, scene, delta)) return;
 
     const p = rb.translation();

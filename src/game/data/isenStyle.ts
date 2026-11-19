@@ -121,6 +121,8 @@ export const aikido: StyleDef = {
   comboNames: { light: "Still Water", heavy: "Redirection", forward: "Tide Disc", back: "Slip Away", side: "Whirlpool", sideLeft: "Tide Ring", air: "Falling Tide", slam: "Frozen Fall", shot: "Water Disc" },
   // How it feels: patient: he waits, and his throws hurl you.
   feel: { pace: 0.88, weight: 1.3, move: 0.95, jump: 1 },
+  // Calm and open-palmed between moves (until his own idle: Aera's circling stance).
+  stance: "/animations/aera/fight-idle.fbx",
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
