@@ -21,7 +21,6 @@ const FFLIP = "/animations/lian/backflip.fbx"; // a backflip: crouch, take-off 0
 const F2H02 = "/animations/lian/magic-2h-02.fbx"; // arms circle, then both hands drive forward (1.3 s)
 const F2H03 = "/animations/lian/magic-2h-03.fbx"; // both hands rise overhead (0.75 s), then thrust (1.0 s)
 const FBLOCK = "/animations/lian/block.fbx"; // a guard raised by 0.35 s, held to 1.2 s
-const FDIVE = "/animations/lian/dive-forward.fbx"; // a forward dive
 const FPUNCH = "/animations/lian/punch-combo.fbx"; // four punches: left 0.70 s, right 0.87 s, left 1.17 s, right 1.37 s
 const cut = (file: string, start: number, peak: number, end: number, hips?: "clamp" | "pin"): AnimCut => ({ file, start, peak, end, ...(hips ? { hips } : {}) });
 
@@ -225,7 +224,8 @@ export const WATER_TIDE_STRIKE: MeleeAbility = melee(
 const rush: DashAbility = {
   id: "tsunami_rush", name: "Tsunami Rush", element: "water", kind: "dash",
   damage: 16, distance: 9, invulnerableShare: 1, cooldownMs: 0, windupMs: 0, activeMs: 260, recoveryMs: 40, ground: true,
-  anim: cut(FDIVE, 0.1, 0.5, 1.1, "pin"), limb: both(0.55), blendMs: BLEND,
+  // (on her ice slide, low along the ground: a dive roll held at standing height hangs her upside down in the air)
+  anim: WATER_ICE_SLIDE.anim, limb: both(0.55), blendMs: BLEND,
 };
 
 const flurryStep = (id: string, windupMs: number, anim: AnimCut, limb: Limb, damage = 10): MeleeAbility => ({

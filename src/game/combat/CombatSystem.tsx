@@ -1135,7 +1135,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       });
       addShake(0.25);
     } else if (a.fx === "tentacles") {
-      spawnTechnique(now, "tentacles", { ms: 1800, x: p.x, y: feet, z: p.z, reach: 4.6, damage: a.damage, sweep: 1 });
+      spawnTechnique(now, "tentacles", { ms: 1800, x: p.x, y: feet, z: p.z, reach: 5.4, damage: a.damage, sweep: 1 });
       combat.parryUntil = Math.max(combat.parryUntil, now + 1500); // the arms turn blows aside while they lash
       spawnSplash(now, p.x, feet + 0.1, p.z, 2);
       addShake(0.5);
@@ -1289,9 +1289,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       for (const target of allTargets()) {
         if (!target.isAlive()) continue;
         const c = target.center();
-        if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius) continue;
+        const d = Math.hypot(c.x - t.x, c.z - t.z);
+        if (d > t.reach + target.radius) continue;
         const dmg = Math.max(2, Math.round(t.damage * 0.22));
-        if (techHit(target, dmg, t, { heavy: false, special: true, push: 3 }, "water")) spawnSplash(now, c.x, c.y, c.z, 0.6);
+        // (the arms wrap round whoever is far out and reel them in; close in, they batter them back a little)
+        if (techHit(target, dmg, t, { heavy: false, special: true, push: d > 2.6 ? -6 : 2 }, "water")) spawnSplash(now, c.x, c.y, c.z, 0.6);
       }
       addShake(0.2);
     }
@@ -1463,7 +1465,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     for (const t of allTargets()) {
       if (!t.isAlive() || s.dashHit.has(t.id)) continue;
       const tc = t.center();
-      if (!spheresOverlap({ x: px, y: py, z: pz }, 0.9, tc, t.radius)) continue;
+      // (the ultimate's rush stops a pace short of them, so its reach covers that pace: it must land to catch them)
+      const reach = combat.specialActive ? 0.9 + (getKit().slots.ultimate?.rushMinDistance ?? 0) + 0.3 : 0.9;
+      if (!spheresOverlap({ x: px, y: py, z: pz }, reach, tc, t.radius)) continue;
       s.dashHit.add(t.id);
       const point = { x: (px + tc.x) / 2, y: (py + tc.y) / 2, z: (pz + tc.z) / 2 };
       const dir = { x: combat.dashDirX, y: 0, z: combat.dashDirZ };
@@ -1891,6 +1895,20 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (!s.fired && current.kind !== "dash") { s.fired = true; fire(current, now); }
         combat.actionId = null;
         combat.phase = "idle";
+        // The ultimate's rush caught nobody (they were out of reach, or got away): it is over, not a
+        // flurry thrown at the air. Half the meter comes back.
+        const ult = getKit().slots.ultimate;
+        if (combat.specialActive && ult && current.id === ult.rush.id && s.dashHit.size === 0) {
+          const p0 = rb.translation();
+          const t = nearestTarget(p0.x, p0.z, 22);
+          const near = t ? Math.hypot(t.center().x - p0.x, t.center().z - p0.z) - t.radius : Infinity;
+          if (near > 2.6) {
+            s.queue = [];
+            combat.special = ult.maxCharge * 0.5;
+            combat.invulnerableUntil = now;
+            emitHit({ point: { x: p0.x, y: p0.y + 1, z: p0.z }, damage: 0, element: getKit().element, heavy: false, label: "Missed" });
+          }
+        }
         const nextInSpecial = s.queue.shift();
         if (nextInSpecial) {
           startAction(nextInSpecial, now);
