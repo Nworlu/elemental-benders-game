@@ -29,7 +29,7 @@ import type { Target } from "./targets";
 // (every buffer below is scaled by the player's input buffer setting: Short, Normal or Long, see inputBuffer.ts)
 const BUFFER_MS = 280; // a press made slightly early is remembered this long
 /** How much of a combo step's recovery plays before the next press can cut in. */
-const CANCEL_SHARE = 0.35;
+const CANCEL_SHARE = 0.2;
 /** A held Ice Slide lasts up to as long as a full tank of flight (FLIGHT.seconds). */
 const SLIDE_MAX_MS = FLIGHT.seconds * 1000;
 const SLIDE_CRUISE = 13; // m/s once the opening burst is spent

@@ -54,7 +54,9 @@ export const AIR_LIGHT: readonly MeleeAbility[] = [
   m("air_gust_palm", "Gust Palm", 6, 2.0, 0.85, 250, 230, GUST, R(0.4)),
   m("air_martelo", "Martelo", 7, 2.3, 0.9, 230, 260, MARTELO, LF(0.45)),
   m("air_pontera", "Pontera", 8, 2.3, 0.9, 260, 270, PONTERA, RF(0.45)),
+  m("air_rising_martelo", "Rising Martelo", 8, 2.3, 0.9, 260, 260, MARTELO_3, RF(0.45)),
   m("air_queshada_snap", "Queshada", 9, 2.4, 1.0, 320, 280, QUESHADA_1, LF(0.5)),
+  m("air_light_compass", "Compass Gale", 11, 2.5, 1.1, 400, 320, MEIA_COMPASSO, RF(0.55), { step: 0.5 }),
   m("air_twin_gale", "Twin Gale", 12, 2.6, 1.2, 380, 420, TWIN, BOTH(0.6), { step: 0, cooldown: 600, fx: "gust" }),
 ];
 

@@ -30,7 +30,7 @@ import { victoryPoseOf } from "../progress/wear";
 const CAPSULE_HEIGHT = 2 * (PLAYER.halfHeight + PLAYER.radius);
 
 const FADE = 0.18; // seconds to cross-fade between clips
-const ATTACK_FADE = 0.06; // attacks cut in faster
+const ATTACK_FADE = 0.12; // attacks blend in quicker than walking, but flow from the last move rather than snap
 const RUN_TIMESCALE = 0.95; // run clip speed at walkSpeed
 const SPRINT_TIMESCALE = 1.45; // and at sprintSpeed
 const LAND_MIN_SECONDS = 0.12; // landing time before running off

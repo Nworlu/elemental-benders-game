@@ -101,6 +101,19 @@ Both Meshy and Mixamo terms must be re-read before any public release
     A test (`src/game/data/data.test.ts`) fails if a model still has a
     PNG packed in. Clips need nothing: they hold no texture, and the
     server compresses them on the way.
+7.  Capes and loose cloth. Mixamo ties every vertex to its nearest bones,
+    so a cape panel hanging under the arm in the T-pose ends up tied to
+    the arm and flaps off the forearm with every punch (Zhara's did).
+    When a panel is its own piece of the mesh, re-tie it to the shoulder
+    and spine, from the rigged FBX, before shrinking the texture:
+
+        python3 scripts/assets/retie_cape.py assets-src/<name>/<name>-for-rigged.fbx public/models/<name>/<name>.fbx
+
+    It finds the panels by size (300 to 400 vertices by default; set
+    `--min` and `--max`), changes only their skin weights, and leaves the
+    rest of the file as it was. Check the result with a clip that moves
+    the arms. To find a strike's timing in a new clip, run
+    `scripts/assets/strike_times.py` in Blender (see its header).
 
 FBX is used as it is otherwise. A later step could convert the models to
 GLB with compressed meshes, for a little more.
