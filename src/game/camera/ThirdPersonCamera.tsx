@@ -85,13 +85,145 @@ function updateLockOn(ownerId: string, px: number, pz: number, delta: number) {
   input.yaw += diff * Math.min(1, 9 * delta);
 }
 
+// --- story scenes: the camera films them --------------------------------------------
+
+const _cPos = new THREE.Vector3();
+const _cLook = new THREE.Vector3();
+const _want = new THREE.Vector3();
+const _wantLook = new THREE.Vector3();
+let sceneShown = -1;
+
+/**
+ * A story scene plays: the camera cuts between shots of the two fighters (see
+ * story/chapters.ts Shot), easing from one to the next, and leaves the player's
+ * camera behind the hero, facing the opponent, for when the fight begins.
+ * True while it has the camera.
+ */
+function filmScene(camera: THREE.Camera, scene: THREE.Object3D, delta: number): boolean {
+  const m = getMatch();
+  const sc = m.scene;
+  if (m.phase !== "scene" || !sc) return false;
+  const list = allFighters();
+  const hero = list.find((f) => f.human)?.body.current;
+  const foe = list.find((f) => !f.human)?.body.current;
+  if (!hero || !foe) return false;
+  const a = hero.translation(), b = foe.translation();
+  const beat = sc.beats[sc.at];
+  const shot = beat && !("choice" in beat) ? beat.shot ?? "both" : "hero";
+  // Each new shot looks for a side of the two with a clear view (scenery can stand in the way).
+  const key = `${sc.seq}:${sc.at}`;
+  if (key !== shotKey) {
+    shotKey = key;
+    // Both sides, and for the wide shot nearer and lower or higher up too: the view with least in the way.
+    const tries = shot === "wide" ? WIDE_TRIES : CLOSE_TRIES;
+    let best = tries[0], fewest = Infinity;
+    for (const t of tries) {
+      placeShot(shot, a, b, t.side, t.back, t.up);
+      const n = blockers(scene, _wantLook, _want);
+      if (n < fewest) { fewest = n; best = t; }
+      if (n === 0) break;
+    }
+    shotTry = best;
+  }
+  placeShot(shot, a, b, shotTry.side, shotTry.back, shotTry.up);
+  // A new scene opens on its first shot; within a scene the camera glides from shot to shot.
+  if (sc.seq !== sceneShown) {
+    sceneShown = sc.seq;
+    _cPos.copy(_want);
+    _cLook.copy(_wantLook);
+  } else {
+    const t = 1 - Math.exp(-4 * delta);
+    _cPos.lerp(_want, t);
+    _cLook.lerp(_wantLook, t);
+  }
+  camera.position.copy(_cPos);
+  camera.lookAt(_cLook);
+  // When the fight starts: behind the hero, facing the opponent, easing out from this shot.
+  input.yaw = Math.atan2(a.x - b.x, a.z - b.z);
+  _smoothed.copy(_cPos);
+  setListener(camera.position.x, camera.position.z, input.yaw);
+  return true;
+}
+
+let shotKey = "";
+type ShotTry = { side: number; back: number; up: number };
+const CLOSE_TRIES: readonly ShotTry[] = [{ side: 1, back: 1, up: 0 }, { side: -1, back: 1, up: 0 }];
+const WIDE_TRIES: readonly ShotTry[] = [
+  { side: 1, back: 1, up: 0 }, { side: -1, back: 1, up: 0 },
+  { side: 1, back: 0.65, up: -1.3 }, { side: -1, back: 0.65, up: -1.3 },
+  { side: 1, back: 0.8, up: 2 }, { side: -1, back: 0.8, up: 2 },
+];
+let shotTry: ShotTry = CLOSE_TRIES[0];
+const _ray = new THREE.Raycaster();
+const _dirTo = new THREE.Vector3();
+
+/** Where the camera stands and looks for a shot of the two (`side`: which side of the line between them). */
+function placeShot(shot: string, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, side: number, scale = 1, up = 0): void {
+  let dx = b.x - a.x, dz = b.z - a.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  dx /= dist; dz /= dist;
+  const sx = -dz * side, sz = dx * side; // to the side of the line between them
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, mz = (a.z + b.z) / 2;
+  // (heights from the capsule's middle: the head is about 0.75 above it; close shots keep the face high in the frame)
+  switch (shot) {
+    case "wide": {
+      // From behind the hero, along the open lane between the two (every arena keeps it clear to fight in),
+      // a little to the side and above head height, taking in both and the place around them.
+      const back = (dist * 0.5 + 6) * scale;
+      _want.set(a.x - dx * back + sx * 2.4, my + 1.7 + up * 0.5, a.z - dz * back + sz * 2.4);
+      _wantLook.set(mx, my + 0.3, mz);
+      break;
+    }
+    case "hero":
+      _want.set(a.x + dx * 2.3 + sx * 0.8, a.y + 0.95, a.z + dz * 2.3 + sz * 0.8);
+      _wantLook.set(a.x, a.y + 0.35, a.z);
+      break;
+    case "foe":
+      _want.set(b.x - dx * 2.3 + sx * 0.8, b.y + 0.95, b.z - dz * 2.3 + sz * 0.8);
+      _wantLook.set(b.x, b.y + 0.35, b.z);
+      break;
+    case "overHero":
+      _want.set(a.x - dx * 1.8 + sx * 0.7, a.y + 1.05, a.z - dz * 1.8 + sz * 0.7);
+      _wantLook.set(b.x, b.y + 0.45, b.z);
+      break;
+    case "overFoe":
+      _want.set(b.x + dx * 1.8 - sx * 0.7, b.y + 1.05, b.z + dz * 1.8 - sz * 0.7);
+      _wantLook.set(a.x, a.y + 0.45, a.z);
+      break;
+    default: {
+      const back = Math.max(3.5, dist * 0.75 + 2.2);
+      _want.set(mx + sx * back, my + 0.9, mz + sz * back);
+      _wantLook.set(mx, my + 0.45, mz);
+    }
+  }
+}
+
+/** How many solid-looking things stand between the point the camera looks at and where it stands (the fighters and effects aside). */
+function blockers(scene: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3): number {
+  _dirTo.copy(to).sub(from);
+  const far = _dirTo.length();
+  _ray.set(from, _dirTo.normalize());
+  _ray.far = far;
+  let n = 0;
+  for (const h of _ray.intersectObjects(scene.children, true)) {
+    const o = h.object as THREE.Mesh;
+    if (!o.isMesh || (o as unknown as THREE.SkinnedMesh).isSkinnedMesh || !o.visible) continue;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (mats.every((mt) => mt.transparent && mt.opacity < 0.6)) continue; // (water, glow, particles)
+    if (h.distance < 0.6) continue; // (the ground right at their feet)
+    n++;
+  }
+  return n;
+}
+
 export function ThirdPersonCamera() {
   const { world, rapier } = useRapier();
 
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, scene }, delta) => {
     const me = humanFighter();
     const rb = me?.body.current;
     if (!me || !rb) return;
+    if (filmScene(camera, scene, delta)) return;
 
     const p = rb.translation();
     updateLockOn(me.id, p.x, p.z, delta);

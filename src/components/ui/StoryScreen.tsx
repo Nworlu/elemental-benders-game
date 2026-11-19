@@ -1,152 +1,156 @@
 "use client";
 
 import { useState } from "react";
-import { useMyFighters } from "@/game/custom/customRegistry";
-import { FEATURES } from "@/game/features";
 import { DIFFICULTIES } from "@/game/match/difficulty";
-import { matchActions, useMatch } from "@/game/match/matchStore";
-import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
-import type { RosterEntry } from "@/game/match/roster";
+import { matchActions } from "@/game/match/matchStore";
+import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
 import { useProgress } from "@/game/progress/progressStore";
-import { CHAPTERS, opponentFor, speakerName } from "@/game/story/chapters";
-import type { Chapter, StoryFight } from "@/game/story/chapters";
+import { CAST, CHAPTERS } from "@/game/story/chapters";
+import type { Chapter, StoryFight, Twist } from "@/game/story/chapters";
+import { registerSevered, SEVERED_CAST } from "@/game/story/severed";
 import { arenaById } from "@/game/world/arenas";
 
-/** Story mode: the chapter, the hero you play it with, its fights in order, and the scene before each. */
+// (so the Severed have names and colours on this screen too)
+registerSevered();
+
+/** What a twist does to a fight, in a few words. */
+function twistTag(t: Twist): string {
+  switch (t.kind) {
+    case "rage": return "Rises again at half health";
+    case "interrupt": return "Interrupted";
+    case "timeLimit": return `${t.seconds} seconds`;
+    case "hurt": return "You start hurt";
+  }
+}
+
+/** Who a story fight is against: a hero's card, or one of the Severed. */
+function opponentOf(f: StoryFight): { name: string; portrait: string; colour: string } {
+  const cast = CAST[SEVERED_CAST[f.opponent] ?? ""];
+  if (cast) return { name: cast.name, portrait: cast.portrait, colour: cast.colour };
+  const r = rosterEntry(f.opponent);
+  return { name: r?.name ?? "?", portrait: r?.portrait ?? "", colour: r ? ELEMENT_COLOUR[r.element] : "#888" };
+}
+
+/** Story mode: the chapters of "The Severed", each played as a different hero, and the chosen chapter's fights. */
 export function StoryScreen() {
-  const chapter = CHAPTERS[0];
   const { progress } = useProgress();
-  const { setup } = useMatch();
-  const mine = useMyFighters();
-  // The hero: one of the player's own fighters first, else one of the four.
-  const heroes: RosterEntry[] = [
-    ...(FEATURES.customFighters ? mine.flatMap((c) => { const r = rosterEntry(c.id); return r ? [r] : []; }) : []),
-    ...ROSTER.filter((r) => r.ready),
-  ];
-  const [heroId, setHeroId] = useState(() => (heroes.some((h) => h.id === setup.p1) ? setup.p1 : heroes[0]?.id ?? "kael"));
-  const hero = heroes.find((h) => h.id === heroId) ?? heroes[0];
-  const cleared = progress.story[chapter.id] ?? 0;
-  const [scene, setScene] = useState<number | null>(null);
+  const cleared = (c: Chapter) => progress.story[c.id] ?? 0;
+  const finished = (c: Chapter) => c.fights.length > 0 && cleared(c) >= c.fights.length;
+  // A chapter opens when the one before it is finished (the first is always open).
+  const open = (i: number) => !CHAPTERS[i].comingSoon && (i === 0 || finished(CHAPTERS[i - 1]));
+  const firstUnfinished = CHAPTERS.findIndex((c, i) => open(i) && !finished(c));
+  const [picked, setPicked] = useState(Math.max(0, firstUnfinished));
+  const chapter = CHAPTERS[picked];
+  const hero = rosterEntry(chapter.hero) ?? chapter.preview;
+  const won = cleared(chapter);
 
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-[#070b16] text-white">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,#1b2a4a_0%,#0b1222_55%,#070b16_100%)]" />
-      <div className="relative mx-auto flex min-h-full max-w-4xl flex-col gap-7 px-6 py-6">
+    <div className="absolute inset-0 overflow-y-auto bg-[#06080f] text-white">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_90%_60%_at_50%_0%,#2a1c3c_0%,#0d0f1c_55%,#06080f_100%)]" />
+      <div className="relative mx-auto flex min-h-full max-w-5xl flex-col gap-7 px-6 py-6">
         <header className="flex items-center justify-between">
           <button type="button" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
             ← Back
           </button>
-          <h1 className="font-display text-2xl tracking-wide text-[#f1d89a]">Story</h1>
+          <div className="text-center">
+            <p className="text-[10px] tracking-[0.45em] text-[#9b6bff] uppercase">Story</p>
+            <h1 className="font-display text-3xl tracking-wide text-[#f1d89a]">The Severed</h1>
+          </div>
           <span className="w-16" />
         </header>
 
-        <section>
-          <p className="text-[10px] tracking-[0.35em] text-[#e3a84a] uppercase">Chapter {chapter.number}</p>
-          <h2 className="mt-1 bg-gradient-to-b from-[#fff1c9] via-[#f0c46a] to-[#b9792b] bg-clip-text font-display text-5xl text-transparent">{chapter.title}</h2>
-          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/65">{chapter.blurb}</p>
-          <p className="mt-3 text-xs text-white/45">{cleared >= chapter.fights.length ? "Complete. Play any fight again." : `${cleared} of ${chapter.fights.length} fights won`}</p>
-        </section>
-
-        <section>
-          <h3 className="mb-2 text-xs tracking-[0.3em] text-white/50 uppercase">Your hero</h3>
-          <div className="flex flex-wrap gap-2">
-            {heroes.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                onClick={() => setHeroId(h.id)}
-                className={`flex items-center gap-2 rounded-sm border px-2 py-1.5 text-sm transition ${h.id === hero?.id ? "bg-white/5" : "border-white/12 text-white/65 hover:border-white/40"}`}
-                style={h.id === hero?.id ? { borderColor: ELEMENT_COLOUR[h.element] } : undefined}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={h.portrait} alt="" className="h-8 w-8 rounded-sm object-cover object-top" />
-                {h.name}
-                {h.custom && <span className="text-[10px] tracking-[0.15em] text-white/40 uppercase">yours</span>}
-              </button>
-            ))}
-          </div>
-          {FEATURES.customFighters && !mine.length && (
-            <p className="mt-2 text-xs text-white/45">
-              The story is made for a fighter of your own.{" "}
-              <button type="button" onClick={() => matchActions.goCreator()} className="text-[#f1d89a] underline-offset-2 hover:underline">Create one</button>, or play it as one of the four.
-            </p>
-          )}
-        </section>
-
-        <section className="flex flex-col gap-2">
-          {chapter.fights.map((f, i) => {
-            const opp = hero ? rosterEntry(opponentFor(f, hero.element)) : undefined;
-            const state = i < cleared ? "won" : i === cleared ? "next" : "locked";
+        {/* The chapters. */}
+        <section className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+          {CHAPTERS.map((c, i) => {
+            const h = rosterEntry(c.hero) ?? c.preview;
+            const isOpen = open(i);
+            const on = i === picked;
             return (
-              <div key={f.id} className={`flex items-center gap-4 rounded-sm border p-3 ${state === "next" ? "border-[#e3c27a]/60 bg-[#e3c27a]/5" : state === "won" ? "border-white/12" : "border-white/5 opacity-45"}`}>
-                <span className="w-6 text-center font-display text-lg text-white/40">{i + 1}</span>
-                {opp && (
+              <button
+                key={c.id}
+                type="button"
+                disabled={!isOpen}
+                onClick={() => setPicked(i)}
+                className={`group relative h-44 overflow-hidden rounded-sm border text-left transition ${on ? "border-[#e3c27a]" : "border-white/10 hover:border-white/40"} disabled:cursor-not-allowed`}
+              >
+                {h && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={opp.portrait} alt="" className="h-12 w-12 rounded-sm border-2 object-cover object-top" style={{ borderColor: ELEMENT_COLOUR[opp.element] }} />
+                  <img src={h.portrait} alt="" className={`absolute inset-0 h-full w-full object-cover object-top transition duration-500 ${isOpen ? "group-hover:scale-105" : "opacity-30 grayscale"}`} />
                 )}
-                <div className="min-w-0 flex-1">
-                  <div className="font-display text-lg">{f.title}</div>
-                  <div className="text-[11px] text-white/45">
-                    {opp?.name ?? "?"} · {arenaById(f.arena).name} · {DIFFICULTIES[f.difficulty].label}
-                  </div>
+                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 p-3">
+                  <p className="text-[10px] tracking-[0.3em] uppercase" style={{ color: h ? ELEMENT_COLOUR[h.element] : "#aaa" }}>
+                    Chapter {c.number} · {h?.name ?? c.hero}
+                  </p>
+                  <p className="font-display text-xl leading-tight">{c.title}</p>
+                  <p className="mt-1 text-[11px] text-white/55">
+                    {c.comingSoon ? "Coming soon" : !isOpen ? "Finish the chapter before" : finished(c) ? "✓ Complete" : `${cleared(c)} of ${c.fights.length} fights`}
+                  </p>
                 </div>
-                {state === "won" && <span className="text-xs text-[#f1d89a]">✓ Won</span>}
-                {state !== "locked" && hero && (
-                  <button
-                    type="button"
-                    onClick={() => setScene(i)}
-                    className={state === "next" ? "rounded-sm bg-gradient-to-b from-[#f6cf7a] to-[#d99a3a] px-5 py-2 font-display text-[#1a1206]" : "rounded-sm border border-white/20 px-4 py-2 text-xs tracking-[0.2em] uppercase hover:border-white/60"}
-                  >
-                    {state === "next" ? "Play" : "Replay"}
-                  </button>
-                )}
-                {state === "locked" && <span className="text-xs text-white/35">🔒</span>}
-              </div>
+              </button>
             );
           })}
         </section>
-      </div>
 
-      {scene !== null && hero && <Scene chapter={chapter} index={scene} hero={hero} onClose={() => setScene(null)} />}
-    </div>
-  );
-}
-
-/** The scene before a fight, line by line; the last button starts it. */
-function Scene({ chapter, index, hero, onClose }: { chapter: Chapter; index: number; hero: RosterEntry; onClose: () => void }) {
-  const fight: StoryFight = chapter.fights[index];
-  const opponentId = opponentFor(fight, hero.element);
-  const opp = rosterEntry(opponentId);
-  const [line, setLine] = useState(0);
-  const l = fight.before[line];
-  const last = line >= fight.before.length - 1;
-  const who = speakerName(l, opp?.name ?? "Master");
-  const speaker = ROSTER.find((r) => r.name === who);
-  const start = () => void matchActions.startStory(chapter.id, index, hero.id, opponentId, fight.arena, fight.difficulty);
-  return (
-    <div className="absolute inset-0 grid place-items-end bg-black/70 p-6 backdrop-blur-[2px]" onClick={() => (last ? undefined : setLine(line + 1))}>
-      <div className="fade-up mx-auto mb-[8vh] w-[min(720px,100%)]" onClick={(e) => e.stopPropagation()}>
-        <p className="mb-2 text-[10px] tracking-[0.35em] text-[#e3a84a] uppercase">Chapter {chapter.number} · {fight.title}</p>
-        <div className="flex gap-4 rounded-sm border border-[#e3c27a]/30 bg-[#0b0d12]/95 p-5">
-          {speaker && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={speaker.portrait} alt="" className="h-20 w-20 shrink-0 rounded-sm border-2 object-cover object-top" style={{ borderColor: ELEMENT_COLOUR[speaker.element] }} />
-          )}
-          <div className="flex-1">
-            <p className={`font-display text-lg ${l.speaker === "Narrator" ? "text-white/50" : "text-[#f1d89a]"}`}>{l.speaker === "Narrator" ? "" : who}</p>
-            <p className={`mt-1 leading-relaxed ${l.speaker === "Narrator" ? "text-white/70 italic" : "text-white/90"}`}>{l.text}</p>
-            <div className="mt-4 flex items-center justify-between">
-              <button type="button" onClick={onClose} className="text-[11px] tracking-[0.2em] text-white/40 uppercase hover:text-white">Back</button>
-              {last ? (
-                <button type="button" onClick={start} className="rounded-sm bg-gradient-to-b from-[#f6cf7a] to-[#d99a3a] px-6 py-2 font-display text-lg text-[#1a1206]">
-                  Fight
-                </button>
-              ) : (
-                <button type="button" onClick={() => setLine(line + 1)} className="text-sm text-[#f1d89a] hover:underline">Continue ›</button>
-              )}
+        {/* The chapter picked. */}
+        <section className="grid grid-cols-[1fr_1.4fr] gap-6 max-md:grid-cols-1">
+          <div>
+            <p className="text-[10px] tracking-[0.35em] text-[#e3a84a] uppercase">Chapter {chapter.number} · played as {hero?.name}</p>
+            <h2 className="mt-1 bg-gradient-to-b from-[#fff1c9] via-[#f0c46a] to-[#b9792b] bg-clip-text font-display text-4xl text-transparent">{chapter.title}</h2>
+            <p className="mt-3 text-sm leading-relaxed text-white/70">{chapter.blurb}</p>
+            <div className="mt-4 rounded-sm border border-white/10 bg-white/[0.03] p-3">
+              <p className="text-[10px] tracking-[0.3em] text-white/45 uppercase">Reward</p>
+              <p className="mt-1 font-display text-lg text-[#f1d89a]">Title: {chapter.reward.title}</p>
+              <p className="text-[11px] text-white/45">and a bonus of experience for every fight won the first time.</p>
             </div>
           </div>
-        </div>
+
+          <div className="flex flex-col gap-2">
+            {chapter.comingSoon && (
+              <p className="rounded-sm border border-white/10 p-4 text-sm text-white/55">This chapter comes when {hero?.name ?? "its hero"} joins the roster.</p>
+            )}
+            {chapter.fights.map((f, i) => {
+              const opp = opponentOf(f);
+              const state = i < won ? "won" : i === won ? "next" : "locked";
+              return (
+                <div key={f.id} className={`flex items-center gap-4 rounded-sm border p-3 ${state === "next" ? "border-[#e3c27a]/60 bg-[#e3c27a]/5" : state === "won" ? "border-white/12" : "border-white/5 opacity-45"}`}>
+                  <span className="w-6 text-center font-display text-lg text-white/40">{i + 1}</span>
+                  {opp.portrait ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={opp.portrait} alt="" className="h-12 w-12 rounded-sm border-2 object-cover object-top" style={{ borderColor: opp.colour }} />
+                  ) : (
+                    <div className="grid h-12 w-12 place-items-center rounded-sm border-2 font-display" style={{ borderColor: opp.colour, color: opp.colour }}>{opp.name.slice(0, 1)}</div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display text-lg">{f.title}</div>
+                    <div className="text-[11px] text-white/45">
+                      vs {opp.name} · {arenaById(f.arena).name} · {DIFFICULTIES[f.difficulty].label}
+                    </div>
+                    {!!f.twists?.length && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {f.twists.map((t, k) => (
+                          <span key={k} className="rounded-sm border border-[#9b6bff]/40 px-1.5 py-0.5 text-[10px] tracking-wide text-[#c8b0ff]">{twistTag(t)}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {state === "won" && <span className="text-xs text-[#f1d89a]">✓</span>}
+                  {state !== "locked" ? (
+                    <button
+                      type="button"
+                      onClick={() => void matchActions.startStory(chapter.id, i)}
+                      className={state === "next" ? "rounded-sm bg-gradient-to-b from-[#f6cf7a] to-[#d99a3a] px-5 py-2 font-display text-[#1a1206]" : "rounded-sm border border-white/20 px-4 py-2 text-xs tracking-[0.2em] uppercase hover:border-white/60"}
+                    >
+                      {state === "next" ? "Play" : "Replay"}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-white/35">🔒</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

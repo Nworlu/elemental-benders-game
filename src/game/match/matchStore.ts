@@ -26,11 +26,15 @@ import { poseById } from "../progress/poses";
 import { equippedOf } from "../progress/unlocks";
 import { isCustomId } from "../custom/customCharacter";
 import { resetTutorial } from "../tutorial/tutorial";
-import { chapterById } from "../story/chapters";
+import { chapterById, flagsOf, isChoice, visibleBeats } from "../story/chapters";
+import type { Beat, StoryFight, Twist } from "../story/chapters";
+import { registerSevered } from "../story/severed";
+import { EMOTE_FILES } from "../story/emotes";
 import type { Kit } from "../core/kit";
 
 export type Screen = "title" | "select" | "online" | "loading" | "versus" | "training" | "creator" | "account" | "progress" | "story";
-export type Phase = "intro" | "fight" | "ko" | "over";
+/** "scene": a story scene acted in the arena (before, during or after a fight). */
+export type Phase = "scene" | "intro" | "fight" | "ko" | "over";
 export type Side = "p1" | "cpu";
 
 export type Setup = { p1: string; cpu: string; difficulty: Difficulty; arena: ArenaId };
@@ -70,7 +74,13 @@ export type MatchState = {
   tutorial: boolean;
   /** This versus match is a story fight: which chapter and which fight of it (see story/). */
   story: { chapter: string; fight: number } | null;
+  /** A story scene playing in the arena: its lines, which one is up, and when it plays. */
+  scene: Scene | null;
+  /** The story's choices: those already made (from the player's progress) and any made in this fight. */
+  storyFlags: Readonly<Record<string, number>>;
 };
+
+export type Scene = { kind: "intro" | "twist" | "outro"; beats: readonly Beat[]; at: number; seq: number };
 
 export const ROUND_SECONDS = 99;
 export const WINS_NEEDED = 2;
@@ -101,6 +111,8 @@ let state: MatchState = {
   loadProgress: null,
   tutorial: false,
   story: null,
+  scene: null,
+  storyFlags: {},
 };
 
 const listeners = new Set<() => void>();
@@ -126,6 +138,101 @@ export function useMatch(): MatchState {
 let phaseMs = 0;
 let fightMs = 0;
 let unlockAll: (() => void)[] = [];
+/** Story: how long this fight's round is, twists already played, a twist to apply when its scene ends, and the flags chosen in this fight. */
+let roundSeconds = ROUND_SECONDS;
+let twistsFired = new Set<Twist>();
+let pendingTwist: Twist | null = null;
+let sceneSeq = 0;
+
+/** The story fight being played, if this match is one. */
+function storyFight(): StoryFight | undefined {
+  return state.story ? chapterById(state.story.chapter)?.fights[state.story.fight] : undefined;
+}
+/** Rounds to win: a story fight is a single round (the scenes carry it). */
+const winsNeeded = () => (state.story ? 1 : WINS_NEEDED);
+
+/** The next beat of a scene from `from` on that applies with these flags (a line only for another answer is passed over), or -1. */
+function nextBeat(beats: readonly Beat[], from: number, flags: Readonly<Record<string, number>>): number {
+  for (let i = from; i < beats.length; i++) if (visibleBeats([beats[i]], flags).length) return i;
+  return -1;
+}
+
+/** How far apart the two stand for a scene before or after a fight (metres). */
+const SCENE_GAP = 4.5;
+
+/**
+ * Before or after a fight: both on their feet (a knocked-out opponent too, for its
+ * last lines), facing each other a few steps apart on the line between their
+ * starting places, so the camera can frame them.
+ */
+function stageScene(): void {
+  const { p1, cpu } = fightersBySide();
+  if (!p1 || !cpu) return;
+  const wasDown = [p1, cpu].filter((f) => f.combat.down);
+  resetFighter(p1);
+  resetFighter(cpu);
+  // (whoever was knocked out gets up off the floor for the scene: the knockdown's get-up)
+  for (const f of wasDown) f.combat.knockedDownAt = performance.now() - 1100;
+  const a = p1.spawn, b = cpu.spawn;
+  const dx = b[0] - a[0], dz = b[2] - a[2];
+  const d = Math.hypot(dx, dz) || 1;
+  const mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2;
+  const ux = dx / d, uz = dz / d;
+  p1.body.current?.setTranslation({ x: mx - ux * (SCENE_GAP / 2), y: a[1], z: mz - uz * (SCENE_GAP / 2) }, true);
+  cpu.body.current?.setTranslation({ x: mx + ux * (SCENE_GAP / 2), y: b[1], z: mz + uz * (SCENE_GAP / 2) }, true);
+}
+
+/** Start a scene in the arena: the fight holds still (nobody can move) while it plays. */
+function beginScene(kind: Scene["kind"], beats: readonly Beat[]): boolean {
+  const at = nextBeat(beats, 0, state.storyFlags);
+  if (at < 0) return false;
+  if (kind !== "twist") stageScene();
+  lockInputs(true);
+  clearPresses(humanInput);
+  sceneSeq++;
+  set({ phase: "scene", banner: null, scene: { kind, beats, at, seq: sceneSeq } });
+  return true;
+}
+
+/** A scene is over: on with the fight (or the match's end). */
+function endScene(): void {
+  const sc = state.scene;
+  if (!sc) return;
+  phaseMs = 0;
+  if (sc.kind === "intro") {
+    set({ scene: null, phase: "intro", banner: { text: storyFight()?.title ?? `Round ${state.round}`, tone: "neutral" } });
+  } else if (sc.kind === "twist") {
+    const { cpu } = fightersBySide();
+    const t = pendingTwist;
+    pendingTwist = null;
+    clearPresses(humanInput);
+    lockInputs(false);
+    if (t?.kind === "rage" && cpu) {
+      cpu.damageMul *= t.damage;
+      cpu.health = { ...cpu.health, current: Math.min(cpu.health.max, Math.round(cpu.health.current + cpu.health.max * t.heal)) };
+      set({ scene: null, phase: "fight", banner: { text: "Enraged", sub: `${cpu.kit.characterId === "c-veshunbound" ? "Vesh" : "They"} rise again`, tone: "lose" } });
+    } else {
+      set({ scene: null, phase: "fight", banner: null });
+    }
+  } else {
+    set({ scene: null });
+    endMatch("win");
+  }
+}
+
+/** The match is decided: the player's record, and the result screen. */
+function endMatch(result: "win" | "lose" | "draw"): void {
+  lastWinner = result === "win" ? "p1" : result === "lose" ? "cpu" : null;
+  if (document.pointerLockElement) document.exitPointerLock();
+  setInputActive(false);
+  finishMatch(result);
+  set({
+    locked: false,
+    phase: "over",
+    result,
+    banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" },
+  });
+}
 /** Who took the round or match just decided (for telling the other player). */
 let lastWinner: Side | null = null;
 /** The player's pick before trying a fighter from the creator (put back when leaving the creator unsaved). */
@@ -163,7 +270,7 @@ function finishMatch(result: "win" | "lose" | "draw"): void {
     fighterId: state.setup.p1, element: me.kit.element, custom: isCustomId(state.setup.p1), arena: state.setup.arena,
     difficulty: state.online ? undefined : state.setup.difficulty, online: !!state.online, result,
   });
-  if (stats && story && chapter) stats.story = { ...story, last: story.fight === chapter.fights.length - 1 };
+  if (stats && story && chapter) stats.story = { ...story, last: story.fight === chapter.fights.length - 1, flags: { ...state.storyFlags } };
   if (stats) progressActions.award(stats);
 }
 
@@ -178,7 +285,7 @@ async function loadFighters(kits: Kit[], back: Screen): Promise<boolean> {
     const poses = [
       poseById(equippedOf(getProgress().progress, kits[0].characterId, kits[0].element).pose),
       ...(back === "online" ? [poseById(getNet().remoteWear.pose)] : []),
-    ].flatMap((p) => (p.anim ? [p.anim.file] : []));
+    ].flatMap((p) => (p.anim ? [p.anim.file] : [])).concat(state.story ? EMOTE_FILES : []);
     // (the fight's own code too, if the select screen has not fetched it already)
     await Promise.all([preloadKits(kits, (done, total) => set({ loadProgress: { done, total } }), poses), loadArenaCode()]);
     set({ loadProgress: null });
@@ -202,8 +309,14 @@ function startRound(round: number): void {
   lockInputs(true);
   phaseMs = 0;
   fightMs = 0;
-  const final = state.wins.p1 === WINS_NEEDED - 1 && state.wins.cpu === WINS_NEEDED - 1;
-  set({ round, phase: "intro", timeLeft: ROUND_SECONDS, banner: { text: final ? "Final Round" : `Round ${round}`, tone: "neutral" } });
+  const final = state.wins.p1 === winsNeeded() - 1 && state.wins.cpu === winsNeeded() - 1;
+  const fight = storyFight();
+  const limit = fight?.twists?.find((t) => t.kind === "timeLimit");
+  roundSeconds = limit?.kind === "timeLimit" ? limit.seconds : ROUND_SECONDS;
+  twistsFired = new Set();
+  pendingTwist = null;
+  if (state.scene) set({ scene: null });
+  set({ round, phase: "intro", timeLeft: roundSeconds, banner: { text: fight ? fight.title : final ? "Final Round" : `Round ${round}`, tone: "neutral" } });
 }
 
 export const matchActions = {
@@ -227,11 +340,59 @@ export const matchActions = {
     set({ screen: "story", story: null, tutorial: false, locked: false, online: null, fighterIds: [], banner: null, result: null, error: null });
   },
 
-  /** A story fight: the hero against its opponent, in its arena, at its difficulty. */
-  async startStory(chapter: string, fight: number, hero: string, opponent: string, arena: ArenaId, difficulty: Difficulty): Promise<void> {
-    set({ setup: { ...state.setup, p1: hero, cpu: opponent, arena, difficulty } });
+  /**
+   * A story fight: the chapter's hero against the fight's opponent, in its arena,
+   * at its difficulty; its opening scene plays in the arena before the round.
+   */
+  async startStory(chapterId: string, fightIndex: number): Promise<void> {
+    const chapter = chapterById(chapterId);
+    const fight = chapter?.fights[fightIndex];
+    if (!chapter || !fight) return;
+    registerSevered();
+    set({
+      setup: { ...state.setup, p1: chapter.hero, cpu: fight.opponent, arena: fight.arena, difficulty: fight.difficulty },
+      story: { chapter: chapterId, fight: fightIndex },
+      storyFlags: flagsOf(getProgress().progress.story),
+      scene: null,
+    });
     await matchActions.startVersus();
-    if (state.screen === "versus") set({ story: { chapter, fight } });
+    if (state.screen !== "versus") {
+      set({ story: null });
+      return;
+    }
+    beginScene("intro", fight.intro);
+  },
+
+  /** The next line of the scene (`option`: the answer picked, on a choice). */
+  sceneNext(option?: number): void {
+    const sc = state.scene;
+    if (!sc || state.phase !== "scene") return;
+    const beat = sc.beats[sc.at];
+    let beats = sc.beats;
+    let flags = state.storyFlags;
+    if (beat && isChoice(beat)) {
+      if (option === undefined || !beat.options[option]) return;
+      flags = { ...flags, [beat.flag]: option + 1 };
+      // The answer's reply plays next.
+      beats = [...beats.slice(0, sc.at + 1), ...(beat.options[option].reply ?? []), ...beats.slice(sc.at + 1)];
+    }
+    const at = nextBeat(beats, sc.at + 1, flags);
+    if (at < 0) {
+      set({ storyFlags: flags });
+      endScene();
+      return;
+    }
+    set({ storyFlags: flags, scene: { ...sc, beats, at } });
+  },
+
+  /** Skip the rest of the scene (a choice not made takes its first answer). */
+  sceneSkip(): void {
+    const sc = state.scene;
+    if (!sc || state.phase !== "scene") return;
+    const flags = { ...state.storyFlags };
+    for (const b of sc.beats.slice(sc.at)) if (isChoice(b) && flags[b.flag] === undefined) flags[b.flag] = 1;
+    set({ storyFlags: flags });
+    endScene();
   },
 
   /** The progress screen: levels, mastery, challenges, and what each fighter wears. */
@@ -470,6 +631,9 @@ export function tickMatch(dtSec: number): void {
         clearPresses(humanInput);
         lockInputs(false);
         phaseMs = 0;
+        // A story fight begun hurt: the hero starts with only part of their health.
+        const hurt = storyFight()?.twists?.find((t) => t.kind === "hurt");
+        if (hurt?.kind === "hurt") p1.health = { ...p1.health, current: Math.round(p1.health.max * hurt.share) };
         set({ phase: "fight", banner: { text: "Fight!", tone: "neutral" } });
       }
       break;
@@ -477,7 +641,18 @@ export function tickMatch(dtSec: number): void {
     case "fight": {
       fightMs += dt;
       if (state.banner && phaseMs > FIGHT_BANNER_MS) set({ banner: null });
-      const left = Math.max(0, Math.ceil(ROUND_SECONDS - fightMs / 1000));
+      // A story twist: at its share of the opponent's health, a scene, then (for a rage) they rise again.
+      const fightTwists = storyFight()?.twists ?? [];
+      for (const t of fightTwists) {
+        if ((t.kind !== "rage" && t.kind !== "interrupt") || twistsFired.has(t) || cpu.combat.down) continue;
+        if (cpu.health.current / cpu.health.max <= t.at) {
+          twistsFired.add(t);
+          pendingTwist = t;
+          if (beginScene("twist", t.beats)) return;
+          endScene();
+        }
+      }
+      const left = Math.max(0, Math.ceil(roundSeconds - fightMs / 1000));
       if (left !== state.timeLeft) set({ timeLeft: left });
       const p1Down = p1.combat.down;
       const cpuDown = cpu.combat.down;
@@ -505,18 +680,15 @@ export function tickMatch(dtSec: number): void {
     case "ko":
       if (phaseMs >= KO_MS) {
         const { wins, round } = state;
-        if (wins.p1 >= WINS_NEEDED || wins.cpu >= WINS_NEEDED || round >= MAX_ROUNDS) {
+        if (wins.p1 >= winsNeeded() || wins.cpu >= winsNeeded() || round >= MAX_ROUNDS) {
           const result = wins.p1 > wins.cpu ? "win" : wins.cpu > wins.p1 ? "lose" : "draw";
-          lastWinner = result === "win" ? "p1" : result === "lose" ? "cpu" : null;
-          if (document.pointerLockElement) document.exitPointerLock();
-          setInputActive(false);
-          finishMatch(result);
-          set({
-            locked: false,
-            phase: "over",
-            result,
-            banner: { text: result === "win" ? "Victory" : result === "lose" ? "Defeat" : "Draw", tone: result === "win" ? "win" : result === "lose" ? "lose" : "neutral" },
-          });
+          // A story fight won: its closing scene first (the pointer freed, for any choice in it).
+          const outro = result === "win" ? storyFight()?.outro : undefined;
+          if (outro?.length) {
+            if (document.pointerLockElement) document.exitPointerLock();
+            if (beginScene("outro", outro)) return;
+          }
+          endMatch(result);
         } else {
           startRound(round + 1);
         }
@@ -532,7 +704,7 @@ export function tickMatch(dtSec: number): void {
 export function hostSnapshot(): MatchSnapshot {
   const side = (w: Side | null) => (w === "p1" ? "host" : w === "cpu" ? "guest" : "none");
   return {
-    phase: state.phase,
+    phase: state.phase === "scene" ? "intro" : state.phase, // (online has no scenes)
     round: state.round,
     wins: { host: state.wins.p1, guest: state.wins.cpu },
     timeLeft: state.timeLeft,

@@ -15,6 +15,7 @@ import type { Finish, Gear } from "../custom/customCharacter";
 import { UNLOCKABLE_MOVES } from "../data/libraryMoves";
 import { ALT_SPECIAL_LEVEL, FORM_LEVEL, ULTIMATE_FORM_INFO } from "../custom/specials";
 import type { UltimateForm } from "../custom/specials";
+import { CHAPTERS } from "../story/chapters";
 
 export type UnlockAt = { level: number } | { mastery: number } | { challenge: string };
 
@@ -34,6 +35,8 @@ export const TITLES: readonly TitleDef[] = [
     ["comeback", "Comeback Kid"], ["hard-5", "Tested"], ["impossible", "Unbeatable"], ["all-arenas", "Wanderer"],
     ["all-elements", "Elementalist"], ["own-fighter", "Self-Made"], ["online-3", "Rival"], ["story-ch1", "Student of the Four Schools"],
   ] as const).map(([c, n]): TitleDef => ({ id: `challenge-${c}`, at: { challenge: c }, name: () => n })),
+  // The story's chapters, each with its own title.
+  ...CHAPTERS.filter((c) => !c.comingSoon).map((c): TitleDef => ({ id: `challenge-story-${c.id}`, at: { challenge: `story-${c.id}` }, name: () => c.reward.title })),
 ];
 
 export const titleById = (id: string) => TITLES.find((t) => t.id === id);

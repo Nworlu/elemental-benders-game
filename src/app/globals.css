@@ -55,6 +55,14 @@ body {
   to { transform: translateY(0); opacity: 1; }
 }
 .fade-up { animation: fade-up 0.5s ease-out both; }
+/* A story scene's letterbox bars slide in from the edges. */
+@keyframes letterbox-in {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.letterbox-in { animation: letterbox-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.letterbox-in:first-child { transform-origin: top; }
+.letterbox-in:nth-child(2) { transform-origin: bottom; }
 @keyframes drift {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(2%, -2%, 0) scale(1.06); }

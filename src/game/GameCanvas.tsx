@@ -20,6 +20,7 @@ import { CharacterCreator } from "@/components/ui/CharacterCreator";
 import { ProgressScreen } from "@/components/ui/ProgressScreen";
 import { TutorialPanel } from "@/components/ui/TutorialPanel";
 import { StoryScreen } from "@/components/ui/StoryScreen";
+import { StoryOverlay } from "@/components/ui/StoryOverlay";
 import { useGameAudio } from "./audio/useGameAudio";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
 import { FEATURES } from "./features";
@@ -93,14 +94,17 @@ export default function GameCanvas() {
       {match.screen === "progress" && <ProgressScreen />}
       {match.screen === "story" && <StoryScreen />}
       {match.screen === "loading" && <LoadingScreen progress={match.loadProgress} />}
-      {inArena && (
+      {inArena && (match.screen === "versus" && match.phase === "scene" ? (
+        // A story scene: the fight's HUD gives way to the scene (letterbox, portraits, lines).
+        <StoryOverlay />
+      ) : (
         <>
           <CombatHud showName={match.screen === "training" && !match.tutorial} />
           {match.screen === "training" && match.tutorial && <TutorialPanel />}
           {match.screen === "versus" && <MatchHud />}
           <PauseOverlay />
         </>
-      )}
+      ))}
     </div>
   );
 }
