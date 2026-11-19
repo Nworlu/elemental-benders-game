@@ -5,6 +5,7 @@
 
 import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef } from "../core/kit";
+import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
 
 // Lian's own Mixamo clips (rigged on her skeleton). Times are seconds into each file,
 // measured from the hands' and feet's reach and speed: start = the move begins,
@@ -87,6 +88,8 @@ export const WATER_LIGHT: readonly MeleeAbility[] = [
   m("water_palm", "Flowing Palm", 7, 2.0, 0.8, 240, 220, PALM(), both(0.42)),
   m("water_push", "Twin Push", 9, 2.4, 0.9, 240, 260, PUSH(), both(0.48), { step: 1.6 }),
   m("water_snap_kick", "Snap Kick", 9, 2.2, 0.9, 260, 260, SNAP_KICK, foot(0.5)),
+  m("water_light_spin", "Whirling Kick", 10, 2.4, 1.0, 300, 280, SPIN_KICK, rfoot(0.55)),
+  m("water_returning_lash", "Returning Lash", 8, 2.2, 1.0, 280, 260, SWEEP, both(0.5)),
   m("water_crescent", "Crescent Wave", 16, 2.6, 1.25, 400, 360, CRESCENT, foot(0.6), {
     cooldown: 600, launch: { speed: 20, radius: 0.6, lifetimeMs: 700 },
   }),
@@ -160,7 +163,10 @@ export const WATER_SPOUT: readonly MeleeAbility[] = [
 export const WATER_HEAVY: readonly MeleeAbility[] = [
   m("water_sweep", "Cloud Sweep", 9, 2.4, 1.1, 320, 300, SWEEP, both(0.5)),
   m("water_roll", "Rolling Push", 10, 2.4, 1.0, 260, 300, PUSH(), both(0.5), { step: 1.6 }),
+  // Capoeira's armada, the heel sweeping round like a whirlpool.
+  m("water_armada", "Whirlpool Armada", 11, 2.6, 1.1, 380, 320, CAPOEIRA.armada, foot(0.55), { step: 0.8 }),
   m("water_spin_crescent", "Spinning Crescent", 13, 2.6, 1.2, 400, 340, CRESCENT, foot(0.6)),
+  m("water_compass", "Tidal Compass", 13, 2.6, 1.2, 420, 360, CAPOEIRA.meiaLuaCompasso, rfoot(0.6), { step: 0.4 }),
   // Both hands rise and lift a wave that rolls forward over everything in front of her.
   { ...m("water_great_tide", "Great Tide", 18, 2.4, 1.0, 420, 460, cut(FCAST, 0.5, 0.9, 1.5), both(0.65), { step: 0, cooldown: 900 }), fx: "wave" as const },
 ];
@@ -242,5 +248,6 @@ export const taiChi: StyleDef = {
       rush, flurry: TSUNAMI_FLURRY, rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },
   },
+  clips: ACROBAT_CLIPS,
   traits: { flight: false },
 };

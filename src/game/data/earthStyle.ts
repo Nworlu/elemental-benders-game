@@ -8,6 +8,7 @@ import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from
 import type { StyleDef } from "../core/kit";
 
 import { libraryMove } from "./libraryMoves";
+import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
 
 const T = (f: string) => `/animations/toren/${f}.fbx`;
 const cut = (file: string, start: number, peak: number, end: number, hips?: "clamp" | "pin"): AnimCut => ({ file, start, peak, end, ...(hips ? { hips } : {}) });
@@ -79,6 +80,7 @@ export const EARTH_LIGHT: readonly MeleeAbility[] = [
   // Close in: an elbow and a knee, Hung Gar's short power.
   libraryMove("lib_elbow", "earth", "earth_elbow", "Iron Elbow"),
   libraryMove("lib_knee", "earth", "earth_knee", "Stone Knee"),
+  m("earth_light_kick", "Rooted Kick", 9, 2.4, 0.9, 320, 300, FRONT_KICK, RF(0.5), { step: 1.6 }),
   m("earth_stomp", "Earthshaker", 15, 2.6, 1.2, 340, 420, STOMP, RF(0.6), { step: 0, cooldown: 600, fx: "quake" }),
 ];
 
@@ -86,6 +88,10 @@ export const EARTH_LIGHT: readonly MeleeAbility[] = [
 export const EARTH_HEAVY: readonly MeleeAbility[] = [
   m("earth_tiger_hook", "Tiger Hook", 10, 2.1, 0.9, 300, 300, HOOK, L(0.5)),
   m("earth_bridge_hand", "Bridge Hand", 9, 2.1, 0.9, 260, 280, BRIDGE_1, R(0.45)),
+  m("earth_iron_cross", "Iron Cross", 9, 2.0, 0.85, 300, 280, CROSS, R(0.45)),
+  // A low spin with one hand on the ground (capoeira's meia lua de compasso): Hung Gar rooted, turning.
+  m("earth_compass", "Rooted Compass", 13, 2.6, 1.2, 420, 380, CAPOEIRA.meiaLuaCompasso, LF(0.6), { step: 0.6 }),
+  m("earth_heavy_round", "Stone Roundhouse", 11, 2.4, 1.0, 350, 320, ROUNDHOUSE, LF(0.55), { step: 1.2 }),
   m("earth_spike_push", "Spike Push", 14, 2.4, 1.0, 300, 380, PUSH, BOTH(0.55), { step: 0, cooldown: 700, fx: "spikes" }),
   m("earth_mountain_slam", "Mountain Slam", 18, 2.6, 1.3, 520, 480, SLAM, BOTH(0.65), { step: 0, cooldown: 1000, fx: "quake" }),
 ];
@@ -203,5 +209,6 @@ export const hungGar: StyleDef = {
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },
   },
+  clips: ACROBAT_CLIPS,
   traits: { flight: false },
 };

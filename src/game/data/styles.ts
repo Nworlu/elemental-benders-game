@@ -6,7 +6,7 @@ import {
   SIDE_COMBO, SPECIAL, SPECIAL_FLURRY, SPECIAL_RUSH, TIGER_COMBO,
 } from "../core/abilities";
 import type { AnimCut, Element, MeleeAbility } from "../core/abilities";
-import { CAPOEIRA } from "./moveLibrary";
+import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
 import type { StyleDef } from "../core/kit";
 import { withCut, withCuts } from "./moves";
 import { libraryMove } from "./libraryMoves";
@@ -58,6 +58,19 @@ const KAEL_SIDE_LEFT: MeleeAbility[] = [
   kaelAcro("fire_comet_wheel", "Comet Wheel", 14, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, cooldownMs: 800, fx: "pillar" }),
 ];
 
+/**
+ * Standing (Phoenix Fang): jab, cross, front kick, a rising elbow, the
+ * roundhouse, then capoeira's spinning armada and a crescent kick that leaves a
+ * pillar of fire. One unbroken string: each strike turns the body into the next.
+ */
+const KAEL_LIGHT: MeleeAbility[] = [
+  ...withCuts(FIRE_COMBO).slice(0, 3),
+  kaelLib("lib_rising_elbow", "fire_light_elbow", "Rising Elbow", { damage: 9, stepSpeed: 1.2 }),
+  { ...withCuts(FIRE_COMBO)[3], cooldownMs: 0 },
+  kaelAcro("fire_armada", "Flame Armada", 12, CAPOEIRA.armada, "LeftFoot", { windupMs: 380, recoveryMs: 320, range: 2.6, stepSpeed: 1, cooldownMs: 0 }),
+  kaelAcro("fire_meia_lua", "Crescent Flame", 15, CAPOEIRA.meiaLuaFrente, "LeftFoot", { windupMs: 360, recoveryMs: 380, range: 2.6, radius: 1.2, stepSpeed: 1, fx: "pillar" }),
+];
+
 /** Fire: Northern Shaolin. Long, fast, linear; big kicks; aggressive pressure. */
 export const northernShaolin: StyleDef = {
   id: "northern-shaolin",
@@ -68,9 +81,14 @@ export const northernShaolin: StyleDef = {
   // What each combo is called in the move list.
   comboNames: { light: "Phoenix Fang", heavy: "Tiger's Inferno", forward: "Comet Rush", back: "Smoke Step", side: "Wildfire Weave", sideLeft: "Ember Arc", air: "Falling Sun", slam: "Meteor Drop", shot: "Ember Volley" },
   slots: {
-    light: withCuts(FIRE_COMBO), // Jab, Cross, Front Kick, Roundhouse
+    light: KAEL_LIGHT,
     // Hook, Hook, Haymaker, a jumping Spinning Heel, then the Great Circle
-    heavy: [...withCuts(TIGER_COMBO).slice(0, 3), libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"), ...withCuts(TIGER_COMBO).slice(3)],
+    heavy: [
+      ...withCuts(TIGER_COMBO).slice(0, 3),
+      libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"),
+      kaelAcro("fire_chapeu", "Burning Chapeu", 13, CAPOEIRA.chapeuDeCouro, "LeftFoot", { windupMs: 420, recoveryMs: 340, range: 2.6, radius: 1.15, stepSpeed: 0.8, cooldownMs: 0 }),
+      ...withCuts(TIGER_COMBO).slice(3),
+    ],
     air: withCuts(AIR_COMBO),
     forward: withCuts(FORWARD_COMBO),
     back: KAEL_BACK,
@@ -94,6 +112,7 @@ export const northernShaolin: StyleDef = {
       explosionDamage: SPECIAL.explosionDamage,
     },
   },
+  clips: ACROBAT_CLIPS,
   traits: { flight: true },
 };
 

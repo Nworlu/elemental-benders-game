@@ -11,6 +11,7 @@ import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from
 import type { StyleDef } from "../core/kit";
 
 import { libraryMove } from "./libraryMoves";
+import { ACROBAT_CLIPS } from "./moveLibrary";
 
 const K = (f: string) => `/animations/kenzo/${f}.fbx`;
 const C = (f: string) => `/animations/combat/${f}.fbx`;
@@ -63,18 +64,25 @@ const shot = (id: string, name: string, damage: number, speed: number, radius: n
 /** Kime: the reverse punch held back, coiled, for up to 1.2 s; up to 2.6x the damage, and a full one breaks a guard. */
 const KIME = { holdAt: 0.55, maxMs: 1200, damageMul: 2.6 };
 
-// Standing (left mouse): the basic line. Jab, reverse punch, front kick, round kick.
+// Standing (left mouse): the basic line run long. Jab, reverse punch, front kick, elbow,
+// round kick, a knife hand, and the turning back kick to finish.
 export const KENZO_LIGHT: readonly MeleeAbility[] = [
   m("kenzo_jab", "Kizami-zuki", 6, 1.8, 0.7, 200, 220, JAB, L(0.4)),
   m("kenzo_cross", "Gyaku-zuki", 8, 1.9, 0.75, 210, 260, CROSS, R(0.45), { step: 1.5 }),
   m("kenzo_front_kick", "Mae-geri", 10, 2.4, 0.85, 260, 300, FRONT_KICK_R, RF(0.5), { step: 1.8 }),
-  m("kenzo_roundhouse", "Mawashi-geri", 13, 2.4, 1.0, 330, 340, ROUNDHOUSE, LF(0.55), { step: 1.2, cooldown: 500 }),
+  m("kenzo_light_elbow", "Empi", 9, 1.6, 0.8, 240, 260, ELBOW, RE(0.45), { step: 1.4 }),
+  m("kenzo_roundhouse", "Mawashi-geri", 12, 2.4, 1.0, 330, 320, ROUNDHOUSE, LF(0.55), { step: 1.2 }),
+  m("kenzo_light_shuto", "Shuto-uchi", 10, 2.0, 0.9, 230, 280, KNIFE_DOWN, R(0.55), { step: 1.2 }),
+  m("kenzo_light_spin", "Ushiro-mawashi-geri", 15, 2.6, 1.2, 420, 400, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 700 }),
 ];
 
-// Heavy (right mouse): kime first (hold it to charge), then the elbow and the turning back kick.
+// Heavy (right mouse): kime first (hold it to charge), then the elbow, a side kick,
+// the spear hand, and the turning back kick.
 export const KENZO_HEAVY: readonly MeleeAbility[] = [
   m("kenzo_kime", "Kime", 12, 2.0, 0.85, 320, 360, REVERSE, L(0.5), { step: 1.6, charge: KIME }),
   m("kenzo_elbow", "Empi", 11, 1.6, 0.8, 260, 300, ELBOW, RE(0.45), { step: 1.4 }),
+  m("kenzo_heavy_side", "Yoko-geri", 12, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 1.8 }),
+  m("kenzo_heavy_spear", "Nukite", 12, 2.4, 0.75, 250, 320, SPEAR_HAND, L(0.5), { step: 2.4 }),
   m("kenzo_spin_kick", "Ushiro-mawashi-geri", 16, 2.6, 1.2, 420, 420, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 900 }),
 ];
 
@@ -182,5 +190,6 @@ export const karate: StyleDef = {
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },
   },
+  clips: ACROBAT_CLIPS,
   traits: { flight: false },
 };
