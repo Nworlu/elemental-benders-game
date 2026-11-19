@@ -71,6 +71,9 @@ type Brain = {
   unstickKey: string;
   /** Holding heavy down until then (charging a kime). */
   holdHeavyUntil: number;
+  /** Holding X (a bend) until then, and the earliest it bends again. */
+  bendUntil: number;
+  nextBendAt: number;
 };
 
 const rnd = Math.random;
@@ -80,7 +83,7 @@ function freshBrain(): Brain {
   return {
     range: "close", rangeUntil: 0, circleKey: "KeyA",
     plan: "approach", planUntil: 0, presses: 0, nextPressAt: 0, heavy: false, chainKey: null, restKeys: [],
-    dodgeAt: 0, parryAt: 0, guardUntil: 0, holdHeavyUntil: 0, guardKey: "KeyV", dodgeKey: "KeyA", dodgeHoldUntil: 0, seenFoeSeq: -1, seenShots: new Set(),
+    dodgeAt: 0, parryAt: 0, guardUntil: 0, holdHeavyUntil: 0, bendUntil: 0, nextBendAt: 0, guardKey: "KeyV", dodgeKey: "KeyA", dodgeHoldUntil: 0, seenFoeSeq: -1, seenShots: new Set(),
     yaw: 0, lastX: 0, lastZ: 0, lastMoveCheck: 0, unstickUntil: 0, unstickKey: "KeyA",
   };
 }
@@ -123,6 +126,8 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
   const input = me.input;
   input.keys.clear();
   input.heavyHeld = now < b.holdHeavyUntil;
+  // A bend (X): held for a moment now and then, from where it works (a stream or a pull reaches a few metres).
+  if (now < b.bendUntil) input.keys.add("KeyX");
   const foe = opponentOf(me);
   const mb = me.body.current;
   const fb = foe?.body.current;
@@ -217,6 +222,13 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
   if (now >= b.planUntil && !busy) decide(me, p, b, now, d, reach, !!src);
 
   // --- doing it --------------------------------------------------------------
+  // Now and then, from a few metres off and not mid-move: work the element (X), held a moment.
+  const bend = me.kit.slots.bend;
+  if (bend && now >= b.nextBendAt && now >= b.bendUntil && !me.combat.actionId && d > 2.5 && d < 8 && rnd() < 0.012) {
+    b.bendUntil = now + 700 + rnd() * 1100;
+    b.nextBendAt = now + 6500 + rnd() * 4000;
+    input.keys.add("KeyX");
+  }
   switch (b.plan) {
     case "hesitate":
       break;

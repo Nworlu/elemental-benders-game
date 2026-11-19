@@ -35,7 +35,7 @@ export const MELEE_CHAIN_IDS = ["light", "heavy", "air", "forward", "back", "sid
 export const CHAIN_IDS = [...MELEE_CHAIN_IDS, "shot"] as const;
 export type ChainId = (typeof CHAIN_IDS)[number];
 
-export const SLOT_IDS = [...CHAIN_IDS, "special", "evade", "followup", "ultimate"] as const;
+export const SLOT_IDS = [...CHAIN_IDS, "special", "evade", "followup", "bend", "ultimate"] as const;
 export type SlotId = (typeof SLOT_IDS)[number];
 
 export type Slots = {
@@ -52,6 +52,7 @@ export type Slots = {
   evade?: DashAbility; // C
   followup?: MeleeAbility; // a light attack right after the evade
   ultimate?: Ultimate; // R, charged by landing hits
+  bend?: MeleeAbility; // X, held: the element worked (a stream, a wall, a pull)
 };
 
 /**
@@ -151,7 +152,7 @@ function slotAbilities(slots: Slots): Ability[] {
     if (chain) out.push(...chain);
   }
   if (slots.shot) out.push(...slots.shot);
-  for (const a of [slots.special, slots.evade, slots.followup]) if (a) out.push(a);
+  for (const a of [slots.special, slots.evade, slots.followup, slots.bend]) if (a) out.push(a);
   if (slots.ultimate) out.push(slots.ultimate.rush, ...slots.ultimate.flurry);
   return out;
 }
@@ -190,6 +191,7 @@ function mapSlots(slots: Slots, fn: (a: Ability) => Ability): Slots {
   if (slots.special) out.special = fn(slots.special) as MeleeAbility;
   if (slots.evade) out.evade = fn(slots.evade) as DashAbility;
   if (slots.followup) out.followup = fn(slots.followup) as MeleeAbility;
+  if (slots.bend) out.bend = fn(slots.bend) as MeleeAbility;
   if (slots.ultimate) {
     const u = slots.ultimate;
     out.ultimate = { ...u, rush: fn(u.rush) as DashAbility, flurry: u.flurry.map((a) => fn(a) as MeleeAbility) };

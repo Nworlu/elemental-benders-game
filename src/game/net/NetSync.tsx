@@ -112,7 +112,7 @@ export function NetSync() {
         t: "state",
         s: {
           p: [p.x, p.y, p.z], v: [v.x, v.y, v.z],
-          keys: [...humanInput.keys].filter((k) => /^(Key[WASDCQVG]|Space|Shift(Left|Right))$/.test(k)),
+          keys: [...humanInput.keys].filter((k) => /^(Key[WASDCQVGX]|Space|Shift(Left|Right))$/.test(k)),
           yaw: humanInput.yaw, pitch: humanInput.pitch,
           attackHeld: humanInput.attackHeld, heavyHeld: humanInput.heavyHeld,
           hp: me.health.current, hpMax: me.health.max, down: me.combat.down, special: me.combat.special,

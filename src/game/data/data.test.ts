@@ -252,3 +252,21 @@ describe("Kenzo (fire, Karate)", () => {
     expect((r.kit.slots.special as MeleeAbility).guardBreak).toBe(true);
   });
 });
+
+describe("held bending (X)", () => {
+  it("gives every style a bend that is held (a channel) and keeps it in the kit", () => {
+    for (const style of Object.values(STYLES)) {
+      const bend = style.slots.bend;
+      expect(bend?.channel, style.id).toBeDefined();
+      expect(bend!.channel!.holdAt).toBeGreaterThan(0);
+      expect(bend!.channel!.maxMs).toBeGreaterThan(500);
+    }
+    for (const id of ["lian", "toren", "aera", "kenzo"]) {
+      const r = buildKit(JSON.parse(readFileSync(path.join(publicDir, `characters/${id}.json`), "utf8")));
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      expect(r.kit.slots.bend, id).toBeDefined();
+      expect(r.kit.abilities.has(r.kit.slots.bend!.id), id).toBe(true);
+    }
+    expect(resolveKit(CHARACTERS.kael, STYLES).slots.bend?.channel?.power).toBe("flameStream");
+  });
+});

@@ -172,6 +172,8 @@ export const karate: StyleDef = {
     air: KENZO_AIR,
     shot: KENZO_SHOTS,
     special: KENZO_DRAGON_LINE,
+    // X, held: fire poured from his extended fist, burning the ground ahead.
+    bend: { ...m("kenzo_stream", "Ember Torrent", 8, 2.4, 1.0, 260, 360, REVERSE, L(0.6), { step: 0, cooldown: 3500 }), channel: { holdAt: 0.95, maxMs: 2000, power: "flameStream" } },
     evade: KENZO_EMBER_STEP,
     followup: KENZO_FOLLOWUP,
     ultimate: {

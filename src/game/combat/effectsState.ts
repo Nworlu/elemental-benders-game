@@ -268,9 +268,27 @@ export const ICE_WALL_COUNT = 4;
 export const ICE_WALL = { halfWidth: 1.85, halfHeight: 1.1, halfDepth: 0.35 } as const;
 export const iceWalls: IceWall[] = Array.from({ length: ICE_WALL_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, yaw: 0, bornAt: 0, ms: 0 }));
 let nextWall = 0;
-export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: number, ms: number): void {
+export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: number, ms: number): IceWall {
   const w = iceWalls[nextWall++ % ICE_WALL_COUNT];
   w.alive = true; w.x = x; w.y = y; w.z = z; w.yaw = yaw; w.bornAt = now; w.ms = ms;
+  return w;
+}
+
+/**
+ * Burning ground: where a stream of fire lands, the ground keeps burning for a
+ * while and hurts whoever stands in it (CombatSystem: its owner's frame).
+ */
+export type BurningPatch = { alive: boolean; owner: string; x: number; y: number; z: number; until: number; lastHit: number; lastFx: number };
+export const BURNING_COUNT = 24;
+export const burning: BurningPatch[] = Array.from({ length: BURNING_COUNT }, () => ({ alive: false, owner: "", x: 0, y: 0, z: 0, until: 0, lastHit: 0, lastFx: 0 }));
+let nextBurning = 0;
+export function spawnBurning(now: number, owner: string, x: number, y: number, z: number, ms: number): void {
+  // (a patch close to one already burning just keeps that one going)
+  for (const b of burning) {
+    if (b.alive && b.owner === owner && Math.hypot(b.x - x, b.z - z) < 0.9) { b.until = Math.max(b.until, now + ms); return; }
+  }
+  const b = burning[nextBurning++ % BURNING_COUNT];
+  b.alive = true; b.owner = owner; b.x = x; b.y = y; b.z = z; b.until = now + ms; b.lastHit = 0; b.lastFx = 0;
 }
 /** The colliders of the ice walls (filled in by IceWalls), to tell a wall from the rest of the world. */
 export const iceWallColliders = new Set<number>();
@@ -484,6 +502,7 @@ export function clearEffects(): void {
   for (const x of shockwaves) x.alive = false;
   for (const x of tornadoes) x.alive = false;
   for (const x of iceWalls) x.alive = false;
+  for (const x of burning) x.alive = false;
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */

@@ -79,7 +79,17 @@ export type MeleeAbility = Base & {
   charge?: { holdAt: number; maxMs: number; damageMul: number };
   /** Breaks a guard outright when it is blocked. */
   guardBreak?: boolean;
+  /**
+   * Held bending (X): the move stops at this share of its wind-up and the
+   * element is worked for as long as X is held (up to `maxMs`): a stream of
+   * fire, a wall of stone, a pull of wind or of water. Let go, and it is
+   * released: the wall breaks forward, the wind bursts out, the water freezes.
+   */
+  channel?: { holdAt: number; maxMs: number; power: BendPower };
 };
+
+/** What a held bend does (see `channel`). */
+export type BendPower = "flameStream" | "stoneWall" | "vacuum" | "undertow";
 
 export type ProjectileAbility = Base & {
   kind: "projectile";
