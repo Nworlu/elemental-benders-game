@@ -1,0 +1,10 @@
+{
+  "id": "isen",
+  "name": "Isen",
+  "element": "water",
+  "style": "aikido",
+  "model": "/models/isen/isen.fbx",
+  "traits": {
+    "flight": false
+  }
+}

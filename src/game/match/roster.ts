@@ -45,6 +45,22 @@ export const ROSTER: readonly RosterEntry[] = [
     id: "kenzo", name: "Kenzo", element: "fire", style: "Karate", portrait: "/portraits/kenzo.jpg",
     tagline: "Still, then explosive. Hold heavy to charge a kime punch that breaks any guard.", ready: true,
   },
+  {
+    id: "mei", name: "Mei", element: "water", style: "Wing Chun", portrait: "/portraits/mei.jpg",
+    tagline: "Chain punches down the centre line with water riding them, a trapping hand, rings and spouts of water.", ready: true,
+  },
+  {
+    id: "rin", name: "Rin", element: "fire", style: "Muay Thai", portrait: "/portraits/rin.jpg",
+    tagline: "Eight limbs, burning: elbows and knees that set the ground alight, walls and rings of fire.", ready: true,
+  },
+  {
+    id: "isen", name: "Isen", element: "water", style: "Aikido", portrait: "/portraits/isen.jpg",
+    tagline: "Calm and patient: turns your blows aside, sends your shots back, and answers with water and ice.", ready: true,
+  },
+  {
+    id: "zhara", name: "Zhara", element: "fire", style: "Kalaripayattu", portrait: "/portraits/zhara.jpg",
+    tagline: "The fire dancer: leaping kicks, a cape spin that sends shots back, rings of flame where she lands.", ready: true,
+  },
 ];
 
 /** The four masters, one per element: the faces of the title screen. */

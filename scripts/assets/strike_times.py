@@ -11,11 +11,12 @@ heights and the speed just before. A strike's AnimCut is roughly
 start = peak - 0.3 s (or where the limb starts moving), peak = the reach peak,
 end = where the limb has come back. Times are in seconds at 30 fps.
 """
-import sys
+import os, sys
 import bpy
 from mathutils import Vector
 
-LIMBS = ["RightHand", "LeftHand", "RightFoot", "LeftFoot"]
+# Hands and feet by default; set STRIKE_LIMBS (comma separated) for elbows (RightForeArm) or knees (RightLeg).
+LIMBS = os.environ.get("STRIKE_LIMBS", "RightHand,LeftHand,RightFoot,LeftFoot").split(",")
 
 
 def bone(arm, name):
@@ -54,7 +55,7 @@ def measure(path):
                 sp = max(speed[max(0, i - 4):i + 1])
                 if sp > 0.8:
                     peaks.append("%.2fs reach %.2f speed %.1f" % ((rows[i][0] - f0) / fps, reach[i], sp))
-        print("  %-9s %s" % (n, " | ".join(peaks) if peaks else "-"))
+        print("  %-12s %s" % (n, " | ".join(peaks) if peaks else "-"))
 
 
 for path in sys.argv[sys.argv.index("--") + 1:]:

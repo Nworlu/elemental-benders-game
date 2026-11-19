@@ -1,0 +1,10 @@
+{
+  "id": "rin",
+  "name": "Rin",
+  "element": "fire",
+  "style": "muay-thai",
+  "model": "/models/rin/rin.fbx",
+  "traits": {
+    "flight": false
+  }
+}

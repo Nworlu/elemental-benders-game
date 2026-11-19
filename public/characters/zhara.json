@@ -1,0 +1,10 @@
+{
+  "id": "zhara",
+  "name": "Zhara",
+  "element": "fire",
+  "style": "kalaripayattu",
+  "model": "/models/zhara/zhara.fbx",
+  "traits": {
+    "flight": false
+  }
+}

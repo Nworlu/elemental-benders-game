@@ -209,7 +209,7 @@ describe("combo names", () => {
 describe("what a fight loads", () => {
   const heroes = () => [
     resolveKit(CHARACTERS.kael, STYLES),
-    ...["lian", "toren", "aera", "ren", "kenzo"].map((id) => {
+    ...["lian", "toren", "aera", "ren", "kenzo", "rin", "zhara", "mei", "isen"].map((id) => {
       const def = parseCharacter(JSON.parse(readFileSync(path.join(publicDir, `characters/${id}.json`), "utf8")));
       if (!def.ok) throw new Error(`${id}: ${def.errors.join("; ")}`);
       return resolveKit(def.value, STYLES);
@@ -261,7 +261,7 @@ describe("held bending (X)", () => {
       expect(bend!.channel!.holdAt).toBeGreaterThan(0);
       expect(bend!.channel!.maxMs).toBeGreaterThan(500);
     }
-    for (const id of ["lian", "toren", "aera", "kenzo"]) {
+    for (const id of ["lian", "toren", "aera", "kenzo", "rin", "zhara", "mei", "isen"]) {
       const r = buildKit(JSON.parse(readFileSync(path.join(publicDir, `characters/${id}.json`), "utf8")));
       if (!r.ok) throw new Error(r.errors.join("; "));
       expect(r.kit.slots.bend, id).toBeDefined();

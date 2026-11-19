@@ -120,6 +120,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     combat.strafeSign = (input.keys.has("KeyD") ? 1 : 0) - (input.keys.has("KeyA") ? 1 : 0);
     // A dodge built into the strike: untouchable for its first moments.
     if (a.kind === "melee" && a.evasionMs) combat.invulnerableUntil = Math.max(combat.invulnerableUntil, now + a.evasionMs);
+    // A deflection built into the move (a cape spin, a trapping hand, a redirect): blows turned aside while it lasts.
+    if (a.kind === "melee" && a.deflectMs) combat.parryUntil = Math.max(combat.parryUntil, now + a.deflectMs);
     combat.actionId = a.id;
     combat.actionSeq++;
     combat.actionStartedAt = now;
@@ -209,7 +211,14 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       aimPoint(_aim, _pos);
       _dir.set(_aim.x - mx, _aim.y - my, _aim.z - mz).normalize();
       spawnFlame(now, mx, my, mz, 0, 0, 0, waterLook ? 0.9 : 2.2, 160, 0);
-      spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, a.launch.speed, a.launch.radius, a.launch.lifetimeMs, a.damage, a.launch.homing ?? false, { ice: a.launch.ice, freezeMs: a.freezeMs });
+      // A fan: several at once, spread across the aim (fire daggers, a spray of ice, rock shrapnel).
+      const n = Math.max(1, a.launch.fan ?? 1);
+      for (let i = 0; i < n; i++) {
+        const ang = n === 1 ? 0 : (i / (n - 1) - 0.5) * 0.5;
+        const c = Math.cos(ang), sn = Math.sin(ang);
+        const vx = _dir.x * c - _dir.z * sn, vz = _dir.x * sn + _dir.z * c;
+        spawnProjectile(now, mx, my, mz, vx, _dir.y, vz, a.launch.speed, a.launch.radius, a.launch.lifetimeMs, n === 1 ? a.damage : Math.round(a.damage * 0.6), a.launch.homing ?? false, { ice: a.launch.ice, freezeMs: a.freezeMs });
+      }
       addShake(0.4);
       return;
     }
@@ -240,9 +249,22 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         emitHit({ point, damage, element: a.element, heavy });
         burst(now, point.x, point.y, point.z, heavy);
         if (full) spawnFlame(now, point.x, point.y, point.z, dir.x * 2, 0.5, dir.z * 2, 2.4, 260, 0);
+        // Set alight: the ground under them catches.
+        if (a.ignite) {
+          spawnBurning(now, fighterId, tc.x, p.y - (PLAYER.halfHeight + PLAYER.radius), tc.z, a.ignite);
+          for (let k = 0; k < 6; k++) spawnFlame(now, tc.x + (Math.random() - 0.5) * 0.6, tc.y + (Math.random() - 0.3) * 1.2, tc.z + (Math.random() - 0.5) * 0.6, 0, 1.4, 0, 0.5, 520, 1.2);
+        }
         addShake(full ? 0.7 : heavy ? 0.45 : 0.22);
         if (a.fx === "pillar" && !earthLook) pillarFx(now, tc.x, tc.y - 1, tc.z);
-        if (a.freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, a.freezeMs);
+        if (a.freezeMs && a.fx === "entomb") {
+          // Earth Grip: stone closes round them from the ground and holds them.
+          const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+          for (let k = 0; k < 7; k++) {
+            const ang = (k / 7) * Math.PI * 2;
+            spawnStone(now, 1, tc.x + Math.cos(ang) * 0.75, feet, tc.z + Math.sin(ang) * 0.75, 1.1 + Math.random() * 0.4, 0.3, a.freezeMs, (Math.random() - 0.5) * 0.5);
+          }
+          dust(now, tc.x, feet + 0.1, tc.z, 12, 1.2);
+        } else if (a.freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, a.freezeMs);
       }
       // Nothing close enough to hit: the strike throws a flame wave toward the
       // crosshair instead, so the combos work at range too. Finishers throw a bigger one.
@@ -271,8 +293,19 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         addShake(0.3);
       }
       if (a.fx === "calldown") calldown(a, now, p.x, p.z, dir);
+      // A wall of stone torn up in front (it stops shots), standing for a while.
+      if (a.fx === "stonewall") {
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        const cx = p.x + dir.x * 1.9, cz = p.z + dir.z * 1.9;
+        spawnIceWall(now, cx, feet + ICE_WALL.halfHeight, cz, Math.atan2(dir.x, dir.z), 2400);
+        for (const side of [-1, 0, 1]) spawnStone(now, 0, cx - dir.z * side * 1.15, feet, cz + dir.x * side * 1.15, 2.0 + (side === 0 ? 0.25 : 0), 0.6, 2300, (Math.random() - 0.5) * 0.12);
+        dust(now, cx, feet + 0.1, cz, 16, 1.6);
+        addShake(0.4);
+      }
+      // Fire built into the ground (a move with a landing does it when it lands instead).
+      if ((a.fx === "firewall" || a.fx === "firering") && !a.landFx) fireGroundFx(a.fx, now, p, dir);
       // (moves with an effect of their own, like a wave or a quake, do not also throw a shot)
-      const ownFx = a.fx === "calldown" || a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
+      const ownFx = a.fx === "calldown" || a.fx === "firewall" || a.fx === "firering" || a.fx === "stonewall" || a.fx === "wave" || a.fx === "vortex" || a.fx === "ring" || a.fx === "icewall" || a.fx === "quake" || a.fx === "spikes" || (earthLook && a.fx === "pillar") ||
         a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado";
       if (!hitAny && !combat.specialActive && !ownFx) {
         aimPoint(_aim, _pos);
@@ -713,6 +746,19 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     if (playerState.grounded && elevation < 0) elevation = 0;
     const flat = Math.cos(elevation);
     out.set(dx * flat, Math.sin(elevation), dz * flat);
+  }
+
+  /** Fire built into the ground: a wall of flame thrown across in front, or a ring of it all around. */
+  function fireGroundFx(fx: "firewall" | "firering", now: number, p: { x: number; y: number; z: number }, dir: { x: number; z: number }) {
+    const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+    const spots: [number, number][] = fx === "firewall"
+      ? [-2, -1, 0, 1, 2].map((k): [number, number] => [p.x + dir.x * 2.8 - dir.z * k * 0.95, p.z + dir.z * 2.8 + dir.x * k * 0.95])
+      : Array.from({ length: 9 }, (_, i): [number, number] => [p.x + Math.cos((i / 9) * Math.PI * 2) * 2.3, p.z + Math.sin((i / 9) * Math.PI * 2) * 2.3]);
+    for (const [x, z] of spots) {
+      spawnBurning(now, fighterId, x, feet, z, fx === "firewall" ? 4200 : 3600);
+      for (let k = 0; k < 3; k++) spawnFlame(now, x + (Math.random() - 0.5) * 0.5, feet + 0.2, z + (Math.random() - 0.5) * 0.5, 0, 3 + Math.random() * 2, 0, 0.8, 600, 2);
+    }
+    addShake(0.35);
   }
 
   // --- held bending (X) --------------------------------------------------------
@@ -1438,6 +1484,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         combat.landFxId = null;
         const p = rb.translation();
         if (earthLook) earthFx(a, now, p.x, p.y, p.z, { x: combat.aimDirX, z: combat.aimDirZ });
+        else if (a.fx === "firewall" || a.fx === "firering") fireGroundFx(a.fx, now, p, { x: combat.aimDirX, z: combat.aimDirZ });
       }
     }
 

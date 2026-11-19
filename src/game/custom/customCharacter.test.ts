@@ -47,7 +47,8 @@ describe("a custom fighter", () => {
     for (const m of pool) {
       expect(m.element).toBe("fire");
       expect(m.freezeMs, m.id).toBeUndefined(); // no freezing (water)
-      expect(m.landFx, m.id).toBeUndefined(); // no rock-launched quakes (earth)
+      // no rock-launched quakes (earth); a fire leap may land in a ring of fire (its own element)
+      if (m.landFx) expect(["firering", "firewall"], m.id).toContain(m.fx);
       expect(["gust", "shockwave", "tornado", "wave", "vortex", "ring", "icewall", "quake", "spikes"]).not.toContain(m.fx);
     }
     const gust = air.slots.light!.find((m) => m.name === "Gust Palm")!;

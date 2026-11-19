@@ -11,7 +11,7 @@ import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from
 import type { StyleDef } from "../core/kit";
 
 import { libraryMove } from "./libraryMoves";
-import { ACROBAT_CLIPS } from "./moveLibrary";
+import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
 
 const K = (f: string) => `/animations/kenzo/${f}.fbx`;
 const C = (f: string) => `/animations/combat/${f}.fbx`;
@@ -44,9 +44,9 @@ const LF = (size: number): Limb => ({ bone: "mixamorigLeftFoot", size });
 const BLEND = 80;
 
 type Opts = {
-  step?: number; side?: number; evade?: number; cooldown?: number; active?: number;
+  step?: number; side?: number; evade?: number; cooldown?: number; active?: number; stepAll?: boolean; mirrorWhen?: 1 | -1;
   fx?: MeleeAbility["fx"]; leap?: MeleeAbility["leap"]; launch?: MeleeAbility["launch"];
-  charge?: MeleeAbility["charge"]; guardBreak?: boolean;
+  charge?: MeleeAbility["charge"]; guardBreak?: boolean; ignite?: number; landFx?: boolean;
 };
 const m = (id: string, name: string, damage: number, range: number, radius: number, windupMs: number, recoveryMs: number, anim: AnimCut, limb: Limb, o: Opts = {}): MeleeAbility => ({
   id, name, element: "fire", kind: "melee", damage, range, radius,
@@ -55,6 +55,8 @@ const m = (id: string, name: string, damage: number, range: number, radius: numb
   ...(o.side ? { stepSide: o.side } : {}), ...(o.evade ? { evasionMs: o.evade } : {}),
   ...(o.fx ? { fx: o.fx } : {}), ...(o.leap ? { leap: o.leap } : {}), ...(o.launch ? { launch: o.launch } : {}),
   ...(o.charge ? { charge: o.charge } : {}), ...(o.guardBreak ? { guardBreak: true } : {}),
+  ...(o.stepAll ? { stepAll: true } : {}), ...(o.mirrorWhen ? { mirrorWhen: o.mirrorWhen } : {}),
+  ...(o.ignite ? { ignite: o.ignite } : {}), ...(o.landFx ? { landFx: true } : {}),
 });
 const shot = (id: string, name: string, damage: number, speed: number, radius: number, windupMs: number, recoveryMs: number, anim: AnimCut, limb: Limb, o: { homing?: boolean; cooldown?: number; life?: number } = {}): ProjectileAbility => ({
   id, name, element: "fire", kind: "projectile", damage, speed, radius, lifetimeMs: o.life ?? 1100,
@@ -64,60 +66,83 @@ const shot = (id: string, name: string, damage: number, speed: number, radius: n
 /** Kime: the reverse punch held back, coiled, for up to 1.2 s; up to 2.6x the damage, and a full one breaks a guard. */
 const KIME = { holdAt: 0.55, maxMs: 1200, damageMul: 2.6 };
 
-// Standing (left mouse): the basic line run long. Jab, reverse punch, front kick, elbow,
-// round kick, a knife hand, and the turning back kick to finish.
+const ARC = { speed: 24, radius: 0.55, lifetimeMs: 650 }; // a kick's arc of fire, flying a few metres
+const FAN = { speed: 26, radius: 0.32, lifetimeMs: 800, fan: 3 }; // three embers fanned off a knife hand
+
+// Standing (left mouse): the basic line run long, with fire in it. Jab, reverse
+// punch, a front kick that throws an arc of fire, an elbow that sets the ground
+// alight, the round kick, a knife hand that fans three embers, and the turning
+// back kick that leaves a ring of fire round him.
 export const KENZO_LIGHT: readonly MeleeAbility[] = [
   m("kenzo_jab", "Kizami-zuki", 6, 1.8, 0.7, 200, 220, JAB, L(0.4)),
-  m("kenzo_cross", "Gyaku-zuki", 8, 1.9, 0.75, 210, 260, CROSS, R(0.45), { step: 1.5 }),
-  m("kenzo_front_kick", "Mae-geri", 10, 2.4, 0.85, 260, 300, FRONT_KICK_R, RF(0.5), { step: 1.8 }),
-  m("kenzo_light_elbow", "Empi", 9, 1.6, 0.8, 240, 260, ELBOW, RE(0.45), { step: 1.4 }),
+  m("kenzo_cross", "Gyaku-zuki", 8, 1.9, 0.75, 210, 240, CROSS, R(0.45), { step: 1.5 }),
+  m("kenzo_front_kick", "Mae-geri Arc", 10, 2.4, 0.85, 260, 280, FRONT_KICK_R, RF(0.5), { step: 1.2, launch: ARC }),
+  m("kenzo_light_elbow", "Burning Empi", 9, 1.6, 0.8, 240, 260, ELBOW, RE(0.45), { step: 1.4, ignite: 1800 }),
   m("kenzo_roundhouse", "Mawashi-geri", 12, 2.4, 1.0, 330, 320, ROUNDHOUSE, LF(0.55), { step: 1.2 }),
-  m("kenzo_light_shuto", "Shuto-uchi", 10, 2.0, 0.9, 230, 280, KNIFE_DOWN, R(0.55), { step: 1.2 }),
-  m("kenzo_light_spin", "Ushiro-mawashi-geri", 15, 2.6, 1.2, 420, 400, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 700 }),
+  m("kenzo_light_shuto", "Ember Fan", 10, 2.0, 0.9, 230, 300, KNIFE_SWEEP, R(0.55), { step: 0.8, launch: FAN }),
+  m("kenzo_light_spin", "Ring of Kime", 15, 2.6, 1.2, 420, 400, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 700, fx: "firering" }),
 ];
 
-// Heavy (right mouse): kime first (hold it to charge), then the elbow, a side kick,
-// the spear hand, and the turning back kick.
+// Heavy (right mouse): kime first (hold it to charge), the elbow, a side kick
+// that drives a pillar of fire up under them, the spear hand that sets them
+// alight, and the turning back kick that throws a wall of flame.
 export const KENZO_HEAVY: readonly MeleeAbility[] = [
   m("kenzo_kime", "Kime", 12, 2.0, 0.85, 320, 360, REVERSE, L(0.5), { step: 1.6, charge: KIME }),
   m("kenzo_elbow", "Empi", 11, 1.6, 0.8, 260, 300, ELBOW, RE(0.45), { step: 1.4 }),
-  m("kenzo_heavy_side", "Yoko-geri", 12, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 1.8 }),
-  m("kenzo_heavy_spear", "Nukite", 12, 2.4, 0.75, 250, 320, SPEAR_HAND, L(0.5), { step: 2.4 }),
-  m("kenzo_spin_kick", "Ushiro-mawashi-geri", 16, 2.6, 1.2, 420, 420, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 900 }),
+  m("kenzo_heavy_side", "Pillar Kick", 13, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 1.8, fx: "pillar" }),
+  m("kenzo_heavy_spear", "Burning Nukite", 12, 2.4, 0.75, 250, 320, SPEAR_HAND, L(0.5), { step: 2.4, ignite: 2500 }),
+  m("kenzo_spin_kick", "Ushiro Fire Wall", 16, 2.6, 1.2, 420, 420, SPIN_KICK, RF(0.6), { step: 0.6, cooldown: 900, fx: "firewall" }),
 ];
 
-// Moving forward: the lead front kick, a side kick that drives through, and the spear hand lunging in.
+// Moving forward: the lead front kick, a side kick that throws an arc, the
+// spear hand lunging, and the dragon step: a leap forward on fire that lands in
+// a ring of flame.
 export const KENZO_FORWARD: readonly MeleeAbility[] = [
   m("kenzo_lead_kick", "Lead Mae-geri", 9, 2.4, 0.85, 240, 260, FRONT_KICK_L, LF(0.5), { step: 2.4 }),
-  m("kenzo_side_kick", "Yoko-geri", 12, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 2.0 }),
-  m("kenzo_spear", "Nukite", 13, 2.6, 0.75, 260, 340, SPEAR_HAND, L(0.5), { step: 4.5, cooldown: 600 }),
+  m("kenzo_side_kick", "Yoko-geri Arc", 12, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 2.0, launch: ARC }),
+  m("kenzo_spear", "Nukite", 13, 2.6, 0.75, 260, 340, SPEAR_HAND, L(0.5), { step: 4.5 }),
+  m("kenzo_dragon_step", "Dragon Step", 15, 2.6, 1.2, 420, 380, CAPOEIRA.flyingKick, RF(0.6), {
+    step: 0, cooldown: 900, leap: { up: 6, forward: 7, ms: 520, delayMs: 60 }, fx: "firering", landFx: true,
+  }),
 ];
 
-// Moving back: he gives ground with a jab and a low kick, then a knife hand chops down at whoever follows.
+// Moving back: he gives ground with a jab and a low kick, chops down at whoever
+// follows, throws a wall of fire between you, and backflips away from it,
+// leaving a pillar of fire where he stood.
 export const KENZO_BACK: readonly MeleeAbility[] = [
   m("kenzo_back_jab", "Retreating Jab", 6, 1.8, 0.7, 200, 220, JAB, L(0.4), { step: -1.8, evade: 200 }),
   { ...libraryMove("lib_low_kick", "fire", "kenzo_back_low_kick", "Gedan-geri"), stepSpeed: -1.4, evasionMs: 200 },
-  m("kenzo_back_chop", "Shuto-uchi", 12, 2.0, 0.9, 240, 340, KNIFE_DOWN, R(0.55), { step: -0.6, cooldown: 600 }),
+  m("kenzo_back_chop", "Shuto-uchi", 12, 2.0, 0.9, 240, 300, KNIFE_DOWN, R(0.55), { step: -0.6 }),
+  m("kenzo_fire_line", "Line of Fire", 10, 2.2, 1.0, 280, 360, REVERSE, L(0.55), { step: -1, cooldown: 2500, fx: "firewall" }),
+  m("kenzo_back_flip", "Ember Backflip", 13, 2.2, 1.0, 560, 380, CAPOEIRA.backflip, RF(0.55), { step: 0, evade: 850, cooldown: 900, fx: "pillar", leap: { up: 5.2, forward: -5, ms: 460, delayMs: 220 } }),
 ];
 
-// Moving sideways. To the right: a slipping jab, a sweeping knife hand, a side kick across.
-// To the left: a slipping cross, the round kick, the turning back kick.
+// Moving sideways. To the right: a slipping jab, a sweeping knife hand, a side
+// kick across, a cartwheel of flame, and the round kick closing a ring of fire.
+// To the left: a slipping punch, a round kick throwing an arc, the turning back
+// kick, a flip away, and a knife hand fanning embers after it.
 export const KENZO_SIDE: readonly MeleeAbility[] = [
   m("kenzo_slip_jab", "Slipping Jab", 6, 1.8, 0.7, 200, 220, JAB, L(0.4), { step: 0, side: 2.6, evade: 220 }),
   m("kenzo_slip_knife", "Sweeping Shuto", 10, 2.0, 1.0, 240, 300, KNIFE_SWEEP, R(0.55), { step: 0, side: 2.2 }),
   m("kenzo_slip_side_kick", "Yoko-geri Across", 12, 2.6, 0.9, 300, 320, SIDE_KICK, RF(0.55), { step: 0, side: 1.6 }),
+  m("kenzo_flame_wheel", "Flame Wheel", 10, 2.2, 1.0, 360, 300, CAPOEIRA.au, LF(0.55), { step: 0, side: 4.2, stepAll: true, evade: 600, ignite: 2500, mirrorWhen: 1 }),
+  m("kenzo_side_ring", "Ring of Embers", 13, 2.4, 1.2, 330, 380, ROUNDHOUSE, LF(0.6), { step: 0, cooldown: 3000, fx: "firering" }),
 ];
 export const KENZO_SIDE_LEFT: readonly MeleeAbility[] = [
   m("kenzo_slip_cross", "Slipping Gyaku-zuki", 7, 1.9, 0.75, 210, 240, CROSS, R(0.45), { step: 0, side: 2.6, evade: 220 }),
-  m("kenzo_slip_round", "Mawashi-geri Across", 12, 2.4, 1.0, 330, 320, ROUNDHOUSE, LF(0.55), { step: 0, side: 1.8 }),
-  m("kenzo_slip_spin", "Turning Back Kick", 15, 2.6, 1.2, 420, 400, SPIN_KICK, RF(0.6), { step: 0, side: 1.2, cooldown: 800 }),
+  m("kenzo_slip_round", "Mawashi Arc", 12, 2.4, 1.0, 330, 320, ROUNDHOUSE, LF(0.55), { step: 0, side: 1.8, launch: ARC }),
+  m("kenzo_slip_spin", "Turning Back Kick", 15, 2.6, 1.2, 420, 400, SPIN_KICK, RF(0.6), { step: 0, side: 1.2 }),
+  m("kenzo_macaco", "Macaco", 10, 2.4, 1.0, 560, 420, CAPOEIRA.macaco, R(0.5), { step: -2.6, stepAll: true, evade: 520 }),
+  m("kenzo_side_fan", "Fan of Embers", 12, 2.0, 0.9, 240, 320, KNIFE_SWEEP, R(0.55), { step: 0, cooldown: 1500, launch: { ...FAN, fan: 5 } }),
 ];
 
-// In the air: jab, reverse punch, then the flying side kick (right click dives down with it).
+// In the air: jab, reverse punch, a round kick that throws an arc, then the
+// flying side kick (right click dives down with it) into a ring of fire.
 export const KENZO_AIR: readonly MeleeAbility[] = [
   m("kenzo_air_jab", "Air Jab", 6, 1.8, 0.8, 190, 230, JAB, L(0.4), { step: 1.5 }),
   m("kenzo_air_cross", "Air Gyaku-zuki", 8, 1.9, 0.85, 200, 240, CROSS, R(0.45), { step: 1.5 }),
-  m("kenzo_flying_kick", "Tobi-yoko-geri", 15, 2.6, 1.0, 340, 340, SIDE_KICK, RF(0.6), { step: 1.5, cooldown: 800 }),
+  m("kenzo_air_arc", "Air Mawashi Arc", 10, 2.3, 1.0, 260, 260, ROUNDHOUSE, LF(0.55), { step: 1.5, launch: ARC }),
+  m("kenzo_flying_kick", "Tobi-yoko-geri", 15, 2.6, 1.0, 340, 340, SIDE_KICK, RF(0.6), { step: 1.5, cooldown: 800, fx: "firering" }),
 ];
 
 // Shots (Q): embers punched off the fists, then a reverse punch that throws a fireball.

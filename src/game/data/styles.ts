@@ -14,6 +14,10 @@ import { hungGar } from "./earthStyle";
 import { baguazhang } from "./airStyle";
 import { taiChi } from "./waterStyle";
 import { karate } from "./karateStyle";
+import { muayThai } from "./rinStyle";
+import { kalaripayattu } from "./zharaStyle";
+import { wingChun } from "./meiStyle";
+import { aikido } from "./isenStyle";
 
 // --- Kael's directional combos -----------------------------------------------------
 
@@ -35,6 +39,7 @@ const KAEL_BACK: MeleeAbility[] = [
   { ...byId(withCuts(BACK_COMBO), "back_jab"), damage: 7 },
   { ...byId(withCuts(BACK_COMBO), "back_hook"), damage: 9 },
   kaelLib("lib_low_kick", "fire_back_low_kick", "Retreating Low Kick", { stepSpeed: -1.6, evasionMs: 220, damage: 10 }),
+  kaelLib("lib_driving_cross", "fire_back_wall", "Wall of Flame", { stepSpeed: -1, damage: 9, cooldownMs: 2500, fx: "firewall" }),
   { ...byId(withCuts(BACK_COMBO), "back_spin"), damage: 14, cooldownMs: 0 },
   kaelAcro("fire_phoenix_backflip", "Phoenix Backflip", 16, CAPOEIRA.backflip, "RightFoot", {
     windupMs: 590, evasionMs: 800, cooldownMs: 900, fx: "pillar", leap: { up: 5.2, forward: -5, ms: 460, delayMs: 220 },
@@ -46,7 +51,8 @@ const KAEL_SIDE: MeleeAbility[] = [
   ...withCuts(SIDE_COMBO),
   kaelLib("lib_rising_elbow", "fire_side_elbow", "Rising Elbow", { stepSpeed: 0, stepSide: 1.6, evasionMs: 200, damage: 11 }),
   // (the cartwheel is drawn going left; mirrored when he moves right)
-  kaelAcro("fire_flame_wheel_r", "Flame Wheel", 13, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, mirrorWhen: 1 }),
+  kaelAcro("fire_flame_wheel_r", "Flame Wheel", 13, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, mirrorWhen: 1, ignite: 2000 }),
+  { ...libraryMove("lib_whirl_kick", "fire", "fire_whirl_ring", "Whirl of Flame"), cooldownMs: 3000, fx: "firering" },
 ];
 
 /** Moving left (Ember Arc): its own string, the other way: a slipping jab, a looping hook, a snap kick, a whirling kick, and a cartwheel of fire. */
@@ -56,6 +62,7 @@ const KAEL_SIDE_LEFT: MeleeAbility[] = [
   kaelLib("lib_snap_kick", "fire_arc_kick", "Arcing Snap Kick", { stepSpeed: 0, stepSide: 1.4, damage: 10 }),
   kaelLib("lib_whirl_kick", "fire_arc_whirl", "Whirling Kick", { stepSpeed: 0, stepSide: 1.0, damage: 14, cooldownMs: 0 }),
   kaelAcro("fire_comet_wheel", "Comet Wheel", 14, CAPOEIRA.au, "LeftFoot", { windupMs: 380, stepSide: 4.2, stepAll: true, evasionMs: 600, cooldownMs: 800, fx: "pillar" }),
+  kaelLib("lib_snap_kick", "fire_fan_kick", "Fan of Embers", { stepSpeed: 0, damage: 12, cooldownMs: 1500, launch: { speed: 26, radius: 0.32, lifetimeMs: 800, fan: 5 } }),
 ];
 
 /**
@@ -85,12 +92,18 @@ export const northernShaolin: StyleDef = {
     // Hook, Hook, Haymaker, a jumping Spinning Heel, then the Great Circle
     heavy: [
       ...withCuts(TIGER_COMBO).slice(0, 3),
-      libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"),
+      { ...libraryMove("lib_spin_heel", "fire", "fire_spinning_heel"), ignite: 2500 },
       kaelAcro("fire_chapeu", "Burning Chapeu", 13, CAPOEIRA.chapeuDeCouro, "LeftFoot", { windupMs: 420, recoveryMs: 340, range: 2.6, radius: 1.15, stepSpeed: 0.8, cooldownMs: 0 }),
       ...withCuts(TIGER_COMBO).slice(3),
     ],
     air: withCuts(AIR_COMBO),
-    forward: withCuts(FORWARD_COMBO),
+    // Lunges in, then the comet kick: a leap on a jet of fire that lands in a ring of flame.
+    forward: [
+      ...withCuts(FORWARD_COMBO),
+      kaelAcro("fire_comet_kick", "Comet Kick", 16, CAPOEIRA.flyingKick, "LeftFoot", {
+        windupMs: 420, recoveryMs: 360, range: 2.6, radius: 1.2, cooldownMs: 900, leap: { up: 6, forward: 7, ms: 520, delayMs: 60 }, fx: "firering", landFx: true,
+      }),
+    ],
     back: KAEL_BACK,
     side: KAEL_SIDE,
     sideLeft: KAEL_SIDE_LEFT,
@@ -129,6 +142,10 @@ export const STYLES: Readonly<Record<string, StyleDef>> = {
   [hungGar.id]: hungGar,
   [baguazhang.id]: baguazhang,
   [karate.id]: karate,
+  [muayThai.id]: muayThai,
+  [kalaripayattu.id]: kalaripayattu,
+  [wingChun.id]: wingChun,
+  [aikido.id]: aikido,
 };
 
 /** The style an element uses unless a character picks another. */

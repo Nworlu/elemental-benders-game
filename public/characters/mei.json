@@ -1,0 +1,10 @@
+{
+  "id": "mei",
+  "name": "Mei",
+  "element": "water",
+  "style": "wing-chun",
+  "model": "/models/mei/mei.fbx",
+  "traits": {
+    "flight": false
+  }
+}
