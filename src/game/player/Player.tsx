@@ -2,15 +2,15 @@
 
 import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { CapsuleCollider, RigidBody, useRapier } from "@react-three/rapier";
-import type { RapierRigidBody } from "@react-three/rapier";
+import { CapsuleCollider, interactionGroups, RigidBody, useRapier } from "@react-three/rapier";
+import type { RapierCollider, RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
 import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex } from "../combat/effectsState";
 import { getTarget, registerTarget } from "../combat/targets";
 import { input } from "../input/input";
-import { bindFighter, getFighter, hitFighter } from "../fighters/fighter";
+import { allFighters, bindFighter, getFighter, hitFighter } from "../fighters/fighter";
 import { PlayerModel } from "./PlayerModel";
 import { playerBody } from "./playerBody";
 import { playerState } from "./playerState";
@@ -19,6 +19,14 @@ import { BOOST, FLIGHT, GRAVITY, JUMP_SPEED, MAX_HEIGHT, PLAYER, ROLL } from "./
 import { knockoutClip } from "../animation/clips";
 import { GUARD } from "../combat/combatState";
 import { boostFx, dust, gustFx, spawnShockwave, spawnSplash } from "../combat/effectsState";
+
+// Collision groups: fighters are in group 1. A fighter collides with the world and with
+// other fighters; while passing (an evade, a dash, an ultimate's rush) it ignores other
+// fighters; and the ground check looks only at the world (another fighter is never ground).
+const ALL_BUT_FIGHTERS = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const FIGHTER_SOLID = interactionGroups(1);
+const FIGHTER_PASSING = interactionGroups(1, ALL_BUT_FIGHTERS);
+const GROUND_QUERY = interactionGroups([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], ALL_BUT_FIGHTERS);
 
 const TURN_RATE = 14; // how quickly the model turns toward its movement
 // An upward Ember Jet must not carry its full climb speed out of the dash,
@@ -32,11 +40,12 @@ const FALLEN_Y = -3;
 
 export function Player({ fighterId }: { fighterId: string }) {
   const body = useRef<RapierRigidBody>(null);
+  const collider = useRef<RapierCollider>(null);
   const model = useRef<THREE.Group>(null);
   const { world, rapier } = useRapier();
   const fighter = getFighter(fighterId);
   // Movement memory of this fighter (landings, rolls, the end of a jet).
-  const mem = useRef({ wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false, wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0 });
+  const mem = useRef({ passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false, wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0 });
 
   // Yaw is applied last, so the model can pitch forward in its own frame.
   useEffect(() => {
@@ -97,21 +106,42 @@ export function Player({ fighterId }: { fighterId: string }) {
     // Ground check: a short ray from the capsule centre straight down.
     const pos = rb.translation();
     const reach = PLAYER.halfHeight + PLAYER.radius + PLAYER.groundSkin;
+    // (another fighter is never ground: nobody stands on someone's head)
     const hit = world.castRay(
       new rapier.Ray({ x: pos.x, y: pos.y, z: pos.z }, { x: 0, y: -1, z: 0 }),
       reach,
       true,
       undefined,
-      undefined,
+      GROUND_QUERY,
       undefined,
       rb,
     );
     const grounded = hit !== null;
 
+    // An evade, a dash or an ultimate's rush passes through the other fighter
+    // instead of stopping dead against them (it hits them on the way).
+    const passing = performance.now() < combat.dashUntil || combat.specialActive;
+    if (passing !== m.passing) {
+      m.passing = passing;
+      collider.current?.setCollisionGroups(passing ? FIGHTER_PASSING : FIGHTER_SOLID);
+    }
+
     const vel = rb.linvel();
     let vy = vel.y;
     // Caught in a special: no jumping, flying or slowing a fall out of it.
     if (combat.heldBy) input.jumpQueued = false;
+    // Jumping out of a strike: a combo move (not a special, the ultimate, or a move with its own
+    // leap) is cut off and he jumps cleanly; anything else holds the jump until it ends.
+    if (input.jumpQueued && grounded && combat.actionId) {
+      const a = kit.abilities.get(combat.actionId);
+      const cancellable = !!a && a.kind !== "dash" && !combat.specialActive && a.id !== kit.slots.special?.id && !(a.kind === "melee" && a.leap);
+      if (cancellable) {
+        combat.actionId = null;
+        combat.phase = "idle";
+      } else {
+        input.jumpQueued = false;
+      }
+    }
     if (input.jumpQueued && grounded && vy < 0.5) {
       vy = JUMP_SPEED;
     } else if (input.jumpQueued && !grounded && kit.traits.flight && combat.fuel > FLIGHT.minFuelToStart && m.airJumped) {
@@ -382,6 +412,20 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     // A ceiling: flying, boosting or leaping, nobody rises past MAX_HEIGHT (so nobody leaves over the walls).
     if (pos.y > MAX_HEIGHT && vy > 0) vy = 0;
+    // Landed on top of another fighter: slide off them, outward.
+    const me = rb.translation();
+    for (const other of allFighters()) {
+      const ob = other.body.current;
+      if (!ob || ob === rb) continue;
+      const q = ob.translation();
+      const dx = me.x - q.x, dz = me.z - q.z;
+      const flat = Math.hypot(dx, dz);
+      if (me.y - q.y > PLAYER.halfHeight && flat < PLAYER.radius * 2 + 0.15) {
+        const ux = flat > 0.01 ? dx / flat : 1, uz = flat > 0.01 ? dz / flat : 0;
+        vx = ux * 5; vz = uz * 5;
+        if (vy > 0) vy = 0;
+      }
+    }
     rb.setLinvel({ x: vx, y: vy, z: vz }, true);
 
     playerState.moving = moving && !(locked || ability);
@@ -485,8 +529,10 @@ export function Player({ fighterId }: { fighterId: string }) {
     >
       {/* Zero friction so the capsule never sticks to walls it slides along. */}
       <CapsuleCollider
+        ref={collider}
         args={[PLAYER.halfHeight, PLAYER.radius]}
         friction={0}
+        collisionGroups={FIGHTER_SOLID}
       />
       {/* The model faces +Z; start turned to -Z, away from the camera. */}
       <group ref={model} rotation={[0, fighter ? fighter.spawnYaw : Math.PI, 0]}>
