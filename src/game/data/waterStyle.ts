@@ -241,6 +241,8 @@ export const taiChi: StyleDef = {
     spout: WATER_SPOUT,
     shot: WATER_SHOTS,
     special: WATER_TIDAL_WAVE,
+    // X, held: a current of water drags them in toward her; let go and it freezes around them.
+    bend: { ...m("water_undertow", "Undertow", 10, 2.6, 1.2, 260, 380, PUSH(), both(0.6), { step: 0, cooldown: 4500 }), channel: { holdAt: 0.95, maxMs: 2000, power: "undertow" } },
     evade: WATER_ICE_SLIDE,
     followup: WATER_TIDE_STRIKE,
     ultimate: {

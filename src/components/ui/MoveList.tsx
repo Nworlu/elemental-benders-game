@@ -31,6 +31,7 @@ export function moveRows(kit: Kit): { title: string; rows: Row[] }[] {
   if (s.shot?.length) specials.push({ input: "Q", label: "Shots", moves: [n.shot ?? s.shot[s.shot.length - 1].name], hits: s.shot.length });
   if (s.special) specials.push({ input: "E", label: "Special", moves: [s.special.name] });
   if (s.evade) specials.push({ input: "C", label: "Evade", moves: [s.evade.name] });
+  if (s.bend) specials.push({ input: "X (hold)", label: "Bend", moves: [s.bend.name] });
   if (s.followup) specials.push({ input: "C, then Left click", label: "Follow-up", moves: [s.followup.name] });
   if (s.ultimate) specials.push({ input: "R (meter full)", label: "Ultimate", moves: [s.ultimate.name] });
   specials.push({ input: "V (tap / hold)", label: "Parry / Guard", moves: ["Parry: turns their element back on them", "Guard"] });

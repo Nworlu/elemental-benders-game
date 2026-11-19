@@ -5,7 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
 import { COMBO_WINDOW_MS, totalMs } from "../core/abilities";
-import type { Ability } from "../core/abilities";
+import type { Ability, MeleeAbility } from "../core/abilities";
 import { CHAIN_IDS } from "../core/kit";
 import type { ChainId } from "../core/kit";
 import { getKit } from "../data/kitStore";
@@ -18,7 +18,8 @@ import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from ".
 import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
-import { ICE_WALL, iceWallColliders, iceWalls, spawnIceWall } from "./effectsState";
+import { burning, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnIceWall } from "./effectsState";
+import type { IceWall } from "./effectsState";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
@@ -99,6 +100,13 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     fired: false,
     /** Which way the last neutral evade sidestepped (1 right, -1 left). */
     sidestep: 1,
+    /** Held bending (X): when it was pressed, whether it is down, and what the bend has made. */
+    bendPressedAt: -1e9,
+    bendWas: false,
+    bendTick: 0,
+    bendFx: 0,
+    bendBurn: 0,
+    bendWall: null as IceWall | null,
     /** Holding a charging move (heavy kept down). */
     charging: false,
     lastBoostFx: 0,
@@ -191,6 +199,10 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     _pos.set(p.x, p.y, p.z);
     const dir = { x: combat.aimDirX, y: 0, z: combat.aimDirZ };
 
+    if (a.kind === "melee" && a.channel) {
+      releaseBend(a, now, p, dir);
+      return;
+    }
     if (a.kind === "melee" && a.launch) {
       // Two-handed release: a flash where the hands meet, then the great flame flies.
       const { x: mx, y: my, z: mz } = throwOrigin(now, p.x, p.y, p.z);
@@ -703,6 +715,158 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     out.set(dx * flat, Math.sin(elevation), dz * flat);
   }
 
+  // --- held bending (X) --------------------------------------------------------
+
+  /** The nearest living target roughly in front (within `cos` of the aim), up to `range` metres. */
+  function targetInFront(px: number, pz: number, dir: { x: number; z: number }, range: number, cos: number): { t: Target; d: number } | null {
+    let best: { t: Target; d: number } | null = null;
+    for (const t of allTargets()) {
+      if (!t.isAlive()) continue;
+      const c = t.center();
+      const dx = c.x - px, dz = c.z - pz, d = Math.hypot(dx, dz);
+      if (d > range + t.radius || d < 0.01 || (dx * dir.x + dz * dir.z) / d < cos) continue;
+      if (!best || d < best.d) best = { t, d };
+    }
+    return best;
+  }
+
+  /** While X is held: the element worked, every frame (see MeleeAbility.channel). */
+  function workBend(a: MeleeAbility, now: number) {
+    const rb = playerBody.current;
+    if (!rb || !a.channel) return;
+    const p = rb.translation();
+    const dir = { x: combat.aimDirX, z: combat.aimDirZ };
+    const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+    switch (a.channel.power) {
+      case "flameStream": {
+        // Fire pours from the hand in a widening stream...
+        const mx = combat.muzzleX, my = combat.muzzleY, mz = combat.muzzleZ;
+        for (let k = 0; k < 3; k++) {
+          const sp = 12 + Math.random() * 6;
+          spawnFlame(now, mx, my, mz, dir.x * sp + (Math.random() - 0.5) * 2.4, (Math.random() - 0.6) * 1.8, dir.z * sp + (Math.random() - 0.5) * 2.4, 0.4 + Math.random() * 0.35, 430, 0.3);
+        }
+        const hit = targetInFront(p.x, p.z, dir, 6.5, 0.93);
+        // ...burning what it reaches, a little at a time...
+        if (now - s.bendTick > 140 && hit) {
+          s.bendTick = now;
+          const c = hit.t.center();
+          if (hit.t.onHit(2, c, { x: dir.x, y: 0, z: dir.z }, { heavy: false }) !== false) {
+            gainSpecial(2);
+            emitHit({ point: c, damage: 2, element: a.element, heavy: false });
+          }
+        }
+        // ...and setting the ground alight where it lands.
+        if (now - s.bendBurn > 240) {
+          s.bendBurn = now;
+          const reach = hit ? Math.max(1.5, hit.d) : 5.5;
+          spawnBurning(now, fighterId, p.x + dir.x * reach, feet, p.z + dir.z * reach, 3500);
+        }
+        if (Math.random() < 0.05) addShake(0.08);
+        break;
+      }
+      case "stoneWall": {
+        // Torn up out of the ground in front of him once, held up while X is.
+        if (!s.bendWall) {
+          const cx = p.x + dir.x * 1.9, cz = p.z + dir.z * 1.9;
+          s.bendWall = spawnIceWall(now, cx, feet + ICE_WALL.halfHeight, cz, Math.atan2(dir.x, dir.z), a.channel.maxMs + 400);
+          for (const side of [-1, 0, 1]) {
+            spawnStone(now, 0, cx - dir.z * side * 1.15, feet, cz + dir.x * side * 1.15, 2.1 + (side === 0 ? 0.25 : 0), 0.62, a.channel.maxMs + 300, (Math.random() - 0.5) * 0.12);
+          }
+          dust(now, cx, feet + 0.1, cz, 18, 1.8);
+          addShake(0.45);
+        }
+        break;
+      }
+      case "vacuum":
+      case "undertow": {
+        // The air (or the water) in front is drawn in, and whoever is in it comes with it.
+        const water = a.channel.power === "undertow";
+        const hit = targetInFront(p.x, p.z, dir, 11, 0.5);
+        if (hit) {
+          const c = hit.t.center();
+          const tx = p.x - c.x, tz = p.z - c.z, d = Math.hypot(tx, tz) || 1;
+          if (water) {
+            // A stream of water running from them to her hands.
+            const f = (now / 380) % 1;
+            pushRibbon(`undertow:${fighterId}`, now, c.x + tx * f, c.y + (combat.muzzleY - c.y) * f, c.z + tz * f, 0.34);
+            if (now - s.bendFx > 120) { s.bendFx = now; spawnSplash(now, c.x, feet + 0.1, c.z, 0.7); }
+          } else if (now - s.bendFx > 110) {
+            s.bendFx = now;
+            gustFx(now, c.x, c.y, c.z, tx / d, tz / d, Math.min(4, d));
+          }
+          if (now - s.bendTick > 220 && d > 1.8) {
+            s.bendTick = now;
+            hit.t.onHit(1, c, { x: tx, y: 0, z: tz }, { heavy: false, push: 7.5 });
+          }
+        } else if (!water && now - s.bendFx > 110) {
+          s.bendFx = now;
+          gustFx(now, p.x + dir.x * 5, p.y, p.z + dir.z * 5, -dir.x, -dir.z, 4);
+        }
+        break;
+      }
+    }
+  }
+
+  /** X let go (or the bend ran its course): what it does as it is released. */
+  function releaseBend(a: MeleeAbility, now: number, p: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }) {
+    if (!a.channel) return;
+    switch (a.channel.power) {
+      case "flameStream":
+        spawnFlame(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, dir.x * 5, 0.5, dir.z * 5, 1.5, 320, 0);
+        break;
+      case "stoneWall":
+        // The wall breaks forward: a line of spikes toward the aim.
+        if (s.bendWall) s.bendWall.alive = false;
+        s.bendWall = null;
+        earthFx({ ...a, fx: "spikes" }, now, p.x, p.y, p.z, dir);
+        break;
+      case "vacuum":
+        // The wind held in bursts back out.
+        windFx({ ...a, fx: "shockwave" }, now, p.x, p.y, p.z, dir);
+        break;
+      case "undertow": {
+        // The water around whoever it dragged in freezes.
+        const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+        spawnSplash(now, p.x + dir.x * 1.6, feet + 0.1, p.z + dir.z * 1.6, 1.8);
+        for (const t of allTargets()) {
+          if (!t.isAlive()) continue;
+          const c = t.center();
+          if (Math.hypot(c.x - p.x, c.z - p.z) > 3.4 + t.radius) continue;
+          if (t.onHit(a.damage, c, { x: dir.x, y: 0, z: dir.z }, { heavy: true, freezeMs: 1400 }) === false) continue;
+          gainSpecial(a.damage);
+          emitHit({ point: c, damage: a.damage, element: "water", heavy: true });
+          spawnIceShell(now, c.x, c.y, c.z, t.radius, 1400);
+        }
+        addShake(0.5);
+        break;
+      }
+    }
+  }
+
+  /** The ground this fighter set burning: flames on it, and it hurts whoever stands in it. */
+  function tendBurning(now: number) {
+    for (const b of burning) {
+      if (!b.alive || b.owner !== fighterId) continue;
+      if (now > b.until) { b.alive = false; continue; }
+      if (now - b.lastFx > 80) {
+        b.lastFx = now;
+        for (let k = 0; k < 2; k++) {
+          spawnFlame(now, b.x + (Math.random() - 0.5) * 1.6, b.y + 0.05, b.z + (Math.random() - 0.5) * 1.6, 0, 1.1, 0, 0.3 + Math.random() * 0.35, 520, 1.5);
+        }
+      }
+      if (now - b.lastHit < 450) continue;
+      for (const t of allTargets()) {
+        if (!t.isAlive()) continue;
+        const c = t.center();
+        if (Math.hypot(c.x - b.x, c.z - b.z) > 1.1 + t.radius || c.y - b.y > 2.2) continue;
+        b.lastHit = now;
+        if (t.onHit(3, c, { x: c.x - b.x, y: 0.2, z: c.z - b.z }, { heavy: false }) === false) continue;
+        gainSpecial(3);
+        emitHit({ point: c, damage: 3, element: "fire", heavy: false });
+      }
+    }
+  }
+
   /** Start the next step of a combo chain. Returns false while the last step is still recovering. */
   function tryChain(chain: ChainId, now: number): boolean {
     const steps: readonly Ability[] | undefined = getKit().slots[chain];
@@ -1052,8 +1216,38 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       startAction(followup, now);
     }
 
+    // Held bending (X): pressed when free, it starts the element's bend (held on below).
+    {
+      const down = input.keys.has("KeyX");
+      if (down && !s.bendWas) s.bendPressedAt = now;
+      s.bendWas = down;
+      const bend = kit.slots.bend;
+      if (
+        bend && now - s.bendPressedAt < 300 && !combat.actionId && !combat.down && now >= combat.hitUntil && !combat.heldBy &&
+        playerState.grounded && isReady(combat.cooldowns, bend.id, now) && drawWater(bend, now)
+      ) {
+        s.bendPressedAt = -1e9;
+        s.bendWall = null;
+        combat.channelMs = 0;
+        startAction(bend, now);
+      }
+    }
+    tendBurning(now);
+
     // --- phase of the current action ------------------------------------
     const current = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
+    // A held bend: it stops at its hold point and the element is worked for as long as X is held.
+    if (current?.kind === "melee" && current.channel && !s.fired) {
+      const hold = current.windupMs * current.channel.holdAt;
+      const over = now - combat.actionStartedAt - hold;
+      if (over > 0 && input.keys.has("KeyX") && combat.channelMs < current.channel.maxMs && now >= combat.hitUntil) {
+        const add = Math.min(over, current.channel.maxMs - combat.channelMs);
+        combat.actionStartedAt += add;
+        combat.channelMs += add;
+        combat.hitstopUntil = Math.max(combat.hitstopUntil, now + 30);
+        workBend(current, now);
+      }
+    }
     // Kime: a move that charges stops, coiled, at its hold point for as long as
     // heavy stays held (up to its limit). Its timing waits and its clip holds
     // still (as in a hit pause), then it strikes the moment the key is let go.

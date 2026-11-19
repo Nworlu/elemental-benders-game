@@ -41,6 +41,8 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     if (sp) out.push({ key: "E", name: sp.name, id: sp.id, cooldownMs: sp.cooldownMs });
     const ev = kit.slots.evade;
     if (ev) out.push({ key: "C", name: ev.name, id: ev.id, cooldownMs: ev.cooldownMs });
+    const bend = kit.slots.bend;
+    if (bend) out.push({ key: "X", name: bend.name, id: bend.id, cooldownMs: bend.cooldownMs });
     out.push({ key: "V", name: "Parry / Guard", id: "__parry", cooldownMs: 0 });
     out.push({ key: "G", name: "Shield", id: "__shield", cooldownMs: 0 });
     const ult = kit.slots.ultimate;

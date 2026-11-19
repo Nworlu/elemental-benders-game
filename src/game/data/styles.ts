@@ -9,7 +9,7 @@ import type { AnimCut, Element, MeleeAbility } from "../core/abilities";
 import { ACROBAT_CLIPS, CAPOEIRA } from "./moveLibrary";
 import type { StyleDef } from "../core/kit";
 import { withCut, withCuts } from "./moves";
-import { libraryMove } from "./libraryMoves";
+import { CASTS, libraryMove } from "./libraryMoves";
 import { hungGar } from "./earthStyle";
 import { baguazhang } from "./airStyle";
 import { taiChi } from "./waterStyle";
@@ -96,6 +96,12 @@ export const northernShaolin: StyleDef = {
     sideLeft: KAEL_SIDE_LEFT,
     shot: withCuts(SHOT_CHAIN), // rapid flame shots ending in the great flame
     special: withCut(RISING_PHOENIX, "pillar"),
+    // X, held: a stream of fire from his hand that sets the ground alight where it lands.
+    bend: {
+      id: "fire_stream", name: "Flame Stream", element: "fire", kind: "melee", damage: 8, range: 2.4, radius: 1.0, stepSpeed: 0,
+      cooldownMs: 3500, windupMs: 260, activeMs: 80, recoveryMs: 360, anim: CASTS.oneHand, limb: { bone: "mixamorigRightHand", size: 0.6 }, blendMs: 120,
+      channel: { holdAt: 0.95, maxMs: 2200, power: "flameStream" },
+    },
     evade: withCut(EMBER_DASH), // the Ember Jet, in a dive pose
     followup: withCut(JET_STRIKE),
     ultimate: {

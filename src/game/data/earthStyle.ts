@@ -192,6 +192,8 @@ export const hungGar: StyleDef = {
     air: EARTH_AIR,
     shot: EARTH_SHOTS,
     special: EARTH_SPIKES,
+    // X, held: a wall of stone torn up in front of him (it stops shots); let go and it breaks forward as spikes.
+    bend: { ...m("earth_wall", "Stone Wall", 18, 2.4, 1.2, 340, 420, ERUPT, BOTH(0.6), { step: 0, cooldown: 4500 }), channel: { holdAt: 0.95, maxMs: 3000, power: "stoneWall" } },
     evade: EARTH_SURGE,
     followup: EARTH_FOLLOWUP,
     ultimate: {

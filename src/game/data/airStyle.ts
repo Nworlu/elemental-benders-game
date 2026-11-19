@@ -186,6 +186,8 @@ export const baguazhang: StyleDef = {
     air: AIR_AIR,
     shot: AIR_SHOTS,
     special: AIR_WHIRLWIND,
+    // X, held: the air in front of her pulled in, dragging them toward her; let go and it bursts back out.
+    bend: { ...m("air_vacuum", "Vacuum", 10, 2.6, 1.2, 300, 380, TWIN, BOTH(0.6), { step: 0, cooldown: 4000 }), channel: { holdAt: 0.95, maxMs: 2000, power: "vacuum" } },
     evade: AIR_WIND_STEP,
     followup: AIR_FOLLOWUP,
     ultimate: {
