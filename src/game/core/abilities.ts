@@ -83,6 +83,8 @@ export type MeleeAbility = Base & {
   deflectMs?: number;
   /** Sets the ground under whoever it hits burning, for this long. */
   ignite?: number;
+  /** When it lands: these moves follow at once, back to back, holding whoever it caught (a clinch, a grab). */
+  then?: MeleeAbility[];
   /**
    * Held bending (X): the move stops at this share of its wind-up and the
    * element is worked for as long as X is held (up to `maxMs`): a stream of
@@ -93,7 +95,14 @@ export type MeleeAbility = Base & {
 };
 
 /** What a held bend does (see `channel`). */
-export type BendPower = "flameStream" | "stoneWall" | "vacuum" | "undertow";
+export type BendPower =
+  | "flameStream" | "stoneWall" | "vacuum" | "undertow"
+  /** Fire flung from the fists, one after another, for as long as it is held. */
+  | "barrage"
+  /** The element gathered into the limbs: for a while after, every strike carries it (fire burns, water freezes). */
+  | "imbue"
+  /** A spinning guard: everything that comes at them is turned aside while it is held, and it bursts out when let go. */
+  | "spinGuard";
 
 export type ProjectileAbility = Base & {
   kind: "projectile";

@@ -19,8 +19,11 @@ import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
 import { burning, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnIceWall } from "./effectsState";
+/** The wave she rides (her Tidal Wave) rolls slower and longer, so there is time to fight from it. */
+const RIDE_TRAVEL_MS = 2400;
+const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
-import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS } from "./effectsState";
+import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets } from "./targets";
@@ -227,7 +230,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       // A charged move hits harder the longer it was held; a full charge breaks a guard and bursts into flame.
       const share = a.charge ? Math.min(1, combat.chargeMs / a.charge.maxMs) : 0;
       const full = !!a.charge && share >= 0.999;
-      const damage = a.charge ? Math.round(a.damage * (1 + (a.charge.damageMul - 1) * share)) : a.damage;
+      // Imbued (a bend): every strike carries the element for a while: fire burns harder, water freezes.
+      const imbued = now < combat.imbueUntil;
+      const damage = Math.round((a.charge ? a.damage * (1 + (a.charge.damageMul - 1) * share) : a.damage) * (imbued ? 1.2 : 1));
+      const freezeMs = a.freezeMs ?? (imbued && a.element === "water" ? 500 : undefined);
+      let landed = false;
       const center = { x: p.x + dir.x * a.range * 0.55, y: p.y + 0.1, z: p.z + dir.z * a.range * 0.55 };
       for (const t of allTargets()) {
         if (!t.isAlive()) continue;
@@ -244,14 +251,15 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
           emitHit({ point, damage: 0, element: "water", heavy: false, label: "Ice blocks it" });
           continue;
         }
-        if (t.onHit(damage, point, dir, { heavy, freezeMs: a.freezeMs, melee: true, guardBreak: full || a.guardBreak }) === false) continue; // dodged or parried
+        if (t.onHit(damage, point, dir, { heavy, freezeMs, melee: true, guardBreak: full || a.guardBreak }) === false) continue; // dodged or parried
+        landed = true;
         gainSpecial(damage);
         emitHit({ point, damage, element: a.element, heavy });
         burst(now, point.x, point.y, point.z, heavy);
         if (full) spawnFlame(now, point.x, point.y, point.z, dir.x * 2, 0.5, dir.z * 2, 2.4, 260, 0);
         // Set alight: the ground under them catches.
-        if (a.ignite) {
-          spawnBurning(now, fighterId, tc.x, p.y - (PLAYER.halfHeight + PLAYER.radius), tc.z, a.ignite);
+        if (a.ignite || (imbued && a.element === "fire")) {
+          spawnBurning(now, fighterId, tc.x, p.y - (PLAYER.halfHeight + PLAYER.radius), tc.z, a.ignite ?? 1500);
           for (let k = 0; k < 6; k++) spawnFlame(now, tc.x + (Math.random() - 0.5) * 0.6, tc.y + (Math.random() - 0.3) * 1.2, tc.z + (Math.random() - 0.5) * 0.6, 0, 1.4, 0, 0.5, 520, 1.2);
         }
         addShake(full ? 0.7 : heavy ? 0.45 : 0.22);
@@ -264,15 +272,22 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
             spawnStone(now, 1, tc.x + Math.cos(ang) * 0.75, feet, tc.z + Math.sin(ang) * 0.75, 1.1 + Math.random() * 0.4, 0.3, a.freezeMs, (Math.random() - 0.5) * 0.5);
           }
           dust(now, tc.x, feet + 0.1, tc.z, 12, 1.2);
-        } else if (a.freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, a.freezeMs);
+        } else if (freezeMs) spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, freezeMs);
       }
+      // A special that landed: its follow-up moves come at once, back to back (a clinch's knees).
+      if (landed && a.then?.length) s.queue.push(...a.then);
       // Nothing close enough to hit: the strike throws a flame wave toward the
       // crosshair instead, so the combos work at range too. Finishers throw a bigger one.
       // A wave move raises a wall of water from the ground in front of her.
       if (a.fx === "wave") {
         const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
-        spawnWave(now, p.x + dir.x * 1.4, feet, p.z + dir.z * 1.4, dir.x, dir.z, a.radius * 4.2, 2.2 + a.radius * 1.5, a.damage);
+        // Her Tidal Wave (the special): she rides it, up on its crest, fighting from it as it rolls (slower and longer).
+        const ride = a.id === getKit().slots.special?.id && a.element === "water";
+        spawnWave(now, p.x + dir.x * 1.4, feet, p.z + dir.z * 1.4, dir.x, dir.z, a.radius * 4.2, 2.2 + a.radius * 1.5, a.damage, ride ? RIDE_TRAVEL_MS : undefined, ride ? RIDE_SPEED : undefined);
         addShake(0.5);
+        if (ride) {
+          combat.waveRide = { x: p.x + dir.x * 1.4, y: feet, z: p.z + dir.z * 1.4, dx: dir.x, dz: dir.z, bornAt: now, height: 2.2 + a.radius * 1.5, travelMs: RIDE_TRAVEL_MS, speed: RIDE_SPEED };
+        }
       }
       if (a.fx === "vortex") {
         spawnVortex(now, a.damage, p.x, p.y - (PLAYER.halfHeight + PLAYER.radius), p.z);
@@ -658,7 +673,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   function lightChain(): ChainId {
     const slots = getKit().slots;
     const pick = (want: ChainId): ChainId => (slots[want] ? want : "light");
-    if (vortex.alive && slots.spout) return "spout"; // on the water spout: rapid palms
+    if ((vortex.alive || combat.waveRide) && slots.spout) return "spout"; // on the water spout (or riding a wave): rapid palms
     if (!playerState.grounded) return pick("air"); // flying or falling: the air chain, spin kick included
     const k = input.keys;
     const f = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
@@ -688,7 +703,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
     if (!waterLook) return true;
     // On a spout, the water is right under her feet: palms from it cost little.
-    const cost = waterCost(a.kind === "dash" ? 10 : a.damage) * (vortex.alive ? 0.3 : 1);
+    const cost = waterCost(a.kind === "dash" ? 10 : a.damage) * (vortex.alive || combat.waveRide ? 0.3 : 1);
     if (combat.water < cost) {
       combat.dryAt = now;
       return false;
@@ -823,6 +838,51 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         }
         break;
       }
+      case "barrage": {
+        // Fire flung from the fists, one after another.
+        if (now - s.bendTick > 170) {
+          s.bendTick = now;
+          aimPoint(_aim, _pos.set(p.x, p.y, p.z));
+          _dir.set(_aim.x - combat.muzzleX, _aim.y - combat.muzzleY, _aim.z - combat.muzzleZ).normalize();
+          spawnFlame(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, 0, 0, 0, 1.0, 140, 0);
+          spawnProjectile(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, _dir.x + (Math.random() - 0.5) * 0.08, _dir.y, _dir.z + (Math.random() - 0.5) * 0.08, 28, 0.32, 900, 5, false, {});
+          addShake(0.06);
+        }
+        break;
+      }
+      case "imbue": {
+        // The element gathered into the limbs (shown on the hands and feet by PlayerModel while it lasts).
+        combat.imbueUntil = Math.max(combat.imbueUntil, now + 2500 + combat.channelMs * 3);
+        if (now - s.bendFx > 90) {
+          s.bendFx = now;
+          if (a.element === "fire") spawnFlame(now, p.x + (Math.random() - 0.5) * 0.8, feet + 0.1, p.z + (Math.random() - 0.5) * 0.8, 0, 2.5, 0, 0.6, 500, 2);
+          else spawnSplash(now, p.x + (Math.random() - 0.5) * 0.8, feet + 0.1, p.z + (Math.random() - 0.5) * 0.8, 0.5);
+        }
+        break;
+      }
+      case "spinGuard": {
+        // Everything that comes at them is turned aside while they spin; whoever is close is caught in it.
+        combat.parryUntil = Math.max(combat.parryUntil, now + 120);
+        if (now - s.bendFx > 70) {
+          s.bendFx = now;
+          const ang = (now / 120) % (Math.PI * 2);
+          for (const k of [0, Math.PI]) {
+            const x = p.x + Math.cos(ang + k) * 1.4, z = p.z + Math.sin(ang + k) * 1.4;
+            if (a.element === "fire") spawnFlame(now, x, p.y, z, 0, 1.2, 0, 0.7, 380, 1);
+            else spawnSplash(now, x, feet + 0.2, z, 0.5);
+          }
+        }
+        if (now - s.bendTick > 420) {
+          s.bendTick = now;
+          for (const t of allTargets()) {
+            if (!t.isAlive()) continue;
+            const c = t.center();
+            if (Math.hypot(c.x - p.x, c.z - p.z) > 2.2 + t.radius) continue;
+            if (t.onHit(3, c, { x: c.x - p.x, y: 0, z: c.z - p.z }, { heavy: false, push: 4 }) !== false) emitHit({ point: c, damage: 3, element: a.element, heavy: false });
+          }
+        }
+        break;
+      }
       case "vacuum":
       case "undertow": {
         // The air (or the water) in front is drawn in, and whoever is in it comes with it.
@@ -858,8 +918,23 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     if (!a.channel) return;
     switch (a.channel.power) {
       case "flameStream":
+      case "barrage":
         spawnFlame(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, dir.x * 5, 0.5, dir.z * 5, 1.5, 320, 0);
         break;
+      case "imbue":
+        // (the element stays in the limbs: see combat.imbueUntil)
+        addShake(0.2);
+        break;
+      case "spinGuard": {
+        // It bursts out: a ring of fire round them, or a wave rolling forward.
+        if (a.element === "fire") fireGroundFx("firering", now, p, dir);
+        else {
+          const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+          spawnWave(now, p.x + dir.x * 1.4, feet, p.z + dir.z * 1.4, dir.x, dir.z, 5, 3, a.damage);
+          addShake(0.45);
+        }
+        break;
+      }
       case "stoneWall":
         // The wall breaks forward: a line of spikes toward the aim.
         if (s.bendWall) s.bendWall.alive = false;
@@ -1283,6 +1358,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       }
     }
     tendBurning(now);
+    // The wave ridden rolls out: she comes down off it as it falls.
+    if (combat.waveRide && (now - combat.waveRide.bornAt > WAVE_RISE_MS + combat.waveRide.travelMs || combat.down)) combat.waveRide = null;
 
     // --- phase of the current action ------------------------------------
     const current = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
@@ -1566,9 +1643,9 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     for (const w of waves) {
       if (!w.alive || w.owner !== fighterId) continue;
       const age = now - w.bornAt;
-      if (w.damage <= 0) { if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS + WAVE_FALL_MS) w.alive = false; continue; } // a show wave
-      if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS + WAVE_FALL_MS) { w.alive = false; continue; }
-      if (age > WAVE_RISE_MS + WAVE_TRAVEL_MS) continue; // falling: no longer hits
+      if (w.damage <= 0) { if (age > WAVE_RISE_MS + w.travelMs + WAVE_FALL_MS) w.alive = false; continue; } // a show wave
+      if (age > WAVE_RISE_MS + w.travelMs + WAVE_FALL_MS) { w.alive = false; continue; }
+      if (age > WAVE_RISE_MS + w.travelMs) continue; // falling: no longer hits
       const d = waveDistance(w, now);
       const fx = w.x + w.dx * d, fz = w.z + w.dz * d;
       for (const t of allTargets()) {

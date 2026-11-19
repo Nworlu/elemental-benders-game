@@ -7,7 +7,7 @@ import type { RapierCollider, RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
-import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex } from "../combat/effectsState";
+import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex, WAVE_RISE_MS } from "../combat/effectsState";
 import { getTarget, registerTarget } from "../combat/targets";
 import { input } from "../input/input";
 import { allFighters, bindFighter, getFighter, hitFighter } from "../fighters/fighter";
@@ -257,7 +257,18 @@ export function Player({ fighterId }: { fighterId: string }) {
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     const locked = nowMs < combat.lockUntil && grounded && !combat.flightOn;
     const dt = Math.min(delta, 0.05);
-    if (vortex.alive && nowMs - vortex.bornAt < VORTEX_GATHER_MS) {
+    if (combat.waveRide) {
+      // Riding her tidal wave: up on its crest, carried along as it rolls (the keys lean her a little across it).
+      const w = combat.waveRide;
+      const rolled = (Math.max(0, Math.min(nowMs - w.bornAt, WAVE_RISE_MS + w.travelMs) - WAVE_RISE_MS) / 1000) * w.speed;
+      const rising = Math.min(1, (nowMs - w.bornAt) / WAVE_RISE_MS);
+      const p0 = rb.translation();
+      const tx = w.x + w.dx * (rolled - 0.6), tz = w.z + w.dz * (rolled - 0.6);
+      const ty = w.y + w.height * 0.8 * rising + PLAYER.halfHeight + PLAYER.radius;
+      vx = (tx - p0.x) * 10 + _dir.x * 1.5;
+      vz = (tz - p0.z) * 10 + _dir.z * 1.5;
+      vy = Math.max(-6, Math.min(12, (ty - p0.y) * 10));
+    } else if (vortex.alive && nowMs - vortex.bornAt < VORTEX_GATHER_MS) {
       // The water gathers around her in a circle before the spout rises: she holds still.
       vx = 0;
       vz = 0;
@@ -413,9 +424,10 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     // A ceiling: flying, boosting or leaping, nobody rises past MAX_HEIGHT (so nobody leaves over the walls).
     if (pos.y > MAX_HEIGHT && vy > 0) vy = 0;
-    // Landed on top of another fighter: slide off them, outward.
+    // Landed on top of another fighter: slide off them, outward. (Riding a wave or a water spout
+    // over someone is the point of it: not then.)
     const me = rb.translation();
-    for (const other of allFighters()) {
+    for (const other of combat.waveRide || vortex.alive ? [] : allFighters()) {
       const ob = other.body.current;
       if (!ob || ob === rb) continue;
       const q = ob.translation();

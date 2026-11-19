@@ -122,6 +122,10 @@ export function createCombat(kit: Kit) {
   chargeMs: 0,
   /** How long the current held bend (X) has been worked (a move with `channel`). */
   channelMs: 0,
+  /** Imbued (a bend): until when every strike carries the element, and which (fire burns, water freezes). */
+  imbueUntil: 0,
+  /** Riding a tidal wave (water's special): the wave's start, way and height, while it rolls. */
+  waveRide: null as null | { x: number; y: number; z: number; dx: number; dz: number; bornAt: number; height: number; travelMs: number; speed: number },
   /** A water bender's reserve (0..1): every move draws from it; it refills by a pool or slowly from the flask. */
   water: 1,
   /** Water being pulled to her hands for the current move: from where, when it started, how long it takes. */

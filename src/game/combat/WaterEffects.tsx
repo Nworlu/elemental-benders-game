@@ -7,7 +7,7 @@ import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import {
   ICE_SHELL_COUNT, ICE_TILE_COUNT, ICE_TILE_LIFE_MS, PROJECTILE_COUNT, RIBBON_COUNT, RIBBON_LIFE_MS, RIBBON_POINTS, SPLASH_COUNT, SPLASH_LIFE_MS,
-  WAVE_COUNT, WAVE_FALL_MS, WAVE_RISE_MS, WAVE_TRAVEL_MS,
+  WAVE_COUNT, WAVE_FALL_MS, WAVE_RISE_MS,
   RING_MS, VORTEX_GATHER_MS, VORTEX_MS, VORTEX_RADIUS, iceShells, iceTiles, projectiles, pushRibbon, ribbons, shatter, spawnSpark, spawnSplash, splashes, waveDistance, waves,
 } from "./effectsState";
 
@@ -433,13 +433,13 @@ function updateWaves(meshes: (THREE.Mesh | null)[], mats: THREE.ShaderMaterial[]
     const w = waves[i];
     if (!m) continue;
     const age = now - w.bornAt;
-    const total = WAVE_RISE_MS + WAVE_TRAVEL_MS + WAVE_FALL_MS;
+    const total = WAVE_RISE_MS + w.travelMs + WAVE_FALL_MS;
     if (!w.alive || age > total) { m.visible = false; continue; }
     if (age < 30) crashed[i] = false;
     m.visible = true;
     const d = waveDistance(w, now);
     const rise = Math.min(1, age / WAVE_RISE_MS);
-    const fall = Math.max(0, (age - WAVE_RISE_MS - WAVE_TRAVEL_MS) / WAVE_FALL_MS);
+    const fall = Math.max(0, (age - WAVE_RISE_MS - w.travelMs) / WAVE_FALL_MS);
     const h = w.height * (rise * rise * (3 - 2 * rise)) * (1 - 0.85 * fall);
     m.position.set(w.x + w.dx * d, w.y, w.z + w.dz * d);
     m.rotation.set(0, Math.atan2(w.dx, w.dz), 0);

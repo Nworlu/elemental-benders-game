@@ -122,7 +122,8 @@ export const aikido: StyleDef = {
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
-    bend: bend(m("isen_undertow", "Returning Tide", 10, 2.6, 1.2, 260, 380, PUSH, BOTH(0.6), { step: 0, cooldown: 4500 }), "undertow", 2200),
+    // X, held: still as a pool, every blow turned aside while he waits; let go and the water he gathered rolls out as a wave.
+    bend: bend(m("isen_mirror_pool", "Mirror Pool", 14, 2.4, 1.2, 240, 380, TURN_ASIDE, BOTH(0.6), { step: 0, cooldown: 5000 }), "spinGuard", 2600),
     ultimate: {
       id: "still_water_ult", name: "The Stillness", maxCharge: 100, startCharge: 100, chargePerDamage: 1.6,
       rush: RUSH,
@@ -132,7 +133,7 @@ export const aikido: StyleDef = {
         { ...flurry("still_turn", "The Stillness", 260, PIVOT, BOTH(0.6), 9), deflectMs: 300 },
         flurry("still_3", "The Stillness", 140, J3, L(0.5), 7),
         flurry("still_4", "The Stillness", 140, J6, R(0.5), 8),
-        { ...flurry("still_finish", "The Stillness", 420, PALM, BOTH(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, freezeMs: 2000, fx: "explosion" as const },
+        { ...flurry("still_finish", "The Stillness", 420, PALM, BOTH(0.85), 24), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, freezeMs: 2000, fx: "wave" as const },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 42,
     },

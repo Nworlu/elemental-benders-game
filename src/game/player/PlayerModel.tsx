@@ -507,8 +507,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         const id = ability.mirrorWhen && combat.strafeSign === ability.mirrorWhen ? `${ability.id}:mirror` : ability.id;
         play(id, ts, 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
       }
-    } else if (vortex.alive) {
-      // Riding the water spout: standing on it in her fighting stance.
+    } else if (vortex.alive || combat.waveRide) {
+      // Riding the water spout (or her tidal wave): standing on it in her fighting stance.
       play("fightIdle");
     } else if (combat.flightOn && kit.traits.levitate) {
       // Levitating: calm and upright when hovering, flying level and head first at speed.
@@ -777,6 +777,16 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
             cw.under.set(name, { shell, at: performance.now(), h });
           }
         }
+      }
+    }
+
+    // Imbued (a bend): the element burns (or runs) on both hands and both feet while it lasts.
+    if (performance.now() < combat.imbueUntil) {
+      for (const name of ["mixamorigRightHand", "mixamorigLeftHand", "mixamorigRightFoot", "mixamorigLeftFoot"]) {
+        const bone = bones.get(name);
+        if (!bone) continue;
+        bone.getWorldPosition(_world);
+        emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, 0.32);
       }
     }
 

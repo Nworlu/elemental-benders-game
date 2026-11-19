@@ -153,6 +153,8 @@ function slotAbilities(slots: Slots): Ability[] {
   }
   if (slots.shot) out.push(...slots.shot);
   for (const a of [slots.special, slots.evade, slots.followup, slots.bend]) if (a) out.push(a);
+  // (a special's follow-up moves: a clinch's knees, played after it lands)
+  if (slots.special?.kind === "melee") for (const t of slots.special.then ?? []) out.push(t);
   if (slots.ultimate) out.push(slots.ultimate.rush, ...slots.ultimate.flurry);
   return out;
 }

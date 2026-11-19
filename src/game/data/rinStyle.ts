@@ -96,8 +96,23 @@ const SHOTS = [
   shot("rin_fire_teep", "Fire Teep", 18, 22, 0.6, 260, 380, TEEP, RF(0.55), { homing: true, cooldown: 1000, life: 1300 }),
 ];
 
-/** Burning Elbow (E): a lunging spear elbow that breaks the guard and sets them alight. */
-const SPECIAL = m("rin_burning_elbow", "Burning Elbow", 21, 3.2, 1.0, 300, 460, SPEAR_ELBOW, RE(0.65), { step: 9, cooldown: 4500, active: 120, guardBreak: true, ignite: 3000 });
+/**
+ * Clinch of Fire (E): she lunges in and takes hold. If it lands she keeps them
+ * in the clinch: three burning knees, an elbow driven down, and a kick that
+ * throws them out into a ring of fire.
+ */
+const CLINCH = (id: string, name: string, damage: number, windupMs: number, anim: typeof KNEE, l: ReturnType<typeof LK>, o: Parameters<typeof m>[9] = {}) =>
+  ({ ...m(id, name, damage, 2.0, 1.1, windupMs, 120, anim, l, { step: 0.4, ...o }) });
+const SPECIAL = {
+  ...m("rin_clinch", "Clinch of Fire", 12, 3.2, 1.1, 300, 160, ELBOW, RE(0.6), { step: 8, cooldown: 5000, active: 120, guardBreak: true }),
+  then: [
+    CLINCH("rin_clinch_knee1", "Burning Knee", 8, 220, KNEE, LK(0.55), { ignite: 1500 }),
+    CLINCH("rin_clinch_knee2", "Burning Knee", 8, 200, RISING_KNEE, RK(0.55)),
+    CLINCH("rin_clinch_knee3", "Burning Knee", 9, 200, KNEE, LK(0.55)),
+    CLINCH("rin_clinch_elbow", "Falling Elbow", 11, 240, SPEAR_ELBOW, RE(0.6), { ignite: 2500 }),
+    { ...CLINCH("rin_clinch_throw", "Out of the Clinch", 14, 300, BODY_KICK, RF(0.7), { fx: "firering" }), recoveryMs: 420 },
+  ],
+};
 
 /** Fire Step (C): a quick step in, low, along the ground. */
 const EVADE = dash("rin_fire_step", "Fire Step", 9, 6, STANCE, RF(0.45));
@@ -118,7 +133,8 @@ export const muayThai: StyleDef = {
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
-    bend: bend(m("rin_stream", "Fist of Flame", 8, 2.4, 1.0, 240, 360, CROSS, R(0.6), { step: 0, cooldown: 3500 }), "flameStream", 2000),
+    // X, held: fire gathered into her fists, elbows, knees and shins; for a while after, every strike burns.
+    bend: bend(m("rin_burning_limbs", "Burning Limbs", 1, 1.6, 0.8, 300, 300, ELBOW, RE(0.6), { step: 0, cooldown: 9000 }), "imbue", 1600),
     ultimate: {
       id: "eight_limbs_inferno", name: "Eight Limbs Inferno", maxCharge: 100, startCharge: 100, chargePerDamage: 1.5,
       rush: RUSH,
@@ -129,7 +145,7 @@ export const muayThai: StyleDef = {
         flurry("inferno_knee", "Eight Limbs Inferno", 220, KNEE, LK(0.55), 10),
         { ...flurry("inferno_spear", "Eight Limbs Inferno", 240, SPEAR_ELBOW, RE(0.6), 11), ignite: 2500 },
         { ...flurry("inferno_rising", "Eight Limbs Inferno", 240, RISING_KNEE, RK(0.6), 12), fx: "firering" as const },
-        { ...flurry("inferno_finish", "Eight Limbs Inferno", 400, BODY_KICK, RF(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "explosion" as const },
+        { ...flurry("inferno_finish", "Eight Limbs Inferno", 400, BODY_KICK, RF(0.85), 26), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "firering" as const, ignite: 4000 },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },

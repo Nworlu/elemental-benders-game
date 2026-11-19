@@ -128,7 +128,8 @@ export const wingChun: StyleDef = {
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
-    bend: bend(m("mei_undertow", "Undertow", 10, 2.6, 1.2, 240, 360, PALM, BOTH(0.6), { step: 0, cooldown: 4500 }), "undertow", 2000),
+    // X, held: water drawn up her arms and frozen round her fists; for a while after, every strike freezes.
+    bend: bend(m("mei_ice_fists", "Ice Fists", 1, 1.6, 0.8, 260, 300, BONG_SAU, BOTH(0.6), { step: 0, cooldown: 9000 }), "imbue", 1600),
     ultimate: {
       id: "thousand_drops", name: "Thousand Drops", maxCharge: 100, startCharge: 100, chargePerDamage: 1.6,
       rush: RUSH,
@@ -139,7 +140,7 @@ export const wingChun: StyleDef = {
         flurry("drops_4", "Thousand Drops", 110, CHAIN_4, R(0.5), 6),
         flurry("drops_upper", "Thousand Drops", 200, UPPERCUT, R(0.55), 10),
         flurry("drops_elbow", "Thousand Drops", 210, ELBOW, RE(0.55), 10),
-        { ...flurry("drops_finish", "Thousand Drops", 380, PALM, BOTH(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, freezeMs: 1600, fx: "explosion" as const },
+        { ...flurry("drops_finish", "Thousand Drops", 380, PALM, BOTH(0.85), 24), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, freezeMs: 1600, fx: "ring" as const },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 42,
     },

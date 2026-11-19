@@ -169,7 +169,8 @@ export function inSpecial(f: Fighter): boolean {
   const id = c.actionId;
   if (!id) return false;
   const s = f.kit.slots;
-  return id === s.special?.id || id === s.ultimate?.rush.id || !!s.ultimate?.flurry.some((a) => a.id === id);
+  return id === s.special?.id || id === s.ultimate?.rush.id || !!s.ultimate?.flurry.some((a) => a.id === id) ||
+    (s.special?.kind === "melee" && !!s.special.then?.some((a) => a.id === id));
 }
 
 /** What kind of hit this is, for the player's match record (progress/matchStats.ts). */

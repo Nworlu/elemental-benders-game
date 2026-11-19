@@ -318,19 +318,24 @@ export const WAVE_SPEED = 9.5; // metres per second while it rolls
 export type Wave = {
   alive: boolean; x: number; y: number; z: number; dx: number; dz: number;
   bornAt: number; width: number; height: number; damage: number; hit: Set<string>; owner: string;
+  /** How long it rolls and how fast (a wave someone rides rolls slower and longer). */
+  travelMs: number; speed: number;
 };
 export const waves: Wave[] = Array.from({ length: WAVE_COUNT }, () => ({
   alive: false, x: 0, y: 0, z: 0, dx: 0, dz: 1, bornAt: 0, width: 5, height: 2.5, damage: 0, hit: new Set<string>(), owner: "",
+  travelMs: WAVE_TRAVEL_MS, speed: WAVE_SPEED,
 }));
 let nextWave = 0;
-export function spawnWave(now: number, x: number, y: number, z: number, dx: number, dz: number, width: number, height: number, damage: number): void {
+export function spawnWave(now: number, x: number, y: number, z: number, dx: number, dz: number, width: number, height: number, damage: number, travelMs = WAVE_TRAVEL_MS, speed = WAVE_SPEED): Wave {
   const w = waves[nextWave++ % WAVE_COUNT];
   w.alive = true; w.x = x; w.y = y; w.z = z; w.dx = dx; w.dz = dz; w.bornAt = now;
   w.width = width; w.height = height; w.damage = damage; w.hit.clear(); w.owner = fxOwner;
+  w.travelMs = travelMs; w.speed = speed;
+  return w;
 }
 /** How far the wave has rolled from where it rose, in metres. */
 export function waveDistance(w: Wave, now: number): number {
-  return (Math.max(0, Math.min(now - w.bornAt, WAVE_RISE_MS + WAVE_TRAVEL_MS) - WAVE_RISE_MS) / 1000) * WAVE_SPEED;
+  return (Math.max(0, Math.min(now - w.bornAt, WAVE_RISE_MS + w.travelMs) - WAVE_RISE_MS) / 1000) * w.speed;
 }
 
 /**

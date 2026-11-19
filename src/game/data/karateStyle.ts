@@ -197,8 +197,8 @@ export const karate: StyleDef = {
     air: KENZO_AIR,
     shot: KENZO_SHOTS,
     special: KENZO_DRAGON_LINE,
-    // X, held: fire poured from his extended fist, burning the ground ahead.
-    bend: { ...m("kenzo_stream", "Ember Torrent", 8, 2.4, 1.0, 260, 360, REVERSE, L(0.6), { step: 0, cooldown: 3500 }), channel: { holdAt: 0.95, maxMs: 2000, power: "flameStream" } },
+    // X, held: a barrage of fire flung from his fists, one after another.
+    bend: { ...m("kenzo_barrage", "Ember Barrage", 5, 2.4, 1.0, 240, 360, REVERSE, L(0.6), { step: 0, cooldown: 4000 }), channel: { holdAt: 0.95, maxMs: 1800, power: "barrage" } },
     evade: KENZO_EMBER_STEP,
     followup: KENZO_FOLLOWUP,
     ultimate: {
@@ -212,7 +212,8 @@ export const karate: StyleDef = {
         flurryStep("embers_kick", 220, FRONT_KICK_R, RF(0.55), 10),
         flurryStep("embers_elbow", 200, ELBOW, RE(0.5), 10),
         { ...flurryStep("embers_spin", 300, SPIN_KICK, RF(0.65), 12), fx: "pillar" as const },
-        { ...flurryStep("embers_kime", 420, REVERSE, L(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "explosion" as const },
+        // ...and one last kime that throws a wall of fire across the arena.
+        { ...flurryStep("embers_kime", 420, REVERSE, L(0.85), 26), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "firewall" as const, guardBreak: true },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },

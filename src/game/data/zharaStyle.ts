@@ -93,9 +93,12 @@ const SHOTS = [
   shot("zhara_fire_crescent", "Fire Crescent", 18, 22, 0.7, 300, 380, CRESCENT, RF(0.55), { homing: true, cooldown: 1000, life: 1300 }),
 ];
 
-/** Phoenix Rising (E): up into the air on a spin and down into a great ring of fire, turning blows aside on the way. */
-const SPECIAL = m("zhara_phoenix_rising", "Phoenix Rising", 20, 2.8, 1.4, 420, 460, FLYING_KICK, LF(0.7), {
-  step: 0, cooldown: 4500, deflect: 500, leap: { up: 9, forward: 3, ms: 620, delayMs: 60 }, fx: "firering", landFx: true,
+/**
+ * Cape of the Sun (E): she spins, her cape turning everything that comes at
+ * her aside, and flings it open: seven blades of fire fan out and home in.
+ */
+const SPECIAL = m("zhara_cape_of_the_sun", "Cape of the Sun", 14, 2.6, 1.4, 700, 420, CAPE_SPIN, BOTH(0.7), {
+  step: 0, cooldown: 4500, deflect: 1300, launch: { speed: 22, radius: 0.45, lifetimeMs: 1300, homing: true, fan: 7 },
 });
 
 /** Dancer's Step (C): a quick glide along the ground. */
@@ -115,7 +118,8 @@ export const kalaripayattu: StyleDef = {
   slots: {
     light: LIGHT, heavy: HEAVY, forward: FORWARD, back: BACK, side: SIDE, sideLeft: SIDE_LEFT, air: AIR, shot: SHOTS,
     special: SPECIAL, evade: EVADE, followup: FOLLOWUP,
-    bend: bend(m("zhara_fan", "Fan of Flame", 8, 2.4, 1.0, 280, 360, CAPOEIRA.twinPalm, BOTH(0.6), { step: 0, cooldown: 3500 }), "flameStream", 2000),
+    // X, held: a cyclone of fire round her spinning cape; it turns everything aside, and bursts into a ring of fire.
+    bend: bend(m("zhara_cyclone", "Fire Cyclone", 12, 2.4, 1.2, 260, 380, CAPE_SPIN, BOTH(0.6), { step: 0, cooldown: 5000 }), "spinGuard", 2200),
     ultimate: {
       id: "wings_of_the_sun", name: "Wings of the Sun", maxCharge: 100, startCharge: 100, chargePerDamage: 1.5,
       rush: RUSH,
@@ -125,7 +129,7 @@ export const kalaripayattu: StyleDef = {
         { ...flurry("sun_spin", "Wings of the Sun", 240, CAPE_SPIN, BOTH(0.6), 9), fx: "firering" as const },
         flurry("sun_heel", "Wings of the Sun", 260, SPIN_KICK, RF(0.65), 11),
         flurry("sun_butterfly", "Wings of the Sun", 300, BUTTERFLY, FEET(0.65), 12),
-        { ...flurry("sun_finish", "Wings of the Sun", 440, FLYING_KICK, LF(0.85), 18), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "explosion" as const },
+        { ...flurry("sun_finish", "Wings of the Sun", 440, FLYING_KICK, LF(0.85), 26), range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "firering" as const, deflectMs: 400 },
       ],
       rushMaxDistance: 9, rushMinDistance: 1.4, explosionRadius: 6, explosionDamage: 45,
     },
