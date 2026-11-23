@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Scratch work (Blender scripts, renders, one-off checks), not part of the app.
+    "tmp/**",
   ]),
 ]);
 

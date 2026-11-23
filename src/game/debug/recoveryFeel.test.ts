@@ -20,8 +20,9 @@ describe("recoveryFeel Step 1.12", () => {
     const w = { __recoveryFeel: "" as string };
     (globalThis as unknown as { window: typeof w }).window = w;
 
+    // (unset or "" is the chosen feel, A: on for every fighter)
     w.__recoveryFeel = "";
-    expect(recoveryFeelIgnoresPostAttackLock()).toBe(false);
+    expect(recoveryFeelIgnoresPostAttackLock()).toBe(true);
 
     w.__recoveryFeel = "Control";
     expect(recoveryFeelIgnoresPostAttackLock()).toBe(false);

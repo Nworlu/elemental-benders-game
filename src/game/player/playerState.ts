@@ -10,6 +10,8 @@ export function createPlayerState() {
     sprinting: false,
     grounded: true,
     speed: 0, // horizontal m/s
+    /** The horizontal speed it is told to move at this frame (m/s): what the steps are timed to. */
+    pace: 0,
     vy: 0,
     /** Levitating and moving fast: the body flies level, head first. */
     soaring: false,

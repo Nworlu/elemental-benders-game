@@ -16,7 +16,7 @@ import { playerBody } from "./playerBody";
 import { playerState } from "./playerState";
 import { addShake } from "../combat/events";
 import { cartwheelReadout } from "./cartwheelCurve";
-import { footworkDirection, footworkEligible, footworkPace, scriptedStep, type MoveMode } from "./footwork";
+import { footworkDirection, footworkEligible, footworkPace, scriptedStep, STANCE_STEP_SPEED, type MoveMode } from "./footwork";
 import {
   getStrafeCompareMode,
   strafeComparePace,
@@ -59,6 +59,17 @@ const TURN_RATE = 14; // how quickly the model turns toward its movement
 // or one jet would launch him far above the arena.
 const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
+/**
+ * Locked-on pace under the chosen move feel, for any fighter: the feel's pace
+ * for a standard mover, scaled by the style's own pace (a quick ginga is
+ * quicker still, a heavy stance a little slower). Null under no feel.
+ */
+function feelPaceFor(kit: { footwork?: Parameters<typeof footworkPace>[0]; feel?: { move?: number } }): number | null {
+  const feel = moveFeelPace();
+  if (feel == null) return null;
+  return feel * (footworkPace(kit.footwork, kit.feel?.move ?? 1) / STANCE_STEP_SPEED);
+}
+
 /** How close fighters come: an attack step stops at `reach` (centre to centre, m); closer than `overlap` they ease apart. */
 const SPACING = { reach: 1.1, overlap: 0.85, easeSpeed: 4 };
 
@@ -321,12 +332,13 @@ export function Player({ fighterId }: { fighterId: string }) {
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     const locked = nowMs < combat.lockUntil && grounded && !combat.flightOn;
     const dt = Math.min(delta, 0.05);
-    const kaelHuman = process.env.NODE_ENV !== "production" && kit.characterId === "kael" && f.human;
+    // The chosen recovery feel (A: free to move once a move ends) applies to every fighter.
+    const feelForAll = true;
     const intoRecoveryMs = ability
       ? nowMs - combat.actionStartedAt - ability.windupMs - ability.activeMs
       : -1;
     const lateRecoveryMove = !!(
-      kaelHuman
+      feelForAll
       && ability
       && recoveryFeelLateRecovery(combat.phase, intoRecoveryMs, ability.recoveryMs)
     );
@@ -335,7 +347,7 @@ export function Player({ fighterId }: { fighterId: string }) {
     const parryBusy = nowMs < combat.parryEndsAt;
     const guardBusy = combat.guardMode === "guard" || combat.guardMode === "element";
     const ignorePostAttackLock = !!(
-      kaelHuman
+      feelForAll
       && recoveryFeelIgnoresPostAttackLock()
       && !ability
       && !parryBusy
@@ -524,7 +536,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       mode = "footwork";
       // Step 1.11 move-feel (Kael-only) takes precedence over Phase 2B strafe pace when set.
       const kael = kit.characterId === "kael";
-      const feelPace = process.env.NODE_ENV !== "production" && kael && f.human ? moveFeelPace() : null;
+      // (the chosen pace for every fighter, scaled by how quick their style moves)
+      const feelPace = feelPaceFor(kit);
       const comparePace = process.env.NODE_ENV !== "production" && feelPace == null ? strafeComparePace() : null;
       const forwardPace = devKael ? c32ForwardPace(sprintAdvance) : null;
       let pace = forwardPace ?? feelPace ?? comparePace ?? footworkPace(kit.footwork, kit.feel?.move ?? 1);
@@ -540,7 +553,7 @@ export function Player({ fighterId }: { fighterId: string }) {
       const across = _dir.x * rx + _dir.z * rz;
       const wantX = _dir.x * pace + rx * across * (sidePace - pace);
       const wantZ = _dir.z * pace + rz * across * (sidePace - pace);
-      if (process.env.NODE_ENV !== "production" && kael && f.human && moveFeelResponsive()) {
+      if (moveFeelResponsive()) {
         // Ease from last commanded horiz vel (not post-damping linvel) so the curve reaches target.
         const eased = easeHorizVelocity(m.feelCmdX, m.feelCmdZ, wantX, wantZ, dt, moveFeelTau(moving));
         vx = eased.x;
@@ -576,7 +589,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       ) {
         // A hop while locked must not keep the free sprint. Attacks, jets, leaps
         // and boosts set their own speed above and are left alone.
-        const cap = (devKael ? c32ForwardPace(!!sprint) ?? moveFeelPace() : null)
+        const cap = (devKael ? c32ForwardPace(!!sprint) : null)
+          ?? feelPaceFor(kit)
           ?? footworkPace(kit.footwork, kit.feel?.move ?? 1);
         const h = Math.hypot(vx, vz);
         if (h > cap && cap > 0) {
@@ -811,6 +825,7 @@ export function Player({ fighterId }: { fighterId: string }) {
     playerState.sprinting = sprint;
     playerState.grounded = grounded;
     playerState.speed = Math.hypot(vel.x, vel.z);
+    playerState.pace = Math.hypot(vx, vz);
     playerState.vy = vy;
     playerState.mode = mode;
     playerState.footwork = footwork;
@@ -1103,9 +1118,7 @@ export function Player({ fighterId }: { fighterId: string }) {
         const p0 = rb.translation();
         tx = footTarget.x - p0.x;
         tz = footTarget.z - p0.z;
-        const feelTurn = process.env.NODE_ENV !== "production" && kit.characterId === "kael" && f.human
-          ? moveFeelLockTurnRate()
-          : null;
+        const feelTurn = moveFeelLockTurnRate();
         rate = feelTurn ?? 10;
       }
       // Step 1.9 trial: keep facing the locked opponent while the sidestep plays.

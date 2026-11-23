@@ -27,7 +27,7 @@ import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
 import { humanInput } from "../input/input";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
-import { LAYERED_STEP, WALK_FOOTWORK_SCALE } from "./footwork";
+import { LAYERED_STEP, STANCE_STEP_SPEED, WALK_FOOTWORK_SCALE } from "./footwork";
 import {
   STRAFE_LEFT_CONTINUOUS,
   strafeCompareLeftTimescale,
@@ -136,6 +136,26 @@ const LOWER_BONE = /^mixamorig(Hips|(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End)
  * and makes the legs look broken. Guard keeps fight-idle hips; C32 drives legs.
  */
 const LEGS_ONLY_BONE = /^mixamorig(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End)$/;
+
+/** Development only: hand a value to test scripts on window (outside render, so React's rules hold). */
+function devPublish(key: string, value: unknown): void {
+  if (typeof window !== "undefined") (window as unknown as Record<string, unknown>)[key] = value;
+}
+
+/** Run `fn` with a loaded FBX's first animation swapped for `clip`, then put the original back. */
+function withFirstAnimation<T>(group: THREE.Group, clip: THREE.AnimationClip, fn: () => T): T {
+  const anims = group.animations;
+  const saved = anims[0];
+  anims.splice(0, 1, clip);
+  try {
+    return fn();
+  } finally {
+    anims.splice(0, 1, saved);
+  }
+}
+
+/** Development only: each model's foot and hips positions last frame, for the foot-slide readout. */
+const slidePrev = new WeakMap<THREE.Object3D, { L: THREE.Vector3; R: THREE.Vector3; H: THREE.Vector3 }>();
 
 function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, name: string): THREE.AnimationClip {
   const tracks = clip.tracks.filter((t) => keep(t.name.split(".")[0])).map((t) => t.clone());
@@ -315,7 +335,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         clips.combatRunLeftC32LegsRaw = splitClip(prepared, (b) => LEGS_ONLY_BONE.test(b), "combatRunLeftC32LegsRaw");
         clips.combatRunLeftC32Sprint = sprintSideStep(prepareClip(object, c32, "walk", standingHipsY, scaleOf(c32)), c32.animations[0], scaleOf(c32), clone(scene));
         if (typeof window !== "undefined") {
-          (window as unknown as { __c32ClipTiming?: typeof timing }).__c32ClipTiming = { ...timing, side: "left" };
+          devPublish("__c32ClipTiming", { ...timing, side: "left" });
         }
       }
       // C32 right: the Mixamo side step to the right (same prep/trim as LEFT).
@@ -328,7 +348,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         clips.combatRunRightC32Legs = splitClip(trimmed, (b) => LEGS_ONLY_BONE.test(b), "combatRunRightC32Legs");
         clips.combatRunRightC32Sprint = sprintSideStep(prepareClip(object, c32R, "walk", standingHipsY, scaleOf(c32R)), c32R.animations[0], scaleOf(c32R), clone(scene));
         if (typeof window !== "undefined") {
-          (window as unknown as { __c32ClipTimingRight?: typeof timing }).__c32ClipTimingRight = { ...timing, side: "right" };
+          devPublish("__c32ClipTimingRight", { ...timing, side: "right" });
         }
       }
       // Forward: the Mixamo step, re-timed so it doesn't settle, then lifted to the fight-idle
@@ -341,9 +361,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         // The step settles over its last frames. The sprint copy may speed that settle right up,
         // so at three times the pace the body keeps an even speed instead of hitching every step.
         const sprintTimed = retimeEvenTravel(saved, 2, 16, 0.5);
-        advance.animations[0] = walkTimed.clip;
-        const prepared = keepHipsSway(prepareClip(object, advance, "walk", standingHipsY, scale), walkTimed.clip, scale);
-        advance.animations[0] = saved;
+        const prepared = withFirstAnimation(advance, walkTimed.clip, () => keepHipsSway(prepareClip(object, advance, "walk", standingHipsY, scale), walkTimed.clip, scale));
         const raised = raiseStepHips(prepared.clone(), clips.fightIdle, clone(scene), 0.45);
         noteForwardStride(raised.stride);
         clips.combatAdvance = raised.clip;
@@ -406,6 +424,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     clips.brakeUpper = splitClip(clips.brake, (b) => !LOWER_BONE.test(b), "brakeUpper");
     clips.runLower = splitClip(clips.run, (b) => LOWER_BONE.test(b), "runLower");
     clips.walkLower = splitClip(clips.walk, (b) => LOWER_BONE.test(b), "walkLower");
+    // The fighting guard on the upper body, for anyone: worn over stepping legs while locked on.
+    if (clips.fightIdle) clips.fightIdleUpper = splitClip(clips.fightIdle, (b) => !LOWER_BONE.test(b), "fightIdleUpper");
     // Kael's side steps: the fighting stance on the upper body, these tracks on the legs.
     if (clips.stepLeft) {
       clips.fightIdleUpper = splitClip(clips.fightIdle, (b) => !LOWER_BONE.test(b), "fightIdleUpper");
@@ -444,7 +464,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips, groundedCurve };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx, files.clips.length, kit.sideSteps]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.footwork, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx, files.clips.length, kit.sideSteps]);
 
   /** Authored hips-X delta (metres) from the raw grounded clip — drives capsule sync for mode C. */
   const groundedHipsCurve = useRef<null | { duration: number; stride: number; deltaAt: (t: number) => number }>(null);
@@ -896,8 +916,10 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       // Footwork in the style's own steps (the ginga), timed to the pace she moves at.
       const side = s.footwork === "sideLeft" || s.footwork === "sideRight";
       const name = s.footwork === "forward" ? "footForward" : s.footwork === "back" ? "footBack" : "footSide";
-      const feelFade = process.env.NODE_ENV !== "production" ? moveFeelBlendSeconds() : null;
-      play(name, side ? 1.3 : Math.max(0.8, kit.footwork.speed / 1.1), 0, feelFade ?? 0.25);
+      const feelFade = moveFeelBlendSeconds();
+      // (timed to the pace she really moves at, so the feet do not slide)
+      const paceK = Math.max(0.6, s.pace / kit.footwork.speed);
+      play(name, (side ? 1.3 : Math.max(0.8, kit.footwork.speed / 1.1)) * paceK, 0, feelFade ?? 0.25);
     } else if (
       KAEL_SIDESTEPS_LIVE
       && s.mode === "footwork"
@@ -987,8 +1009,12 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       // Step 1.11: A/B use a shorter fade (~0.10 s); Control/off keep 0.25 s.
       const back = s.footwork === "back";
       const walk = actions.current.walk;
-      const feelFade = process.env.NODE_ENV !== "production" ? moveFeelBlendSeconds() : null;
-      play("walk", back ? -WALK_FOOTWORK_SCALE : WALK_FOOTWORK_SCALE, back ? walk?.getClip().duration ?? 0 : 0, feelFade ?? 0.25, back ? 1 : 2);
+      const feelFade = moveFeelBlendSeconds();
+      // (the walk is timed to the pace it really moves at, so the feet keep up with the body)
+      const walkK = WALK_FOOTWORK_SCALE * Math.max(0.6, s.pace / STANCE_STEP_SPEED);
+      // Squared up, the guard stays up: the fighting stance on the upper body, the walk only in the legs.
+      if (actions.current.fightIdleUpper && actions.current.walkLower) playLayered("fightIdleUpper", 1, back ? 11 : 12, "walkLower", back ? -walkK : walkK);
+      else play("walk", back ? -walkK : walkK, back ? walk?.getClip().duration ?? 0 : 0, feelFade ?? 0.25, back ? 1 : 2);
     } else if (!s.moving || s.speed < 0.5) {
       play("fightIdle");
     } else {
@@ -1086,7 +1112,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         const right = object.getObjectByName("mixamorigRightFoot");
         const hips = object.getObjectByName("mixamorigHips");
         if (left && right && hips && step > 0) {
-          const prev = (object as unknown as { __slidePrev?: Record<string, THREE.Vector3> });
+          const prev = { __slidePrev: slidePrev.get(object) };
           const nowL = left.getWorldPosition(new THREE.Vector3());
           const nowR = right.getWorldPosition(new THREE.Vector3());
           const nowH = hips.getWorldPosition(new THREE.Vector3());
@@ -1100,7 +1126,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
             win.__slide!.capsule += dH;
             win.__slide!.samples += 1;
           }
-          prev.__slidePrev = { L: nowL, R: nowR, H: nowH };
+          slidePrev.set(object, { L: nowL, R: nowR, H: nowH });
         }
       }
     }

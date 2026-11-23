@@ -4,7 +4,8 @@
 //   A       — footwork allowed once actionId clears (combo string window untouched)
 //   B       — also allow limited footwork in the latter half of recovery
 //
-// Set window.__recoveryFeel = "Control" | "A" | "B" | "" (off = production).
+// A is the chosen feel and is on for every fighter, in development and production.
+// In development, window.__recoveryFeel = "Control" | "B" overrides it ("" or unset = A).
 // Pair with __moveFeel = "A" (3.2 m/s) for the accepted movement-feel prototype.
 
 export type RecoveryFeelMode = "Control" | "A" | "B" | "";
@@ -42,9 +43,9 @@ export type RecoveryFeelMetrics = {
 };
 
 export function getRecoveryFeelMode(): RecoveryFeelMode {
-  if (process.env.NODE_ENV === "production") return "";
+  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return "A";
   const m = (window as Win).__recoveryFeel;
-  return m === "Control" || m === "A" || m === "B" ? m : "";
+  return m === "Control" || m === "B" ? m : "A";
 }
 
 /** A/B: ignore post-attack lockUntil for locomotion (combo.ts window unchanged). */

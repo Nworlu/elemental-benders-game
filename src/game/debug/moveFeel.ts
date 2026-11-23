@@ -4,7 +4,9 @@
 //   A       — 3.2 m/s, ~100 ms accel, ~80 ms stop, 0.10 s blend, turn 12
 //   B       — 4.0 m/s, same response curve as A
 //
-// Set window.__moveFeel = "Control" | "A" | "B" | "" (off = production).
+// A is the chosen feel and is on for every fighter, in development and production.
+// In development, window.__moveFeel = "Control" | "B" overrides it for comparison
+// ("" or unset = A).
 
 export type MoveFeelMode = "Control" | "A" | "B" | "";
 
@@ -76,9 +78,9 @@ export type MoveFeelMetrics = {
 };
 
 export function getMoveFeelMode(): MoveFeelMode {
-  if (process.env.NODE_ENV === "production") return "";
+  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return "A";
   const m = (window as Win).__moveFeel;
-  return m === "Control" || m === "A" || m === "B" ? m : "";
+  return m === "Control" || m === "B" ? m : "A";
 }
 
 /** True when the responsive curve (accel/stop/blend/turn) applies — A or B only. */
