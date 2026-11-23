@@ -62,6 +62,19 @@ type Base = {
   recoveryMs: number;
 };
 
+/**
+ * Where a melee hit sphere is placed at evaluation time.
+ * Collision knobs here are separate from `limb.size` (elemental VFX scale).
+ */
+export type MeleeContactConfig = {
+  /** body = existing body-forward sphere; limb = sphere at ability.limb world pose. */
+  source: "body" | "limb";
+  /** Collision radius when source is limb (metres). Defaults to 0.32 if omitted. */
+  limbRadius?: number;
+  /** Swept limb sphere (prev→current). Off unless explicitly enabled. */
+  useSweep?: boolean;
+};
+
 export type MeleeAbility = Base & {
   kind: "melee";
   damage: number;
@@ -69,6 +82,11 @@ export type MeleeAbility = Base & {
   range: number;
   /** Hit sphere radius in metres. */
   radius: number;
+  /**
+   * Hit-sphere placement. Omit (or source "body") for the classic body-forward
+   * resolver. Limb contact requires `limb` on the ability and the feature flag.
+   */
+  contact?: MeleeContactConfig;
   /** Small step forward while attacking, metres per second (negative = a step back). */
   stepSpeed: number;
   /** Sideways step toward the way the player is moving, metres per second. */

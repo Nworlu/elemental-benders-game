@@ -44,3 +44,6 @@ next-env.d.ts
 /assets-src/
 *.mov
 __pycache__/
+
+# scratch work (Blender files, renders, reports)
+/tmp/

@@ -27,6 +27,8 @@ export function createInput() {
   dashQueued: false,
   /** Parry (V). */
   parryQueued: false,
+  /** Dev-only Step 1.9: one-shot grounded left sidestep trial (T). */
+  sidestepTrialQueued: false,
   /** Lock-on: F or the middle mouse button toggles it (the camera reads and clears it). */
   lockToggle: false,
   /** The target locked on to (a target id), or null. */
@@ -46,6 +48,7 @@ export function bindInput(i: InputState): void {
 export function clearPresses(i: InputState): void {
   i.attackQueued = false; i.heavyQueued = false; i.specialQueued = false; i.ultQueued = false;
   i.boltQueued = false; i.dashQueued = false; i.jumpQueued = false; i.doubleTap = null; i.parryQueued = false;
+  i.sidestepTrialQueued = false;
 }
 
 const MOUSE_SENSITIVITY = 0.0025;
@@ -113,6 +116,11 @@ export function attachInput(): () => void {
       if (e.code === "KeyC") { humanInput.dashQueued = true; onPress?.("dash"); }
       if (e.code === "KeyF") humanInput.lockToggle = true;
       if (e.code === "KeyV") { humanInput.parryQueued = true; onPress?.("parry"); }
+    }
+    // Step 1.9 combat trial (dev): T queues even before pointer-lock, so the harness is easy to fire.
+    if (e.code === "KeyT") {
+      humanInput.sidestepTrialQueued = true;
+      if (isActive()) onPress?.("sidestepTrial");
     }
   };
   const onKeyUp = (e: KeyboardEvent) => humanInput.keys.delete(e.code);

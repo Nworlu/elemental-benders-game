@@ -11,17 +11,50 @@ import type { ClipName } from "../animation/clips";
 import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, pingPong, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { formPlayback, formTimeScale } from "../animation/form";
 import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
-import { dust, emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
+import { coilOnLimb, dust, emitLimbFlame, releaseForm, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
+import { publishLimbPose } from "../combat/meleeLimbContact";
+import { getTarget } from "../combat/targets";
 import type { Ability } from "../core/abilities";
 import type { Kit } from "../core/kit";
+import { sampleJabContact } from "../debug/jabContactProbe";
 import { dressGear, recolourBody } from "../custom/applyLook";
 import { BODIES, bodyRecolours } from "../custom/bodies";
 import { bindFighter, getFighter } from "../fighters/fighter";
+import { humanInput } from "../input/input";
 import { GRAVITY, JUMP_SPEED, PLAYER, ROLL } from "./playerConfig";
+import { LAYERED_STEP, WALK_FOOTWORK_SCALE } from "./footwork";
+import {
+  STRAFE_LEFT_CONTINUOUS,
+  strafeCompareLeftTimescale,
+  strafeCompareUsesContinuousLeft,
+} from "../debug/strafeCompare";
+import {
+  COMBAT_ADVANCE_C32,
+  COMBAT_RUN_LEFT_C32,
+  COMBAT_RUN_RIGHT_C32,
+  c32CompareUsesCombatRunLeft,
+  c32CompareUsesCombatRunRight,
+  c32DurationFixEnabled,
+  calmStepHips,
+  c32ForwardTimescale,
+  c32SidestepTimescale,
+  c32SprintSwitchTime,
+  keepHipsSway,
+  c32ForwardSwitchTime,
+  noteForwardStride,
+  noteForwardSwitch,
+  raiseStepHips,
+  retimeClip,
+  retimeEvenTravel,
+  sprintSideStep,
+  trimC32LoopClip,
+} from "../debug/c32Compare";
+import { moveFeelBlendSeconds } from "../debug/moveFeel";
 import { playerState } from "./playerState";
 import { getMatch, subscribeMatch } from "../match/matchStore";
 import { EMOTE_FILES, EMOTES } from "../story/emotes";
@@ -47,7 +80,33 @@ const RISE_SECONDS = JUMP_SPEED / -GRAVITY;
 
 /** A clip or layer name: a locomotion clip, a move id, "<move id>:upper", or a lower-body layer. */
 type ActionKey = string;
-type LowerKey = "idleLower" | "runLower" | "walkLower" | "fallLower";
+type LowerKey =
+  | "idleLower"
+  | "runLower"
+  | "walkLower"
+  | "fallLower"
+  | "stepLeftLower"
+  | "stepRightLower"
+  | "stepGroundedLower"
+  | "strafeLeftContinuousLower"
+  | "combatRunLeftC32Lower"
+  | "combatRunLeftC32LowerRaw"
+  | "combatRunRightC32Lower"
+  | "combatRunLeftC32Legs"
+  | "combatRunLeftC32LegsRaw"
+  | "combatRunRightC32Legs";
+
+/** Playback rate of Kael's side steps while the capsule moves at the stance pace. */
+const SIDE_STEP_TIMESCALE = 1.35;
+
+/**
+ * Live Kael sidesteps are off after a visual regression (lean, floaty legs).
+ * Clips still load for the comparison harness. Strafe falls back to the shared walk.
+ */
+const KAEL_SIDESTEPS_LIVE = false;
+
+/** Experimental grounded left step (Step 1.8E). Dev preview only — not used for A/D strafe. */
+const GROUNDED_STEP_LEFT = "/animations/kael/dev/step-left-grounded.fbx";
 
 /** Playback speed that lands a move's strike at the end of its wind-up. */
 function cutTimeScale(a: Ability): number {
@@ -70,6 +129,13 @@ const ARM_SPREAD = 0.15; // arms hang almost relaxed in flight, only a little ou
 // plays on the upper body while the legs hang straight in a hover, so he does
 // not fight in a ground stance with nothing under his feet.
 const LOWER_BONE = /^mixamorig(Hips|(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End))$/;
+
+/**
+ * Legs only (no hips). C32 combat-run was authored with a side-run pelvis yaw;
+ * driving that hips track under fightIdleUpper (hips excluded) twists the waist
+ * and makes the legs look broken. Guard keeps fight-idle hips; C32 drives legs.
+ */
+const LEGS_ONLY_BONE = /^mixamorig(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End)$/;
 
 function splitClip(clip: THREE.AnimationClip, keep: (bone: string) => boolean, name: string): THREE.AnimationClip {
   const tracks = clip.tracks.filter((t) => keep(t.name.split(".")[0])).map((t) => t.clone());
@@ -110,8 +176,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   // (the files are listed in one place, assets.ts, so the loading screen can fetch the same ones first)
   const files = useMemo(() => kitFiles(kit), [kit]);
   const scene = useFbx(files.model);
-  // The body clips in CLIP_NAMES order, then the style's footwork if it has any.
-  const fbx = useFbxs(files.clips);
+  // Body clips, then (in development) grounded sidestep + Phase 2B continuous left strafe.
+  const clipUrls = useMemo(
+    () => (process.env.NODE_ENV !== "production"
+      ? [...files.clips, GROUNDED_STEP_LEFT, STRAFE_LEFT_CONTINUOUS, COMBAT_RUN_LEFT_C32, COMBAT_RUN_RIGHT_C32, COMBAT_ADVANCE_C32]
+      : files.clips),
+    [files.clips],
+  );
+  const fbx = useFbxs(clipUrls);
 
   // The moves of the active kit (a character, a style): whatever has an
   // animation gets a clip. Swapping the kit rebuilds them.
@@ -125,7 +197,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const storyOn = useSyncExternalStore(subscribeMatch, () => getMatch().story !== null, () => false);
   const emoteFbx = useFbxs(useMemo(() => (storyOn ? [...EMOTE_FILES] : []), [storyOn]));
 
-  const { object, scale, offsetY, clips, armRest, hands, fingerClips } = useMemo(() => {
+  const { object, scale, offsetY, clips, armRest, hands, fingerClips, groundedCurve } = useMemo(() => {
+    let groundedCurve: null | { duration: number; stride: number; deltaAt: (t: number) => number } = null;
     const object = clone(scene);
     object.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -158,10 +231,127 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     CLIP_NAMES.forEach((name, i) => {
       clips[name] = prepareClip(object, fbx[i], name, standingHipsY, scaleOf(fbx[i]));
     });
+    const footCount = kit.footwork ? 3 : 0;
     (["footForward", "footBack", "footSide"] as const).forEach((name, j) => {
       const g = fbx[CLIP_NAMES.length + j];
       if (g) clips[name] = prepareClip(object, g, name as unknown as ClipName, standingHipsY, scaleOf(g));
     });
+    if (kit.sideSteps) {
+      const left = fbx[CLIP_NAMES.length + footCount];
+      const right = fbx[CLIP_NAMES.length + footCount + 1];
+      if (left) clips.stepLeft = prepareClip(object, left, "walk", standingHipsY, scaleOf(left));
+      if (right) clips.stepRight = prepareClip(object, right, "walk", standingHipsY, scaleOf(right));
+    }
+    // Dev-only Step 1.8E: baked grounded left step for A/B/C compare harness.
+    //   stepGroundedRaw      — A: authored lateral hips kept
+    //   stepGrounded         — B: prepareClip (hips XZ pinned)
+    //   stepGroundedCapsule  — C: same as B; Player.tsx drives capsule +0.12 m/cycle
+    // Phase 2B: strafeLeftContinuous — A_fast loop, hips XZ pinned, lower-only under fightIdleUpper.
+    if (process.env.NODE_ENV !== "production") {
+      const grounded = fbx[files.clips.length];
+      if (grounded?.animations[0]) {
+        clips.stepGrounded = prepareClip(object, grounded, "walk", standingHipsY, scaleOf(grounded));
+        // Raw: scale hips fully (including XZ) so authored 12 cm lateral travel remains.
+        const rawSrc = grounded.animations[0];
+        const rawTracks: THREE.KeyframeTrack[] = [];
+        const s = scaleOf(grounded);
+        for (const track of rawSrc.tracks) {
+          const bone = track.name.split(".")[0];
+          if (!object.getObjectByName(bone)) continue;
+          if (track.name.endsWith(".quaternion")) rawTracks.push(track.clone());
+          else if (track.name === "mixamorigHips.position") {
+            const t = track.clone();
+            for (let i = 0; i < t.values.length; i++) t.values[i] *= s;
+            rawTracks.push(t);
+          }
+        }
+        clips.stepGroundedRaw = new THREE.AnimationClip("stepGroundedRaw", rawSrc.duration, rawTracks);
+        // Lower-body only: fight-idle guard stays on the upper body during the Step 1.9 trial.
+        clips.stepGroundedLower = splitClip(clips.stepGrounded, (b) => LOWER_BONE.test(b), "stepGroundedLower");
+        // Authored lateral hips curve (metres) for capsule sync (compare C + combat trial).
+        const hipsPos = rawSrc.tracks.find((tr) => tr.name === "mixamorigHips.position");
+        if (hipsPos) {
+          const times = hipsPos.times;
+          const values = hipsPos.values;
+          const x0 = values[0];
+          const xEnd = values[(times.length - 1) * 3];
+          const span = xEnd - x0 || 1;
+          // Mixamo tracks are centimetres; authored net lateral travel → metres for the capsule.
+          const strideM = Math.abs(span) * (Math.abs(x0) > 5 || Math.abs(span) > 5 ? 0.01 : 1);
+          groundedCurve = {
+            duration: rawSrc.duration,
+            stride: strideM,
+            deltaAt: (t: number) => {
+              const tt = Math.max(times[0], Math.min(times[times.length - 1], t));
+              let i = 1;
+              while (i < times.length && times[i] < tt) i++;
+              const t0 = times[i - 1];
+              const t1 = times[i];
+              const u = t1 > t0 ? (tt - t0) / (t1 - t0) : 0;
+              const x = values[(i - 1) * 3] * (1 - u) + values[i * 3] * u;
+              return ((x - x0) / span) * strideM;
+            },
+          };
+        }
+      }
+      const strafeCont = fbx[files.clips.length + 1];
+      if (strafeCont?.animations[0]) {
+        const prepared = prepareClip(object, strafeCont, "walk", standingHipsY, scaleOf(strafeCont));
+        clips.strafeLeftContinuous = prepared;
+        clips.strafeLeftContinuousLower = splitClip(prepared, (b) => LOWER_BONE.test(b), "strafeLeftContinuousLower");
+      }
+      // C32 left: Kael's Mixamo side step (full body). Its hips keep their sway but not their
+      // travel (keepHipsSway), so the capsule carries the step; trimC32LoopClip starts it at 0.
+      // Lower/legs splits only serve the layered modes (__c32FullBody=false). Sprint plays the
+      // sprint version: even body speed, half the bob and rock, feet where the clip put them.
+      const c32 = fbx[files.clips.length + 2];
+      if (c32?.animations[0]) {
+        const prepared = keepHipsSway(prepareClip(object, c32, "walk", standingHipsY, scaleOf(c32)), c32.animations[0], scaleOf(c32));
+        const { clip: trimmed, timing } = trimC32LoopClip(prepared);
+        clips.combatRunLeftC32 = trimmed;
+        clips.combatRunLeftC32Lower = splitClip(trimmed, (b) => LOWER_BONE.test(b), "combatRunLeftC32Lower");
+        clips.combatRunLeftC32LowerRaw = splitClip(prepared, (b) => LOWER_BONE.test(b), "combatRunLeftC32LowerRaw");
+        clips.combatRunLeftC32Legs = splitClip(trimmed, (b) => LEGS_ONLY_BONE.test(b), "combatRunLeftC32Legs");
+        clips.combatRunLeftC32LegsRaw = splitClip(prepared, (b) => LEGS_ONLY_BONE.test(b), "combatRunLeftC32LegsRaw");
+        clips.combatRunLeftC32Sprint = sprintSideStep(prepareClip(object, c32, "walk", standingHipsY, scaleOf(c32)), c32.animations[0], scaleOf(c32), clone(scene));
+        if (typeof window !== "undefined") {
+          (window as unknown as { __c32ClipTiming?: typeof timing }).__c32ClipTiming = { ...timing, side: "left" };
+        }
+      }
+      // C32 right: the Mixamo side step to the right (same prep/trim as LEFT).
+      const c32R = fbx[files.clips.length + 3];
+      if (c32R?.animations[0]) {
+        const prepared = keepHipsSway(prepareClip(object, c32R, "walk", standingHipsY, scaleOf(c32R)), c32R.animations[0], scaleOf(c32R));
+        const { clip: trimmed, timing } = trimC32LoopClip(prepared);
+        clips.combatRunRightC32 = trimmed;
+        clips.combatRunRightC32Lower = splitClip(trimmed, (b) => LOWER_BONE.test(b), "combatRunRightC32Lower");
+        clips.combatRunRightC32Legs = splitClip(trimmed, (b) => LEGS_ONLY_BONE.test(b), "combatRunRightC32Legs");
+        clips.combatRunRightC32Sprint = sprintSideStep(prepareClip(object, c32R, "walk", standingHipsY, scaleOf(c32R)), c32R.animations[0], scaleOf(c32R), clone(scene));
+        if (typeof window !== "undefined") {
+          (window as unknown as { __c32ClipTimingRight?: typeof timing }).__c32ClipTimingRight = { ...timing, side: "right" };
+        }
+      }
+      // Forward: the Mixamo step, re-timed so it doesn't settle, then lifted to the fight-idle
+      // hip height. The stride shrinks only as far as the raised legs can still reach the floor.
+      const advance = fbx[files.clips.length + 4];
+      if (advance?.animations[0] && clips.fightIdle) {
+        const scale = scaleOf(advance);
+        const saved = advance.animations[0];
+        const walkTimed = retimeEvenTravel(saved, 2, 4, 0.5);
+        // The step settles over its last frames. The sprint copy may speed that settle right up,
+        // so at three times the pace the body keeps an even speed instead of hitching every step.
+        const sprintTimed = retimeEvenTravel(saved, 2, 16, 0.5);
+        advance.animations[0] = walkTimed.clip;
+        const prepared = keepHipsSway(prepareClip(object, advance, "walk", standingHipsY, scale), walkTimed.clip, scale);
+        advance.animations[0] = saved;
+        const raised = raiseStepHips(prepared.clone(), clips.fightIdle, clone(scene), 0.45);
+        noteForwardStride(raised.stride);
+        clips.combatAdvance = raised.clip;
+        const sprintPoses = retimeClip(raised.clip.clone(), walkTimed.to, sprintTimed.to);
+        clips.combatAdvanceSprint = calmStepHips(sprintPoses, clone(scene), 0.3, 0.35, 0.25);
+        noteForwardSwitch(clips.combatAdvanceSprint, walkTimed.to, sprintTimed.to);
+      }
+    }
 
     // Combat strikes. Retargeting reads the rest pose, so do it before the
     // probe below poses the model.
@@ -216,6 +406,20 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     clips.brakeUpper = splitClip(clips.brake, (b) => !LOWER_BONE.test(b), "brakeUpper");
     clips.runLower = splitClip(clips.run, (b) => LOWER_BONE.test(b), "runLower");
     clips.walkLower = splitClip(clips.walk, (b) => LOWER_BONE.test(b), "walkLower");
+    // Kael's side steps: the fighting stance on the upper body, these tracks on the legs.
+    if (clips.stepLeft) {
+      clips.fightIdleUpper = splitClip(clips.fightIdle, (b) => !LOWER_BONE.test(b), "fightIdleUpper");
+      clips.stepLeftLower = splitClip(clips.stepLeft, (b) => LOWER_BONE.test(b), "stepLeftLower");
+      clips.stepRightLower = splitClip(clips.stepRight, (b) => LOWER_BONE.test(b), "stepRightLower");
+    }
+    // Step 1.9 / 2B: guard upper when layered lower clips exist without legacy sideSteps.
+    if ((clips.stepGroundedLower || clips.strafeLeftContinuousLower || clips.combatRunLeftC32Lower || clips.combatRunRightC32Lower) && !clips.fightIdleUpper && clips.fightIdle) {
+      clips.fightIdleUpper = splitClip(clips.fightIdle, (b) => !LOWER_BONE.test(b), "fightIdleUpper");
+    }
+    // C32 path: guard includes hips; legs-only lower avoids side-run pelvis under idle spine.
+    if (clips.fightIdle && (clips.combatRunLeftC32Legs || clips.combatRunRightC32Legs)) {
+      clips.fightIdleGuard = splitClip(clips.fightIdle, (b) => !LEGS_ONLY_BONE.test(b), "fightIdleGuard");
+    }
 
     // Rest rotations of the arm bones (before anything poses the model).
     const armRest = new Map<string, THREE.Quaternion>();
@@ -239,8 +443,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
-    return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx]);
+    return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips, groundedCurve };
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx, files.clips.length, kit.sideSteps]);
+
+  /** Authored hips-X delta (metres) from the raw grounded clip — drives capsule sync for mode C. */
+  const groundedHipsCurve = useRef<null | { duration: number; stride: number; deltaAt: (t: number) => number }>(null);
+  useEffect(() => {
+    groundedHipsCurve.current = groundedCurve;
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as {
+        __groundedSidestepCurve?: typeof groundedCurve;
+      }).__groundedSidestepCurve = groundedCurve;
+    }
+  }, [groundedCurve]);
 
   // Bones that carry fire, looked up once.
   /**
@@ -363,6 +578,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const extra = useRef<THREE.AnimationAction | null>(null); // the lower-body layer of an air strike
   /** The dive whose landing has been played (its action seq), so the jump to the impact happens once. */
   const diveLanded = useRef(-1);
+  /** The strike whose element has already been released, so the form leaves the limb once. */
+  const formShot = useRef(-1);
+  /** Dev compare harness: last __sidestepCompare mode, and a seq bump when stepGrounded is (re)entered. */
+  const compareMode = useRef("");
+  const groundedSeq = useRef(13);
+  /** Previous post-mixer limb position (for swept-sphere contact checks). */
+  const limbPrev = useRef<{ bone: string; x: number; y: number; z: number; seq: number } | null>(null);
 
   const moveIds = useMemo(() => new Set(moves.map((m) => m.id)), [moves]);
   /** Inertial blending: each change of animation melts out of the pose on screen (animation/inertia.ts). */
@@ -373,7 +595,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const a: Partial<Record<ActionKey, THREE.AnimationAction>> = {};
     for (const name of Object.keys(clips) as ActionKey[]) a[name] = m.clipAction(clips[name]);
     for (const name of Object.keys(clips) as ActionKey[]) {
-      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory"].includes(name) || moveIds.has(name) || name.endsWith(":upper") || name.startsWith("emote:")) {
+      if (["jump", "land", "roll", "hit", "parry", "koBack", "koDying", "knockedDown", "gettingUp", "stunned", "airFlip", "brakeUpper", "victory", "stepGrounded", "stepGroundedRaw", "stepGroundedLower"].includes(name) || moveIds.has(name) || name.endsWith(":upper") || name.startsWith("emote:")) {
         a[name]!.setLoop(THREE.LoopOnce, 1);
         a[name]!.clampWhenFinished = true;
       }
@@ -405,6 +627,16 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     next.time = startAt;
     current.current = name;
     currentSeq.current = seq;
+  }
+
+  /** Kael's Mixamo side step (dev), its sprint version while sprinting, picked up mid-step when sprint changes. */
+  function playSideStep(normal: ActionKey, sprint: ActionKey, sprinting: boolean, rate: number) {
+    const sprintClip = clips[sprint];
+    const next = sprinting && sprintClip ? sprint : normal;
+    const other = next === sprint ? normal : sprint;
+    const from = current.current === other ? actions.current[other] : null;
+    const startAt = from && sprintClip ? c32SprintSwitchTime(sprintClip, from.time, next === sprint) : 0;
+    play(next, rate, startAt, 0.1, 5);
   }
 
   /**
@@ -537,9 +769,14 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       const windupTs = cutTimeScale(ability);
       const restSec = Math.max(0.05, (ability.activeMs + ability.recoveryMs + combat.actionExtraMs) / 1000);
       const followTs = Math.min(windupTs * 1.8, Math.max(0.35, (ability.anim.end - ability.anim.peak) / restSec));
-      const ts = sinceStart < ability.windupMs ? windupTs : followTs;
+      // A leap stays on the clip's own timing, so the body and the jump agree.
+      // Every other strike coils, then snaps: the element is gathered, then released.
+      const leaping = ability.kind === "melee" && !!ability.leap;
+      const ts = sinceStart < ability.windupMs
+        ? (leaping ? windupTs : formTimeScale(windupTs, sinceStart, ability.windupMs, kit.feel?.weight ?? 1))
+        : followTs;
       clipTail.current = combat.actionStartedAt + ability.windupMs + ((ability.anim.end - ability.anim.peak) / followTs) * 1000;
-      const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= 3 || (ability.stepSide ?? 0) >= 3);
+      const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= LAYERED_STEP || (ability.stepSide ?? 0) >= LAYERED_STEP);
       // (a move with its own leap plays whole: its legs are part of it, like the fold of a jump smash)
       // (a dive slam built as a full-body jump attack, hips clamped, plays whole; any other hand strike in the air is layered)
       // (and a move drawn whole-body in the air, hips held by the physics, like a flip, plays whole)
@@ -600,13 +837,160 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       // The move is over but its clip is not (a cartwheel, a spinning kick):
       // let it finish rather than snapping back to the stance mid-motion.
       // Moving or attacking again cuts it short, so combos stay quick.
-    } else if (s.footwork && kit.footwork) {
+    } else if (
+      process.env.NODE_ENV !== "production"
+      && s.sidestepTrial
+      && actions.current.fightIdleUpper
+      && actions.current.stepGroundedLower
+    ) {
+      // Step 1.9: one-shot grounded left step under the fight-idle guard (natural speed).
+      const trial = s.sidestepTrial;
+      const lower = actions.current.stepGroundedLower;
+      lower.setLoop(THREE.LoopOnce, 1);
+      lower.clampWhenFinished = true;
+      playLayered("fightIdleUpper", 1, trial.seq, "stepGroundedLower", 1);
+    } else if (process.env.NODE_ENV !== "production" && (window as unknown as { __sidestepCompare?: string }).__sidestepCompare) {
+      // Dev-only A/B/C harness for the grounded bake (Step 1.8E).
+      const mode = (window as unknown as { __sidestepCompare: string }).__sidestepCompare;
+      const groundedModes = new Set(["stepGrounded", "stepGroundedRaw", "stepGroundedCapsule"]);
+      if (groundedModes.has(mode) && compareMode.current !== mode) groundedSeq.current += 1;
+      compareMode.current = mode;
+      if (mode === "idle") play("fightIdle");
+      else if (mode === "stepFull" && actions.current.stepLeft) play("stepLeft", SIDE_STEP_TIMESCALE, 0, 0.15, 11);
+      else if (mode === "layered" && actions.current.fightIdleUpper && actions.current.stepLeftLower) {
+        playLayered("fightIdleUpper", 1, 12, "stepLeftLower", SIDE_STEP_TIMESCALE);
+      } else if (mode === "stepGroundedRaw" && actions.current.stepGroundedRaw) {
+        const a = actions.current.stepGroundedRaw;
+        a.setLoop(THREE.LoopOnce, 1);
+        a.clampWhenFinished = true;
+        play("stepGroundedRaw", 1, 0, 0.12, groundedSeq.current);
+      } else if ((mode === "stepGrounded" || mode === "stepGroundedCapsule") && actions.current.stepGrounded) {
+        const a = actions.current.stepGrounded;
+        if (mode === "stepGroundedCapsule") {
+          a.setLoop(THREE.LoopRepeat, 3);
+          a.clampWhenFinished = true;
+        } else {
+          a.setLoop(THREE.LoopOnce, 1);
+          a.clampWhenFinished = true;
+        }
+        play("stepGrounded", 1, 0, 0.12, groundedSeq.current);
+      } else play("fightIdle");
+      // Keep capsule sync clock fresh every frame for mode C (authored hips curve, not linear).
+      if (mode === "stepGroundedCapsule" && groundedHipsCurve.current) {
+        const curve = groundedHipsCurve.current;
+        (window as unknown as {
+          __sidestepCapsule?: {
+            duration: number;
+            cycles: number;
+            stride: number;
+            deltaAt: (t: number) => number;
+          };
+        }).__sidestepCapsule = {
+          duration: curve.duration,
+          cycles: 3,
+          stride: curve.stride,
+          deltaAt: curve.deltaAt,
+        };
+      }
+    } else if (s.mode === "footwork" && s.footwork && kit.footwork) {
       // Footwork in the style's own steps (the ginga), timed to the pace she moves at.
+      const side = s.footwork === "sideLeft" || s.footwork === "sideRight";
       const name = s.footwork === "forward" ? "footForward" : s.footwork === "back" ? "footBack" : "footSide";
-      play(name, s.footwork === "side" ? 1.3 : Math.max(0.8, kit.footwork.speed / 1.1), 0, 0.25);
+      const feelFade = process.env.NODE_ENV !== "production" ? moveFeelBlendSeconds() : null;
+      play(name, side ? 1.3 : Math.max(0.8, kit.footwork.speed / 1.1), 0, feelFade ?? 0.25);
+    } else if (
+      KAEL_SIDESTEPS_LIVE
+      && s.mode === "footwork"
+      && (s.footwork === "sideLeft" || s.footwork === "sideRight")
+      && kit.sideSteps
+      && actions.current.fightIdleUpper
+      && actions.current.stepLeftLower
+      && actions.current.stepRightLower
+    ) {
+      // Kael's own left and right steps under the fighting stance. Forward and back stay on the walk.
+      const lower = s.footwork === "sideLeft" ? "stepLeftLower" : "stepRightLower";
+      playLayered("fightIdleUpper", 1, 3, lower, SIDE_STEP_TIMESCALE);
+    } else if (
+      process.env.NODE_ENV !== "production"
+      && c32CompareUsesCombatRunLeft()
+      && s.mode === "footwork"
+      && s.footwork === "sideLeft"
+      && actions.current.combatRunLeftC32
+    ) {
+      // C32 left (dev): the Mixamo step's own guard matches its legs, so it plays full body.
+      // Layered modes only with __c32FullBody=false:
+      //   __c32HipsFromIdle=true — legs-only under fightIdleGuard
+      //   otherwise — hips+legs under fightIdleUpper
+      const fullBody = (window as unknown as { __c32FullBody?: boolean }).__c32FullBody !== false;
+      const hipsFromIdle = (window as unknown as { __c32HipsFromIdle?: boolean }).__c32HipsFromIdle === true;
+      const rate = c32SidestepTimescale("left", s.speed);
+      if (fullBody) {
+        playSideStep("combatRunLeftC32", "combatRunLeftC32Sprint", s.sprinting, rate);
+      } else if (hipsFromIdle && actions.current.fightIdleGuard && actions.current.combatRunLeftC32Legs) {
+        const legs = c32DurationFixEnabled() || !actions.current.combatRunLeftC32LegsRaw
+          ? "combatRunLeftC32Legs"
+          : "combatRunLeftC32LegsRaw";
+        playLayered("fightIdleGuard", 1, 5, legs, rate);
+      } else if (actions.current.fightIdleUpper && actions.current.combatRunLeftC32Lower) {
+        const lower = c32DurationFixEnabled() || !actions.current.combatRunLeftC32LowerRaw
+          ? "combatRunLeftC32Lower"
+          : "combatRunLeftC32LowerRaw";
+        playLayered("fightIdleUpper", 1, 5, lower, rate);
+      }
+    } else if (
+      process.env.NODE_ENV !== "production"
+      && c32CompareUsesCombatRunRight()
+      && s.mode === "footwork"
+      && s.footwork === "sideRight"
+      && (actions.current.combatRunRightC32 || actions.current.combatRunRightC32Lower)
+    ) {
+      const fullBody = (window as unknown as { __c32FullBody?: boolean }).__c32FullBody !== false;
+      const hipsFromIdle = (window as unknown as { __c32HipsFromIdle?: boolean }).__c32HipsFromIdle === true;
+      const rate = c32SidestepTimescale("right", s.speed);
+      if (fullBody && actions.current.combatRunRightC32) {
+        playSideStep("combatRunRightC32", "combatRunRightC32Sprint", s.sprinting, rate);
+      } else if (hipsFromIdle && actions.current.fightIdleGuard && actions.current.combatRunRightC32Legs) {
+        playLayered("fightIdleGuard", 1, 5, "combatRunRightC32Legs", rate);
+      } else if (actions.current.fightIdleUpper && actions.current.combatRunRightC32Lower) {
+        playLayered("fightIdleUpper", 1, 5, "combatRunRightC32Lower", rate);
+      }
+    } else if (
+      process.env.NODE_ENV !== "production"
+      && strafeCompareUsesContinuousLeft()
+      && s.mode === "footwork"
+      && s.footwork === "sideLeft"
+      && actions.current.fightIdleUpper
+      && actions.current.strafeLeftContinuousLower
+    ) {
+      // Phase 2B A/B: continuous A_fast left strafe under fight-idle guard (KAEL_SIDESTEPS_LIVE stays off).
+      playLayered("fightIdleUpper", 1, 4, "strafeLeftContinuousLower", strafeCompareLeftTimescale());
+    } else if (
+      process.env.NODE_ENV !== "production"
+      && c32CompareUsesCombatRunLeft()
+      && s.mode === "footwork"
+      && (s.footwork === "forward" || s.footwork === "back")
+      && actions.current.combatAdvance
+    ) {
+      // Dev B: the Mixamo forward step, full body. Sprint plays the calmer copy, picked up mid-step.
+      const back = s.footwork === "back";
+      const sprintClip = actions.current.combatAdvanceSprint;
+      const sprinting = s.sprinting && !!sprintClip;
+      const next = sprinting ? "combatAdvanceSprint" : "combatAdvance";
+      const other = sprinting ? "combatAdvance" : "combatAdvanceSprint";
+      const from = current.current === other ? actions.current[other] : null;
+      const dur = actions.current[next]!.getClip().duration;
+      const startAt = from && sprintClip ? c32ForwardSwitchTime(sprintClip.getClip(), from.time, sprinting) : back ? dur : 0;
+      play(next, back ? -c32ForwardTimescale(s.speed) : c32ForwardTimescale(s.speed), startAt, 0.1, back ? 7 : 8);
+    } else if (s.mode === "footwork" && s.footwork) {
+      // No step clips for this way: the shared walk, reversed when she gives ground.
+      // Standing keeps the stance. A fighter without sideSteps still strafes on the walk.
+      // Step 1.11: A/B use a shorter fade (~0.10 s); Control/off keep 0.25 s.
+      const back = s.footwork === "back";
+      const walk = actions.current.walk;
+      const feelFade = process.env.NODE_ENV !== "production" ? moveFeelBlendSeconds() : null;
+      play("walk", back ? -WALK_FOOTWORK_SCALE : WALK_FOOTWORK_SCALE, back ? walk?.getClip().duration ?? 0 : 0, feelFade ?? 0.25, back ? 1 : 2);
     } else if (!s.moving || s.speed < 0.5) {
-      // Standing: the fighting stance while a fight is on, the calm idle otherwise.
-      play("fightIdle"); // always ready: the fighting stance, never the calm idle
+      play("fightIdle");
     } else {
       play("run", s.sprinting ? SPRINT_TIMESCALE : RUN_TIMESCALE);
     }
@@ -615,6 +999,29 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // Hit pause: the pose holds (both fighters, for a moment, when a blow lands).
     const step = tNow < combat.hitstopUntil ? 0 : delta;
     m.update(step);
+    // Publish striking-limb world pose after the mixer update (shared contact / Step 2B).
+    // Bone name comes from ability.limb — never hardcoded to a character's skeleton.
+    if (ability?.limb && combat.actionId === ability.id) {
+      const bone = bones.get(ability.limb.bone);
+      if (bone) {
+        bone.getWorldPosition(_world);
+        const prev = limbPrev.current;
+        const same = prev && prev.bone === ability.limb.bone && prev.seq === combat.actionSeq;
+        publishLimbPose(fighterId, {
+          abilityId: ability.id,
+          actionSeq: combat.actionSeq,
+          bone: ability.limb.bone,
+          x: _world.x,
+          y: _world.y,
+          z: _world.z,
+          prevX: same ? prev!.x : _world.x,
+          prevY: same ? prev!.y : _world.y,
+          prevZ: same ? prev!.z : _world.z,
+          sampledAt: tNow,
+        });
+        limbPrev.current = { bone: ability.limb.bone, x: _world.x, y: _world.y, z: _world.z, seq: combat.actionSeq };
+      }
+    }
     // The change of animation melts in (paused with the hit pause, like the clip).
     if (inertia.current) applyInertia(inertia.current, step);
     // Hit flash: whoever is hit flashes white for an instant.
@@ -634,9 +1041,68 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       (window as unknown as { __model?: THREE.Object3D }).__model = object;
       // Development only: which clip is playing and how far through it, for test scripts.
       const a = current.current ? actions.current[current.current] : undefined;
+      const lower = extra.current;
+      const lowerName = lower ? Object.entries(actions.current).find(([, act]) => act === lower)?.[0] ?? null : null;
       (window as unknown as { __anim?: unknown }).__anim = a
-        ? { name: current.current, t: +a.time.toFixed(3), dur: +a.getClip().duration.toFixed(3), ts: +a.timeScale.toFixed(2), action: combat.actionId, phase: combat.phase }
+        ? {
+          name: current.current,
+          lower: lowerName,
+          t: +a.time.toFixed(3),
+          dur: +a.getClip().duration.toFixed(3),
+          ts: +a.timeScale.toFixed(2),
+          lowerT: lower ? +lower.time.toFixed(3) : null,
+          lowerDur: lower ? +lower.getClip().duration.toFixed(3) : null,
+          lowerTs: lower ? +lower.timeScale.toFixed(2) : null,
+          action: combat.actionId,
+          phase: combat.phase,
+        }
         : null;
+      // Foot slide while Kael sidesteps: how far each foot skates on the ground
+      // while it is the planted one (the lower of the two), against capsule travel.
+      const win = window as unknown as {
+        __slide?: {
+          way: string;
+          left: number;
+          right: number;
+          capsule: number;
+          samples: number;
+        };
+        __slideReset?: (way: string) => void;
+      };
+      if (!win.__slideReset) {
+        win.__slideReset = (way: string) => {
+          win.__slide = { way, left: 0, right: 0, capsule: 0, samples: 0 };
+          (object as unknown as { __slidePrev?: Record<string, THREE.Vector3> }).__slidePrev = undefined;
+        };
+      }
+      const side = s.mode === "footwork" && (s.footwork === "sideLeft" || s.footwork === "sideRight") ? s.footwork : null;
+      const slideLower = lowerName?.startsWith("step")
+        || lowerName === "combatRunLeftC32Lower"
+        || lowerName === "combatRunLeftC32LowerRaw"
+        || lowerName === "combatRunRightC32Lower";
+      if (side && slideLower) {
+        if (!win.__slide || win.__slide.way !== side) win.__slideReset(side);
+        const left = object.getObjectByName("mixamorigLeftFoot");
+        const right = object.getObjectByName("mixamorigRightFoot");
+        const hips = object.getObjectByName("mixamorigHips");
+        if (left && right && hips && step > 0) {
+          const prev = (object as unknown as { __slidePrev?: Record<string, THREE.Vector3> });
+          const nowL = left.getWorldPosition(new THREE.Vector3());
+          const nowR = right.getWorldPosition(new THREE.Vector3());
+          const nowH = hips.getWorldPosition(new THREE.Vector3());
+          if (prev.__slidePrev) {
+            const dL = nowL.clone().setY(0).distanceTo(prev.__slidePrev.L.clone().setY(0));
+            const dR = nowR.clone().setY(0).distanceTo(prev.__slidePrev.R.clone().setY(0));
+            const dH = nowH.clone().setY(0).distanceTo(prev.__slidePrev.H.clone().setY(0));
+            // The lower foot is the plant. Its ground travel is the slide.
+            if (nowL.y <= nowR.y) win.__slide!.left += dL;
+            else win.__slide!.right += dR;
+            win.__slide!.capsule += dH;
+            win.__slide!.samples += 1;
+          }
+          prev.__slidePrev = { L: nowL, R: nowR, H: nowH };
+        }
+      }
     }
 
     // Wrapped fists: sized to the body each frame (a fist about 7% of the height long, set along the hand).
@@ -847,20 +1313,23 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
 
-    // Fire trails off the striking limb: from just before the strike lands
-    // until a moment after, so each move draws a flame arc in the air.
-    if (ability?.limb) {
+    // The element lives on the striking limb: coiled there through the gather,
+    // then thrown off along the aim when the strike releases. A move with its
+    // own effect (a tornado, a wave) draws that instead of a second form.
+    if (ability?.limb && ability.kind !== "dash") {
       const elapsed = performance.now() - combat.actionStartedAt;
-      const from = ability.windupMs * 0.45;
+      const gatherUntil = ability.windupMs * formPlayback(kit.feel?.weight ?? 1).gatherTime;
       const to = ability.windupMs + ability.activeMs + 160;
       const limb = ability.limb;
-      if (elapsed >= from && elapsed <= to) {
-        // Both hands trace the circle in fire for a two-handed move.
+      if (elapsed >= ability.windupMs * 0.08 && elapsed <= to) {
+        const gathering = elapsed < gatherUntil;
         for (const name of limb.also ? [limb.bone, limb.also] : [limb.bone]) {
           const bone = bones.get(name);
           if (!bone) continue;
           bone.getWorldPosition(_world);
-          if (waterLook) {
+          if (gathering) {
+            if (Math.random() < 0.65) coilOnLimb(performance.now(), _world.x, _world.y, _world.z, combat.aimDirX, combat.aimDirY, combat.aimDirZ, limb.size);
+          } else if (waterLook) {
             // Water: the held stream does the lashing (WaterEffects); the limb only sheds spray.
             emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.7);
           } else {
@@ -868,6 +1337,44 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
             emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.8);
           }
         }
+      }
+      if (!ability.fx && formShot.current !== combat.actionSeq && elapsed >= ability.windupMs && elapsed < ability.windupMs + 48) {
+        formShot.current = combat.actionSeq;
+        releaseForm(performance.now(), combat.muzzleX, combat.muzzleY, combat.muzzleZ, combat.aimDirX, combat.aimDirY, combat.aimDirZ);
+      }
+    }
+
+    // Step 2A (dev): sample left-hand jab vs body-centred hit sphere vs hurtbox.
+    // Step 2A probe: Kael jab measurements only. Bone comes from ability.limb config.
+    if (process.env.NODE_ENV !== "production" && fighter.human && ability?.id === "fire_jab" && ability.kind === "melee" && ability.limb) {
+      const fistBone = bones.get(ability.limb.bone);
+      const hipsBone = bones.get("mixamorigHips");
+      const body = fighter.body.current?.translation();
+      if (fistBone && hipsBone && body) {
+        fistBone.getWorldPosition(_world);
+        const fist = { x: _world.x, y: _world.y, z: _world.z };
+        hipsBone.getWorldPosition(_hand2);
+        const hurtId = humanInput.lockTarget;
+        const hurtT = hurtId ? getTarget(hurtId) : null;
+        const hurt = hurtT?.isAlive()
+          ? { id: hurtT.id, center: hurtT.center(), radius: hurtT.radius }
+          : null;
+        sampleJabContact({
+          abilityId: ability.id,
+          windupMs: ability.windupMs,
+          activeMs: ability.activeMs,
+          range: ability.range,
+          hitRadius: ability.radius,
+          limbBone: ability.limb?.bone ?? null,
+          elapsedMs: performance.now() - combat.actionStartedAt,
+          fist,
+          hips: { x: _hand2.x, y: _hand2.y, z: _hand2.z },
+          body: { x: body.x, y: body.y, z: body.z },
+          aimX: combat.aimDirX,
+          aimZ: combat.aimDirZ,
+          muzzle: { x: combat.muzzleX, y: combat.muzzleY, z: combat.muzzleZ },
+          hurt,
+        });
       }
     }
   });
