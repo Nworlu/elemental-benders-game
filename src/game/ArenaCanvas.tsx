@@ -33,6 +33,7 @@ import { TrainingDummy } from "./world/TrainingDummy";
 import { TUTORIAL_DUMMY, TutorialDirector } from "./tutorial/TutorialDirector";
 import { NetSync } from "./net/NetSync";
 import { AudioDirector } from "./audio/AudioDirector";
+import { JabContactViz } from "./debug/JabContactViz";
 
 /**
  * Render resolution. By default the canvas renders at the screen's pixel ratio up
@@ -67,7 +68,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
   return (
     <Canvas
       id="game-canvas" shadows={quality === "high" ? "soft" : true} dpr={dpr} frameloop={paused ? "demand" : "always"} camera={{ fov: 60, near: 0.1, far: 600 }}
-      gl={{ antialias: quality === "low", powerPreference: "high-performance" }}
+      gl={{ antialias: true, powerPreference: "high-performance" }}
       // (a touch under 1: the bounced light and the bloom add brightness of their own)
       onCreated={({ gl }) => { gl.toneMappingExposure = 0.9; }}
     >
@@ -128,6 +129,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
       </Physics>
       <Effects />
       <DamageNumbers />
+      {process.env.NODE_ENV !== "production" && <JabContactViz />}
       <PostEffects />
     </Canvas>
   );

@@ -66,10 +66,12 @@ export function kitFiles(kit: Kit): { model: string; clips: string[]; moves: str
     // (a style with its own stance, like Aera's ginga, uses it instead of the shared fighting stance,
     // and a style's own body clips, like Aera's kip-up, replace the shared ones)
     n === "fightIdle" && kit.stance ? kit.stance : (kit.clips?.[n as keyof StyleClips]?.file ?? CLIP_FILES[n]);
-  // (a style with footwork, like Aera's ginga, has its three footwork clips after the shared ones)
+  // (a style with footwork, like Aera's ginga, has its three footwork clips after the shared ones;
+  // a character with its own left and right steps, like Kael, has those after that)
   const foot = kit.footwork ? [kit.footwork.forward, kit.footwork.back, kit.footwork.side] : [];
+  const side = kit.sideSteps ? [kit.sideSteps.left, kit.sideSteps.right] : [];
   const moves = [...new Set([...kit.abilities.values()].filter((a) => a.anim).map((a) => a.anim!.file))];
-  return { model: kit.model ?? HERO_MODEL, clips: [...CLIP_NAMES.map(clipFile), ...foot], moves };
+  return { model: kit.model ?? HERO_MODEL, clips: [...CLIP_NAMES.map(clipFile), ...foot, ...side], moves };
 }
 
 /**

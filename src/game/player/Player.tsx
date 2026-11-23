@@ -15,6 +15,32 @@ import { PlayerModel } from "./PlayerModel";
 import { playerBody } from "./playerBody";
 import { playerState } from "./playerState";
 import { addShake } from "../combat/events";
+import { cartwheelReadout } from "./cartwheelCurve";
+import { footworkDirection, footworkEligible, footworkPace, scriptedStep, STANCE_STEP_SPEED, type MoveMode } from "./footwork";
+import {
+  getStrafeCompareMode,
+  strafeComparePace,
+  STRAFE_C_SPEED,
+  type StrafeMetrics,
+} from "../debug/strafeCompare";
+import { c32ForwardPace, c32SidePace } from "../debug/c32Compare";
+import {
+  easeHorizVelocity,
+  getMoveFeelMode,
+  MOVE_FEEL_CONTROL_SPEED,
+  moveFeelLockTurnRate,
+  moveFeelPace,
+  moveFeelResponsive,
+  moveFeelTau,
+  type MoveFeelMetrics,
+} from "../debug/moveFeel";
+import {
+  getRecoveryFeelMode,
+  recoveryFeelIgnoresPostAttackLock,
+  recoveryFeelLatePaceScale,
+  recoveryFeelLateRecovery,
+  type RecoveryFeelMetrics,
+} from "../debug/recoveryFeel";
 import { BOOST, FLIGHT, GRAVITY, JUMP_SPEED, MAX_HEIGHT, PLAYER, ROLL } from "./playerConfig";
 import { knockoutClip } from "../animation/clips";
 import { GUARD } from "../combat/combatState";
@@ -33,6 +59,17 @@ const TURN_RATE = 14; // how quickly the model turns toward its movement
 // or one jet would launch him far above the arena.
 const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
+/**
+ * Locked-on pace under the chosen move feel, for any fighter: the feel's pace
+ * for a standard mover, scaled by the style's own pace (a quick ginga is
+ * quicker still, a heavy stance a little slower). Null under no feel.
+ */
+function feelPaceFor(kit: { footwork?: Parameters<typeof footworkPace>[0]; feel?: { move?: number } }): number | null {
+  const feel = moveFeelPace();
+  if (feel == null) return null;
+  return feel * (footworkPace(kit.footwork, kit.feel?.move ?? 1) / STANCE_STEP_SPEED);
+}
+
 /** How close fighters come: an attack step stops at `reach` (centre to centre, m); closer than `overlap` they ease apart. */
 const SPACING = { reach: 1.1, overlap: 0.85, easeSpeed: 4 };
 
@@ -47,12 +84,44 @@ export function Player({ fighterId }: { fighterId: string }) {
   const { world, rapier } = useRapier();
   const fighter = getFighter(fighterId);
   // Movement memory of this fighter (landings, rolls, the end of a jet).
-  const mem = useRef({ passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false, wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0 });
+  const mem = useRef({
+    passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false,
+    wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false,
+    downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0, sidestepCompare: "",
+    capsuleOrigin: null as null | { x: number; y: number; z: number; yaw: number; startedAt: number },
+    sidestepDesyncFrames: 0, sidestepTrialSeq: 0,
+    // Phase 2B strafe compare metrics (dev).
+    strafeHoldAt: 0, strafeReleasedAt: 0, strafeOrigin: null as null | { x: number; z: number },
+    strafeAccelMs: -1, strafeStopMs: -1, strafeWasSideLeft: false,
+    // Step 1.11 move-feel metrics (dev).
+    feelHoldAt: 0, feelReleasedAt: 0, feelOrigin: null as null | { x: number; z: number },
+    feelAccelCmdMs: -1, feelAccelDispMs: -1, feelStopCmdMs: -1, feelStopDispMs: -1,
+    feelReverseMs: -1, feelReverseAt: 0,
+    feelWasMoving: false, feelLastDirX: 0, feelLastDirZ: 0,
+    feelPathM: 0, feelPrevX: 0, feelPrevZ: 0, feelHasPrev: false,
+    feelCmdPhysGap: 0, feelBlocked: false, feelBlockFrames: 0, feelUnblockedAt: 0, feelPostBurst: 0, feelPostBurstCmd: 0,
+    // Last commanded horizontal vel for A/B ease (avoids Rapier damping starving the curve).
+    feelCmdX: 0, feelCmdZ: 0,
+    // Step 1.12 recovery-footwork metrics (dev).
+    recHadAction: false, recActionEndedAt: 0, recTimeToMoveMs: -1, recLastActionId: null as string | null,
+  });
 
   // Yaw is applied last, so the model can pitch forward in its own frame.
   useEffect(() => {
     if (model.current) model.current.rotation.order = "YXZ";
   }, []);
+
+  // Development only: movement mode, the attack, and how far the capsule is travelling.
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const f = getFighter(fighterId);
+    if (!f?.human) return;
+    const el = document.createElement("pre");
+    el.id = `move-debug-${f.id}`;
+    el.style.cssText = "position:fixed;left:12px;bottom:96px;z-index:40;margin:0;padding:8px 10px;border-radius:6px;background:rgba(0,0,0,.55);color:#fff;font:12px/1.45 ui-monospace,monospace;pointer-events:none;white-space:pre";
+    document.body.appendChild(el);
+    return () => el.remove();
+  }, [fighterId]);
 
   // The fighter is something the other fighter's attacks can hit.
   useEffect(() => {
@@ -253,13 +322,77 @@ export function Player({ fighterId }: { fighterId: string }) {
       }
     }
 
+    let mode: MoveMode = "free";
+    let stepApplied = { forward: 0, side: 0 };
     let vx = _dir.x * speed;
     let vz = _dir.z * speed;
     const nowMs = performance.now();
     const dashing = nowMs < combat.dashUntil;
+    const rolling = nowMs < combat.rollUntil;
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     const locked = nowMs < combat.lockUntil && grounded && !combat.flightOn;
     const dt = Math.min(delta, 0.05);
+    // The chosen recovery feel (A: free to move once a move ends) applies to every fighter.
+    const feelForAll = true;
+    const intoRecoveryMs = ability
+      ? nowMs - combat.actionStartedAt - ability.windupMs - ability.activeMs
+      : -1;
+    const lateRecoveryMove = !!(
+      feelForAll
+      && ability
+      && recoveryFeelLateRecovery(combat.phase, intoRecoveryMs, ability.recoveryMs)
+    );
+    // Step 1.12 A/B: after the attack clip ends, ignore combo lockUntil for locomotion.
+    // Never bypass parry recover, guard, or (separately) hitstun — only the post-attack plant.
+    const parryBusy = nowMs < combat.parryEndsAt;
+    const guardBusy = combat.guardMode === "guard" || combat.guardMode === "element";
+    const ignorePostAttackLock = !!(
+      feelForAll
+      && recoveryFeelIgnoresPostAttackLock()
+      && !ability
+      && !parryBusy
+      && !guardBusy
+    );
+
+    // Dev-only Step 1.9: queue a one-shot grounded left sidestep (T) while locked on in combat.
+    if (process.env.NODE_ENV !== "production" && f.human) {
+      if (input.sidestepTrialQueued) {
+        input.sidestepTrialQueued = false;
+        const curve = (window as unknown as {
+          __groundedSidestepCurve?: { duration: number; stride: number; deltaAt: (t: number) => number };
+        }).__groundedSidestepCurve;
+        const canTrial =
+          grounded
+          && !!input.lockTarget
+          && !ability
+          && !dashing
+          && !rolling
+          && !combat.down
+          && !combat.flightOn
+          && nowMs >= combat.hitUntil
+          && !playerState.sidestepTrial
+          && kit.characterId === "kael"
+          && !!curve
+          && curve.duration > 0;
+        if (canTrial && curve) {
+          const p0 = rb.translation();
+          m.sidestepTrialSeq += 1;
+          m.sidestepDesyncFrames = 0;
+          (window as unknown as { __sidestepDesync?: null }).__sidestepDesync = null;
+          playerState.sidestepTrial = {
+            startedAt: nowMs,
+            duration: curve.duration,
+            seq: m.sidestepTrialSeq,
+            originX: p0.x,
+            originY: p0.y,
+            originZ: p0.z,
+            yaw: model.current?.rotation.y ?? f.spawnYaw,
+          };
+        }
+      }
+    } else if (playerState.sidestepTrial) {
+      playerState.sidestepTrial = null;
+    }
     if (combat.suspend && nowMs < combat.suspend.until) {
       // Caught up in the element (a geyser, a maelstrom): carried up to where it holds them, and held there.
       const h = combat.suspend;
@@ -313,8 +446,9 @@ export function Player({ fighterId }: { fighterId: string }) {
       // Staggering from a hit: no walking.
       vx = 0;
       vz = 0;
-    } else if (locked && !ability) {
+    } else if (locked && !ability && !ignorePostAttackLock) {
       // The combo window after an attack: a direction key chooses the next combo, it does not walk him.
+      // Step 1.12 A/B (Kael): ignorePostAttackLock lets footwork resume once actionId clears.
       vx = 0;
       vz = 0;
     } else if (combat.flightOn && kit.traits.levitate) {
@@ -340,38 +474,130 @@ export function Player({ fighterId }: { fighterId: string }) {
       vx *= FLIGHT.horizontalFactor;
       vz *= FLIGHT.horizontalFactor;
       combat.fuel = Math.max(0, combat.fuel - dt / (kit.traits.flightSeconds ?? FLIGHT.seconds));
-    } else if (ability) {
+    } else if (ability && !lateRecoveryMove) {
       // Attacking. On the ground his feet are planted: movement keys only choose
       // which combo plays, they never walk him (that looked like being dragged).
       // In the air he can still drift while he hangs there.
+      // Step 1.12 B: lateRecoveryMove skips this plant so footwork can run in late recovery.
+      mode = "attack";
       const airborne = !grounded;
       const keep = airborne ? 0.5 : 0;
       vx *= keep;
       vz *= keep;
-      // A scripted step (a lunge, a retreat, a slip) happens only in the wind-up,
-      // when the legs are stepping too (see PlayerModel).
-      if (ability.kind === "melee" && (combat.phase === "windup" || ability.stepAll)) {
-        vx += combat.aimDirX * ability.stepSpeed;
-        vz += combat.aimDirZ * ability.stepSpeed;
-        if (ability.stepSide) {
+      // A kick stays planted through its wind-up, easing in only when the whole
+      // move travels. A clip that already steps covers that distance along the
+      // way he is facing. Anything else steps only when its legs already do.
+      if (ability.kind === "melee") {
+        stepApplied = scriptedStep(ability, combat.phase, grounded, nowMs - combat.actionStartedAt);
+        vx += combat.aimDirX * stepApplied.forward;
+        vz += combat.aimDirZ * stepApplied.forward;
+        if (stepApplied.side) {
           // Slide toward the side he was moving to (the camera's right is (cos, -sin) of the yaw).
-          vx += Math.cos(input.yaw) * ability.stepSide * combat.strafeSign;
-          vz += -Math.sin(input.yaw) * ability.stepSide * combat.strafeSign;
+          vx += Math.cos(input.yaw) * stepApplied.side * combat.strafeSign;
+          vz += -Math.sin(input.yaw) * stepApplied.side * combat.strafeSign;
         }
       }
       // Air strikes: hang in the air for the flurry instead of dropping.
       if ((ability.id.startsWith("air_") || combat.specialActive) && !grounded) vy = Math.max(vy, -1.2);
     }
 
-    // Footwork: locked on to an opponent and not sprinting, a style with footwork
-    // (the ginga) faces them and steps at its own pace instead of running.
-    const footTarget = kit.footwork && input.lockTarget && grounded && !sprint && !ability && !dashing && !locked && !combat.down
-      ? getTarget(input.lockTarget)?.center() : undefined;
-    let footwork: "forward" | "back" | "side" | null = null;
-    if (footTarget && kit.footwork && nowMs >= combat.hitUntil) {
-      vx = _dir.x * kit.footwork.speed;
-      vz = _dir.z * kit.footwork.speed;
-      if (moving) footwork = forward > 0 ? "forward" : forward < 0 ? "back" : "side";
+    // Footwork: locked on, grounded. A style with its own steps (the ginga) plays
+    // those. Every other style walks at a combat pace. Direction stays the
+    // camera-relative keys, applied at once.
+    // Shift while locked stays here. The 10.5 m/s sprint is only for moving
+    // around with the lock off; in a fight it was launching the fall and the flip.
+    // (Kael's Mixamo steps, c32 B: a pure sidestep or a pure advance uses the
+    // faster copy of that step while Shift is held.)
+    const devKael = process.env.NODE_ENV !== "production" && kit.characterId === "kael" && f.human;
+    const devAdvance = devKael && forward !== 0 && strafe === 0 && c32ForwardPace(sprint) !== null;
+    const sprintSidestep = devKael && sprint && forward === 0 && strafe !== 0 && c32SidePace(true) !== null;
+    const sprintAdvance = devAdvance && sprint;
+    const footworkOk = footworkEligible({
+      lockedOn: !!input.lockTarget,
+      grounded,
+      sprint: sprint && !input.lockTarget && !sprintSidestep && !sprintAdvance,
+      attacking: !!ability && !lateRecoveryMove,
+      dashing,
+      // A: ignore lock after action ends. B: also ignore lock during late recovery (actionId still set).
+      comboLocked: locked && !ignorePostAttackLock && !lateRecoveryMove,
+      down: combat.down,
+      inHitstun: nowMs < combat.hitUntil,
+      flying: combat.flightOn,
+      leaping: nowMs < combat.leapUntil,
+      boosting: nowMs < combat.boostUntil,
+      slamming: combat.slamming,
+      suspended: !!(combat.suspend && nowMs < combat.suspend.until),
+      riding: !!combat.waveRide,
+      inVortex: vortex.alive,
+    });
+    const footTarget = footworkOk && input.lockTarget ? getTarget(input.lockTarget)?.center() : undefined;
+    let footwork: ReturnType<typeof footworkDirection> = null;
+    if (footTarget) {
+      mode = "footwork";
+      // Step 1.11 move-feel (Kael-only) takes precedence over Phase 2B strafe pace when set.
+      const kael = kit.characterId === "kael";
+      // (the chosen pace for every fighter, scaled by how quick their style moves)
+      const feelPace = feelPaceFor(kit);
+      const comparePace = process.env.NODE_ENV !== "production" && feelPace == null ? strafeComparePace() : null;
+      const forwardPace = devKael ? c32ForwardPace(sprintAdvance) : null;
+      let pace = forwardPace ?? feelPace ?? comparePace ?? footworkPace(kit.footwork, kit.feel?.move ?? 1);
+      // Kael's Mixamo side steps (c32 B) carry him sideways slower than he advances or retreats.
+      let sidePace = (process.env.NODE_ENV !== "production" && kael && f.human ? c32SidePace(sprintSidestep) : null) ?? pace;
+      if (lateRecoveryMove) {
+        const scale = recoveryFeelLatePaceScale();
+        pace *= scale;
+        sidePace *= scale;
+      }
+      // The part of the step across the camera (its right is (cos, -sin) of the yaw) moves at sidePace.
+      const rx = Math.cos(input.yaw), rz = -Math.sin(input.yaw);
+      const across = _dir.x * rx + _dir.z * rz;
+      const wantX = _dir.x * pace + rx * across * (sidePace - pace);
+      const wantZ = _dir.z * pace + rz * across * (sidePace - pace);
+      if (moveFeelResponsive()) {
+        // Ease from last commanded horiz vel (not post-damping linvel) so the curve reaches target.
+        const eased = easeHorizVelocity(m.feelCmdX, m.feelCmdZ, wantX, wantZ, dt, moveFeelTau(moving));
+        vx = eased.x;
+        vz = eased.z;
+        m.feelCmdX = vx;
+        m.feelCmdZ = vz;
+      } else {
+        vx = wantX;
+        vz = wantZ;
+        m.feelCmdX = vx;
+        m.feelCmdZ = vz;
+      }
+      footwork = footworkDirection(forward, strafe);
+    } else {
+      m.feelCmdX = 0;
+      m.feelCmdZ = 0;
+      // Step 1.12 B: late recovery without lock-on must stay planted (no free-run leak).
+      if (lateRecoveryMove) {
+        mode = "attack";
+        vx = 0;
+        vz = 0;
+      } else if (
+        input.lockTarget
+        && !grounded
+        && !dashing
+        && !combat.flightOn
+        && !combat.down
+        && !ability
+        && nowMs >= combat.boostUntil
+        && nowMs >= combat.leapUntil
+        && nowMs >= combat.knockUntil
+        && !(combat.suspend && nowMs < combat.suspend.until)
+      ) {
+        // A hop while locked must not keep the free sprint. Attacks, jets, leaps
+        // and boosts set their own speed above and are left alone.
+        const cap = (devKael ? c32ForwardPace(!!sprint) : null)
+          ?? feelPaceFor(kit)
+          ?? footworkPace(kit.footwork, kit.feel?.move ?? 1);
+        const h = Math.hypot(vx, vz);
+        if (h > cap && cap > 0) {
+          vx *= cap / h;
+          vz *= cap / h;
+        }
+      }
     }
 
     // Never inside each other: an attack step stops at arm's length from another
@@ -440,7 +666,6 @@ export function Player({ fighterId }: { fighterId: string }) {
       m.deepestFall = 0;
     }
     m.wasGrounded = grounded;
-    const rolling = nowMs < combat.rollUntil;
     if (rolling) {
       // Keep rolling the way he was facing, easing off toward the end.
       const left = (combat.rollUntil - nowMs) / ROLL.durationMs;
@@ -470,14 +695,406 @@ export function Player({ fighterId }: { fighterId: string }) {
         if (vy > 0) vy = 0;
       }
     }
+    // Dev-only: 1.8E compare harness + 1.9 combat trial capsule chase (authored hips curve).
+    // Uses linvel — not setTranslation — so Rapier collisions still block the body.
+    if (process.env.NODE_ENV !== "production" && f.human) {
+      const compare = (window as unknown as { __sidestepCompare?: string }).__sidestepCompare ?? "";
+      const groundedCompare = compare === "stepGrounded" || compare === "stepGroundedRaw" || compare === "stepGroundedCapsule";
+      const trial = playerState.sidestepTrial;
+      const curve = (window as unknown as {
+        __groundedSidestepCurve?: { duration: number; stride: number; deltaAt: (t: number) => number };
+      }).__groundedSidestepCurve;
+
+      if (groundedCompare) {
+        if (m.sidestepCompare !== compare || !m.capsuleOrigin) {
+          const p0 = rb.translation();
+          m.sidestepCompare = compare;
+          m.sidestepDesyncFrames = 0;
+          m.capsuleOrigin = {
+            x: p0.x,
+            y: p0.y,
+            z: p0.z,
+            yaw: model.current?.rotation.y ?? f.spawnYaw,
+            startedAt: performance.now(),
+          };
+        }
+        const o = m.capsuleOrigin!;
+        let along = 0;
+        let cycleIndex = 0;
+        if (compare === "stepGroundedCapsule") {
+          const clock = (window as unknown as {
+            __sidestepCapsule?: { duration: number; cycles: number; stride: number; deltaAt: (t: number) => number };
+          }).__sidestepCapsule;
+          if (clock && clock.duration > 0 && clock.deltaAt) {
+            const elapsed = (performance.now() - o.startedAt) / 1000;
+            cycleIndex = Math.min(clock.cycles - 1, Math.floor(elapsed / clock.duration));
+            const clipTime = Math.min(clock.duration - 1e-4, elapsed - cycleIndex * clock.duration);
+            const finished = elapsed >= clock.cycles * clock.duration;
+            along = finished
+              ? clock.stride * clock.cycles
+              : clock.deltaAt(clipTime) + cycleIndex * clock.stride;
+          }
+        }
+        const yaw = o.yaw;
+        const lx = -Math.cos(yaw);
+        const lz = Math.sin(yaw);
+        const cur = rb.translation();
+        const dx = o.x + lx * along - cur.x;
+        const dz = o.z + lz * along - cur.z;
+        const lag = Math.hypot(dx, dz);
+        if (compare === "stepGroundedCapsule") {
+          const invDt = 1 / Math.max(delta, 1 / 120);
+          vx = dx * invDt;
+          vz = dz * invDt;
+          vy = 0;
+          const maxSp = 2.5;
+          const sp = Math.hypot(vx, vz);
+          if (sp > maxSp) { vx = (vx / sp) * maxSp; vz = (vz / sp) * maxSp; }
+          if (lag > 0.03) m.sidestepDesyncFrames += 1;
+          else m.sidestepDesyncFrames = 0;
+          (window as unknown as {
+            __sidestepDesync?: { lag_m: number; desired_along_m: number; cycle: number; blockedFrames: number; blocked: boolean };
+          }).__sidestepDesync = {
+            lag_m: +lag.toFixed(4),
+            desired_along_m: +along.toFixed(4),
+            cycle: cycleIndex,
+            blockedFrames: m.sidestepDesyncFrames,
+            blocked: m.sidestepDesyncFrames > 6,
+          };
+        } else {
+          vx = 0; vz = 0; vy = 0;
+        }
+      } else if (trial && curve) {
+        // Step 1.9: one cycle, authored curve, accumulate finished offset (no origin snap).
+        const elapsed = (nowMs - trial.startedAt) / 1000;
+        const clipTime = Math.min(curve.duration - 1e-4, Math.max(0, elapsed));
+        const along = elapsed >= curve.duration ? curve.stride : curve.deltaAt(clipTime);
+        const yaw = trial.yaw;
+        const lx = -Math.cos(yaw);
+        const lz = Math.sin(yaw);
+        const cur = rb.translation();
+        const dx = trial.originX + lx * along - cur.x;
+        const dz = trial.originZ + lz * along - cur.z;
+        const lag = Math.hypot(dx, dz);
+        const invDt = 1 / Math.max(delta, 1 / 120);
+        vx = dx * invDt;
+        vz = dz * invDt;
+        vy = 0;
+        const maxSp = 2.5;
+        const sp = Math.hypot(vx, vz);
+        if (sp > maxSp) { vx = (vx / sp) * maxSp; vz = (vz / sp) * maxSp; }
+        if (lag > 0.03) m.sidestepDesyncFrames += 1;
+        else m.sidestepDesyncFrames = 0;
+        (window as unknown as {
+          __sidestepDesync?: { lag_m: number; desired_along_m: number; cycle: number; blockedFrames: number; blocked: boolean };
+        }).__sidestepDesync = {
+          lag_m: +lag.toFixed(4),
+          desired_along_m: +along.toFixed(4),
+          cycle: 0,
+          blockedFrames: m.sidestepDesyncFrames,
+          blocked: m.sidestepDesyncFrames > 6,
+        };
+        mode = "footwork";
+      } else {
+        m.sidestepCompare = "";
+        m.capsuleOrigin = null;
+        if (!trial) m.sidestepDesyncFrames = 0;
+      }
+
+      // End the trial after this frame's capsule chase (so the final 12 cm lands), or cancel on hit.
+      const liveTrial = playerState.sidestepTrial;
+      if (liveTrial) {
+        const interrupted = nowMs < combat.hitUntil || !!ability || combat.down || dashing || rolling;
+        const finished = nowMs - liveTrial.startedAt >= liveTrial.duration * 1000;
+        if (interrupted || finished) {
+          playerState.sidestepTrial = null;
+          m.sidestepDesyncFrames = 0;
+          if (interrupted) {
+            (window as unknown as { __sidestepDesync?: null }).__sidestepDesync = null;
+          }
+        }
+      }
+    }
+
     rb.setLinvel({ x: vx, y: vy, z: vz }, true);
 
-    playerState.moving = moving && !(locked || ability);
+    playerState.moving = moving && !(
+      (locked && !ignorePostAttackLock)
+      || (!!ability && !lateRecoveryMove)
+    );
     playerState.sprinting = sprint;
     playerState.grounded = grounded;
     playerState.speed = Math.hypot(vel.x, vel.z);
+    playerState.pace = Math.hypot(vx, vz);
     playerState.vy = vy;
+    playerState.mode = mode;
     playerState.footwork = footwork;
+    if (process.env.NODE_ENV !== "production" && f.human) {
+      const anim = (window as unknown as { __anim?: { name?: string } | null }).__anim;
+      const displacement = Math.hypot(vx, vz);
+      const read = {
+        mode,
+        attack: combat.actionId,
+        phase: combat.phase,
+        displacement: +displacement.toFixed(2),
+        step: stepApplied,
+        anim: anim?.name ?? null,
+        lock: input.lockTarget,
+      };
+      (window as unknown as { __move?: typeof read }).__move = read;
+
+      // Step 1.11: move-feel Control/A/B metrics (Kael human, locked footwork).
+      const feelMode = getMoveFeelMode();
+      if (feelMode && kit.characterId === "kael") {
+        const fwdPace = c32ForwardPace(sprintAdvance) ?? moveFeelPace() ?? MOVE_FEEL_CONTROL_SPEED;
+        const across = Math.min(1, Math.abs(_dir.x * Math.cos(input.yaw) - _dir.z * Math.sin(input.yaw)));
+        const target = Math.hypot(fwdPace * Math.sqrt(1 - across * across), (c32SidePace(sprintSidestep) ?? fwdPace) * across);
+        const cmdSpeed = Math.hypot(vx, vz);
+        const physSpeed = Math.hypot(vel.x, vel.z);
+        const p0 = rb.translation();
+        const frameDt = Math.max(delta, 1 / 240);
+        const stepM = m.feelHasPrev ? Math.hypot(p0.x - m.feelPrevX, p0.z - m.feelPrevZ) : 0;
+        const dispSpeed = stepM / frameDt;
+        m.feelPrevX = p0.x;
+        m.feelPrevZ = p0.z;
+        m.feelHasPrev = true;
+
+        const feelMoving = mode === "footwork" && moving;
+        if (feelMoving && !m.feelWasMoving) {
+          m.feelHoldAt = nowMs;
+          m.feelReleasedAt = 0;
+          m.feelOrigin = { x: p0.x, z: p0.z };
+          m.feelPathM = 0;
+          // Ignore teleport/placement jumps: re-baseline prev so stepM starts clean next frame.
+          m.feelPrevX = p0.x;
+          m.feelPrevZ = p0.z;
+          m.feelHasPrev = true;
+          m.feelAccelCmdMs = -1;
+          m.feelAccelDispMs = -1;
+          m.feelStopCmdMs = -1;
+          m.feelStopDispMs = -1;
+          m.feelReverseMs = -1;
+          m.feelReverseAt = 0;
+          m.feelCmdPhysGap = 0;
+          m.feelPostBurst = 0;
+          m.feelPostBurstCmd = 0;
+          m.feelBlocked = false;
+          m.feelBlockFrames = 0;
+          m.feelUnblockedAt = 0;
+        }
+        if (feelMoving && m.feelWasMoving && (m.feelLastDirX !== 0 || m.feelLastDirZ !== 0)) {
+          const dot = _dir.x * m.feelLastDirX + _dir.z * m.feelLastDirZ;
+          if (dot < -0.5 && m.feelReverseAt <= 0) m.feelReverseAt = nowMs;
+        }
+        if (m.feelReverseAt > 0 && m.feelReverseMs < 0) {
+          const toward = vx * _dir.x + vz * _dir.z;
+          if (toward >= target * 0.9) m.feelReverseMs = nowMs - m.feelReverseAt;
+        }
+        if (feelMoving) {
+          // Accumulate path only after the baseline frame (avoids placeNear teleport spike).
+          if (m.feelWasMoving) m.feelPathM += stepM;
+          if (m.feelWasMoving) {
+            if (m.feelAccelCmdMs < 0 && cmdSpeed >= target * 0.9) m.feelAccelCmdMs = nowMs - m.feelHoldAt;
+            if (m.feelAccelDispMs < 0 && dispSpeed >= target * 0.9) m.feelAccelDispMs = nowMs - m.feelHoldAt;
+          }
+          if (moving) { m.feelLastDirX = _dir.x; m.feelLastDirZ = _dir.z; }
+
+          // Blocked: command high but capsule barely moves. Need several frames so
+          // A↔D reverse ticks do not arm the post-block burst detector.
+          const stall = m.feelWasMoving && cmdSpeed > 0.5 && dispSpeed < cmdSpeed * 0.35;
+          if (stall) {
+            m.feelBlockFrames += 1;
+            m.feelCmdPhysGap = Math.max(m.feelCmdPhysGap, Math.abs(cmdSpeed - physSpeed));
+          } else {
+            m.feelBlockFrames = 0;
+          }
+          const blocked = m.feelBlockFrames >= 4;
+          if (blocked && !m.feelBlocked) m.feelBlocked = true;
+          if (!blocked && m.feelBlocked) {
+            m.feelBlocked = false;
+            m.feelUnblockedAt = nowMs;
+          }
+          if (m.feelUnblockedAt > 0 && nowMs - m.feelUnblockedAt < 300) {
+            m.feelPostBurst = Math.max(m.feelPostBurst, dispSpeed);
+            m.feelPostBurstCmd = Math.max(m.feelPostBurstCmd, cmdSpeed);
+          }
+        } else if (m.feelWasMoving) {
+          m.feelReleasedAt = nowMs;
+        }
+        if (m.feelReleasedAt > 0) {
+          if (m.feelStopCmdMs < 0 && cmdSpeed < 0.15) m.feelStopCmdMs = nowMs - m.feelReleasedAt;
+          if (m.feelStopDispMs < 0 && dispSpeed < 0.15) m.feelStopDispMs = nowMs - m.feelReleasedAt;
+        }
+        m.feelWasMoving = feelMoving;
+
+        let linearDamping: number | null = null;
+        try {
+          const damp = (rb as unknown as { linearDamping?: () => number }).linearDamping?.();
+          if (typeof damp === "number") linearDamping = +damp.toFixed(4);
+        } catch { /* optional binding */ }
+
+        let facingDot: number | null = null;
+        if (footTarget && model.current) {
+          const fx = Math.sin(model.current.rotation.y);
+          const fz = Math.cos(model.current.rotation.y);
+          const dx = footTarget.x - p0.x;
+          const dz = footTarget.z - p0.z;
+          const len = Math.hypot(dx, dz) || 1;
+          facingDot = +((fx * dx + fz * dz) / len).toFixed(3);
+        }
+        const animInfo = (window as unknown as { __anim?: { name?: string; lower?: string } | null }).__anim;
+        const feelMetrics: MoveFeelMetrics = {
+          mode: feelMode,
+          footwork: footwork ?? null,
+          commandedSpeed: +cmdSpeed.toFixed(3),
+          physicsSpeed: +physSpeed.toFixed(3),
+          displacementSpeed: +dispSpeed.toFixed(3),
+          capsuleSpeed: +cmdSpeed.toFixed(3),
+          targetSpeed: target,
+          distanceM: m.feelOrigin
+            ? +Math.hypot(p0.x - m.feelOrigin.x, p0.z - m.feelOrigin.z).toFixed(3)
+            : 0,
+          pathLengthM: +m.feelPathM.toFixed(3),
+          holdMs: feelMoving && m.feelHoldAt > 0 ? Math.round(nowMs - m.feelHoldAt) : 0,
+          accelCmdMs: m.feelAccelCmdMs,
+          accelDispMs: m.feelAccelDispMs,
+          accelToTargetMs: m.feelAccelCmdMs,
+          stopCmdMs: m.feelStopCmdMs,
+          stopDispMs: m.feelStopDispMs,
+          stopMs: m.feelStopCmdMs,
+          reverseMs: m.feelReverseMs,
+          cmdPhysicsGap: +m.feelCmdPhysGap.toFixed(3),
+          postBlockBurst: +m.feelPostBurst.toFixed(3),
+          postBlockBurstCmd: +m.feelPostBurstCmd.toFixed(3),
+          linearDamping,
+          anim: animInfo?.lower
+            ? `${animInfo.name ?? "?"} + ${animInfo.lower}`
+            : (animInfo?.name ?? null),
+          facingDot,
+        };
+        (window as unknown as { __moveFeelMetrics?: MoveFeelMetrics }).__moveFeelMetrics = feelMetrics;
+      }
+
+      // Step 1.12: recovery-footwork metrics (Kael).
+      const recMode = getRecoveryFeelMode();
+      if (recMode && kit.characterId === "kael") {
+        if (combat.actionId) {
+          m.recHadAction = true;
+          m.recLastActionId = combat.actionId;
+          m.recTimeToMoveMs = -1;
+          m.recActionEndedAt = 0;
+        } else if (m.recHadAction) {
+          m.recHadAction = false;
+          m.recActionEndedAt = nowMs;
+          m.recTimeToMoveMs = -1;
+        }
+        const cmd = Math.hypot(vx, vz);
+        if (m.recActionEndedAt > 0 && m.recTimeToMoveMs < 0 && cmd > 0.2 && moving) {
+          m.recTimeToMoveMs = nowMs - m.recActionEndedAt;
+        }
+        const animInfo = (window as unknown as { __anim?: { name?: string; lower?: string } | null }).__anim;
+        const recMetrics: RecoveryFeelMetrics = {
+          mode: recMode,
+          actionId: combat.actionId,
+          phase: combat.phase,
+          attackHeld: input.attackHeld,
+          heavyHeld: input.heavyHeld,
+          lockRemainingMs: Math.max(0, Math.round(combat.lockUntil - nowMs)),
+          sinceActionEndMs: m.recActionEndedAt > 0 ? Math.round(nowMs - m.recActionEndedAt) : -1,
+          timeToMoveMs: m.recTimeToMoveMs,
+          commandedSpeed: +cmd.toFixed(3),
+          lateRecovery: lateRecoveryMove,
+          footwork: footwork ?? null,
+          anim: animInfo?.lower
+            ? `${animInfo.name ?? "?"} + ${animInfo.lower}`
+            : (animInfo?.name ?? null),
+        };
+        (window as unknown as { __recoveryFeelMetrics?: RecoveryFeelMetrics }).__recoveryFeelMetrics = recMetrics;
+      }
+
+      // Phase 2B: accumulate hold/release metrics for A/B/C strafe compare.
+      const compareMode = getStrafeCompareMode();
+      if (compareMode) {
+        const sideLeft = footwork === "sideLeft";
+        const target = compareMode === "A" ? 1.2 : compareMode === "B" ? 1.5 : STRAFE_C_SPEED;
+        const horiz = Math.hypot(vx, vz);
+        const p0 = rb.translation();
+        if (sideLeft && !m.strafeWasSideLeft) {
+          m.strafeHoldAt = nowMs;
+          m.strafeReleasedAt = 0;
+          m.strafeOrigin = { x: p0.x, z: p0.z };
+          m.strafeAccelMs = -1;
+          m.strafeStopMs = -1;
+        }
+        if (sideLeft) {
+          if (m.strafeAccelMs < 0 && horiz >= target * 0.9) m.strafeAccelMs = nowMs - m.strafeHoldAt;
+        } else if (m.strafeWasSideLeft) {
+          m.strafeReleasedAt = nowMs;
+        }
+        if (m.strafeReleasedAt > 0 && m.strafeStopMs < 0 && horiz < 0.15) {
+          m.strafeStopMs = nowMs - m.strafeReleasedAt;
+        }
+        m.strafeWasSideLeft = sideLeft;
+        const dist = m.strafeOrigin
+          ? Math.hypot(p0.x - m.strafeOrigin.x, p0.z - m.strafeOrigin.z)
+          : 0;
+        const animInfo = (window as unknown as { __anim?: { name?: string; lower?: string } | null }).__anim;
+        const metrics: StrafeMetrics = {
+          mode: compareMode,
+          footwork: footwork ?? null,
+          capsuleSpeed: +horiz.toFixed(3),
+          targetSpeed: target,
+          distanceM: +dist.toFixed(3),
+          samples: (m.strafeHoldAt > 0 ? 1 : 0),
+          holdMs: sideLeft && m.strafeHoldAt > 0 ? Math.round(nowMs - m.strafeHoldAt) : 0,
+          accelToTargetMs: m.strafeAccelMs,
+          stopMs: m.strafeStopMs,
+          anim: animInfo?.lower
+            ? `${animInfo.name ?? "?"} + ${animInfo.lower}`
+            : (animInfo?.name ?? anim?.name ?? null),
+        };
+        (window as unknown as { __strafeMetrics?: StrafeMetrics }).__strafeMetrics = metrics;
+      }
+
+      const el = document.getElementById(`move-debug-${f.id}`);
+      if (el) {
+        const animInfo = anim as { name?: string; lower?: string | null } | null | undefined;
+        const desync = (window as unknown as {
+          __sidestepDesync?: { lag_m: number; desired_along_m: number; cycle: number; blocked: boolean };
+        }).__sidestepDesync;
+        const compare = (window as unknown as { __sidestepCompare?: string }).__sidestepCompare;
+        const strafeM = (window as unknown as { __strafeMetrics?: StrafeMetrics }).__strafeMetrics;
+        const strafeMode = getStrafeCompareMode();
+        const feelM = (window as unknown as { __moveFeelMetrics?: MoveFeelMetrics }).__moveFeelMetrics;
+        const feelModeHud = getMoveFeelMode();
+        el.textContent = [
+          `mode ${mode}${footwork ? ` ${footwork}` : ""}`,
+          `attack ${combat.actionId ?? "—"} ${combat.actionId ? combat.phase : ""}`.trim(),
+          `capsule ${displacement.toFixed(2)} m/s`,
+          `step ${stepApplied.forward.toFixed(1)} / ${stepApplied.side.toFixed(1)}`,
+          `anim ${animInfo?.name ?? "—"}${animInfo?.lower ? ` + ${animInfo.lower}` : ""}`,
+          `lock ${input.lockTarget ?? "off"}`,
+          feelModeHud
+            ? `feel ${feelModeHud} cmd ${feelM?.commandedSpeed ?? "—"} phys ${feelM?.physicsSpeed ?? "—"} disp ${feelM?.displacementSpeed ?? "—"} path ${feelM?.pathLengthM ?? 0} chord ${feelM?.distanceM ?? 0} accelC ${feelM?.accelCmdMs ?? -1} accelD ${feelM?.accelDispMs ?? -1} stopC ${feelM?.stopCmdMs ?? -1} stopD ${feelM?.stopDispMs ?? -1} rev ${feelM?.reverseMs ?? -1} burst ${feelM?.postBlockBurst ?? 0} damp ${feelM?.linearDamping ?? "—"} face ${feelM?.facingDot ?? "—"}`
+            : null,
+          getRecoveryFeelMode()
+            ? (() => {
+              const r = (window as unknown as { __recoveryFeelMetrics?: RecoveryFeelMetrics }).__recoveryFeelMetrics;
+              return `rec ${getRecoveryFeelMode()} act ${r?.actionId ?? "—"} ${r?.phase ?? ""} lock ${r?.lockRemainingMs ?? 0}ms ttm ${r?.timeToMoveMs ?? -1} late ${r?.lateRecovery ? "Y" : "N"} held ${r?.attackHeld ? "atk" : "—"}`;
+            })()
+            : null,
+          strafeMode
+            ? `strafe ${strafeMode} tgt ${strafeM?.targetSpeed ?? "—"} dist ${strafeM?.distanceM ?? 0} accel ${strafeM?.accelToTargetMs ?? -1}ms stop ${strafeM?.stopMs ?? -1}ms`
+            : null,
+          compare ? `compare ${compare}` : null,
+          playerState.sidestepTrial ? `trial sidestep ${((nowMs - playerState.sidestepTrial.startedAt) / 1000).toFixed(2)}s` : null,
+          desync
+            ? `sidestep along ${desync.desired_along_m.toFixed(3)} m c${desync.cycle}${desync.blocked ? " BLOCKED" : ""} lag ${desync.lag_m.toFixed(3)}`
+            : null,
+          ability ? cartwheelReadout(ability, nowMs - combat.actionStartedAt, kit.feel?.weight ?? 1) : null,
+        ].filter((line) => line != null).join("\n");
+      }
+    }
     playerState.braking = braking;
     playerState.soaring = combat.flightOn && !!kit.traits.levitate && Math.hypot(vx, vz) > 4.5;
     m.wasLevitating = combat.flightOn && !!kit.traits.levitate;
@@ -501,7 +1118,18 @@ export function Player({ fighterId }: { fighterId: string }) {
         const p0 = rb.translation();
         tx = footTarget.x - p0.x;
         tz = footTarget.z - p0.z;
-        rate = 10;
+        const feelTurn = moveFeelLockTurnRate();
+        rate = feelTurn ?? 10;
+      }
+      // Step 1.9 trial: keep facing the locked opponent while the sidestep plays.
+      if (playerState.sidestepTrial && input.lockTarget) {
+        const aim = getTarget(input.lockTarget)?.center();
+        if (aim) {
+          const p0 = rb.translation();
+          tx = aim.x - p0.x;
+          tz = aim.z - p0.z;
+          rate = 12;
+        }
       }
       if (dashing) { tx = combat.dashDirX; tz = combat.dashDirZ; rate = 40; }
       else if (boosting && (combat.boostDirX !== 0 || combat.boostDirZ !== 0)) { tx = combat.boostDirX; tz = combat.boostDirZ; rate = 30; }

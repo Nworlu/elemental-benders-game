@@ -26,6 +26,14 @@ describe("built-in characters and styles", () => {
     }
     expect(kit.traits.flight).toBe(true);
   });
+  it("keeps Kael's experimental side-step files for the comparison harness, without style footwork", () => {
+    const kit = resolveKit(CHARACTERS.kael, STYLES);
+    expect(kit.footwork).toBeUndefined();
+    expect(kit.sideSteps?.left).toBe("/animations/kael/step-left.fbx");
+    expect(kit.sideSteps?.right).toBe("/animations/kael/step-right.fbx");
+    expect(existsSync(path.join(publicDir, kit.sideSteps!.left))).toBe(true);
+    expect(existsSync(path.join(publicDir, kit.sideSteps!.right))).toBe(true);
+  });
   it("attaches an animation and a fire limb to every strike", () => {
     const kit = resolveKit(CHARACTERS.kael, STYLES);
     for (const a of kit.abilities.values()) {
@@ -92,6 +100,11 @@ describe("a JSON character loaded at runtime (public/characters/ren.json)", () =
     const renJab = ren.abilities.get("fire_jab") as MeleeAbility;
     expect(renJab.windupMs).toBeLessThan(kaelJab.windupMs);
     expect(renJab.damage).toBeLessThan(kaelJab.damage);
+    // Step 2D: Kael jab opts into limb contact; Ren keeps the shared body-forward jab.
+    expect(kaelJab.contact?.source).toBe("limb");
+    expect(kaelJab.contact?.limbRadius).toBe(0.32);
+    expect(kaelJab.limb?.bone).toBe("mixamorigLeftHand");
+    expect(renJab.contact?.source).not.toBe("limb");
     // ...one move was patched and his ultimate is tuned differently.
     expect((ren.abilities.get("fire_palm") as MeleeAbility).damage).toBeCloseTo(26 * 0.9, 5);
     expect(ren.slots.ultimate?.chargePerDamage).toBe(1.2);

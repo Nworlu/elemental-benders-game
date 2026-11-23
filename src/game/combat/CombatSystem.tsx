@@ -12,6 +12,7 @@ import { getKit } from "../data/kitStore";
 import { freshCombo, nextStep, performStep } from "../core/combo";
 import { isReady, startCooldown } from "../core/cooldowns";
 import { distance, spheresOverlap, sweepSphereHit } from "../core/hits";
+import { jabContactCompareConfig, logJabContactTrial } from "../debug/jabContactCompare";
 import { input } from "../input/input";
 import { playerBody } from "../player/playerBody";
 import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from "../fighters/fighter";
@@ -27,6 +28,8 @@ const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
 import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
+import { meleeUsesLimbContact, resolveMeleeContactMode } from "./meleeContactMode";
+import { limbSampleIsFresh, readLimbPose, resolveMeleeContact } from "./meleeLimbContact";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets, getTarget } from "./targets";
@@ -113,6 +116,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     parryPressedAt: -1e9,
     lastFurrow: 0,
     fired: false,
+    /** Step 2B: waiting one or more frames for a fresh post-mixer limb sample (Variant B). */
+    pendingLimbFire: false,
     /** Which way the last neutral evade sidestepped (1 right, -1 left). */
     sidestep: 1,
     /** Held bending (X): when it was pressed, whether it is down, and what the bend has made. */
@@ -142,6 +147,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     combat.actionStartedAt = now;
     combat.actionExtraMs = 0;
     combat.chargeMs = 0;
+    s.fired = false;
+    s.pendingLimbFire = false;
     if (a.landFx) { combat.landFxId = a.id; combat.landFxArmedAt = now; }
     // Launched by a pillar of rock bursting up under his feet (at the take-off, after the crouch).
     if (earthLook && a.landFx && a.kind === "melee" && a.leap) {
@@ -156,7 +163,6 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
     combat.phase = "windup";
     combat.cooldowns = startCooldown(combat.cooldowns, a.id, now, a.cooldownMs);
-    s.fired = false;
     s.assist = a.kind === "melee" ? assistTarget(a.range + 2.5) : null;
   }
 
@@ -253,13 +259,59 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const damage = Math.round((a.charge ? a.damage * (1 + (a.charge.damageMul - 1) * share) : a.damage) * (imbued ? 1.2 : 1));
       const freezeMs = a.freezeMs ?? (imbued && a.element === "water" ? 500 : undefined);
       let landed = false;
-      const center = { x: p.x + dir.x * a.range * 0.55, y: p.y + 0.1, z: p.z + dir.z * a.range * 0.55 };
+      // Melee contact: body-forward (default) or limb-based when ability.contact + feature flag say so.
+      // Never both. Missing/stale limb sample ⇒ miss (no body-sphere fallback / ghost hits).
+      const mode = resolveMeleeContactMode(a);
+      const useLimb = mode.variant === "B";
+      const compare = process.env.NODE_ENV !== "production" ? jabContactCompareConfig() : null;
+      const limbPose = useLimb ? readLimbPose(fighterId) : undefined;
+      const limbFresh = useLimb && limbSampleIsFresh(limbPose, a.id, combat.actionSeq, now);
       for (const t of allTargets()) {
         if (!t.isAlive()) continue;
         const tc = t.center();
-        const horizontal = Math.hypot(tc.x - p.x, tc.z - p.z);
-        if (horizontal > a.range + t.radius) continue;
-        if (!spheresOverlap(center, a.radius, tc, t.radius)) continue;
+        const contact = resolveMeleeContact({
+          variant: mode.variant,
+          body: { x: p.x, y: p.y, z: p.z },
+          aimX: dir.x,
+          aimZ: dir.z,
+          range: a.range,
+          bodyHitRadius: a.radius,
+          limbHitRadius: mode.limbRadius,
+          limb: limbFresh ? limbPose! : null,
+          useSweep: mode.useSweep && useLimb,
+          targetCenter: tc,
+          targetRadius: t.radius,
+        });
+        // Dev trial log against the locked target (or the closest in-range target).
+        if (
+          process.env.NODE_ENV !== "production"
+          && compare?.enabled
+          && compare.abilityIds.has(a.id)
+          && (input.lockTarget ? t.id === input.lockTarget : contact.horizontal <= a.range + t.radius)
+        ) {
+          const fistToHurtGap = limbFresh
+            ? +(Math.hypot(limbPose!.x - tc.x, limbPose!.y - tc.y, limbPose!.z - tc.z) - t.radius).toFixed(4)
+            : null;
+          logJabContactTrial({
+            variant: mode.variant,
+            abilityId: a.id,
+            distM: +contact.horizontal.toFixed(4),
+            damageRegistered: contact.hit,
+            method: contact.method,
+            gap: contact.gap,
+            horizontal: contact.horizontal,
+            inRange: contact.inRange,
+            fistToHurtGap,
+            limbInstantHit: contact.limbInstantHit,
+            limbSweepWouldHit: contact.limbSweepWouldHit,
+            limbFresh: !!limbFresh,
+            limbRadius: mode.limbRadius,
+            useSweep: mode.useSweep,
+            atMs: now,
+          });
+        }
+        if (!contact.hit) continue;
+        const center = contact.center;
         const point = { x: (center.x + tc.x) / 2, y: (center.y + tc.y) / 2, z: (center.z + tc.z) / 2 };
         const heavy = damage >= 12;
         hitAny = true;
@@ -1917,7 +1969,25 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         }
       } else {
         combat.phase = e < current.windupMs ? "windup" : e < current.windupMs + current.activeMs ? "active" : "recovery";
-        if (!s.fired && e >= current.windupMs) { s.fired = true; fire(current, now); }
+        if (!s.fired && e >= current.windupMs) {
+          // Limb contact: wait for a fresh post-mixer sample during the active window.
+          if (current.kind === "melee" && meleeUsesLimbContact(current)) {
+            const pose = readLimbPose(fighterId);
+            const ready = limbSampleIsFresh(pose, current.id, combat.actionSeq, now);
+            const activeEnd = current.windupMs + current.activeMs;
+            if (!ready && e < activeEnd) {
+              s.pendingLimbFire = true;
+            } else {
+              // Fire even if still missing — limb resolver misses safely (no ghost body hit).
+              s.pendingLimbFire = false;
+              s.fired = true;
+              fire(current, now);
+            }
+          } else {
+            s.fired = true;
+            fire(current, now);
+          }
+        }
       }
     }
 

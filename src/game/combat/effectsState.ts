@@ -179,6 +179,53 @@ export function emitLimbFlame(now: number, x: number, y: number, z: number, size
   if (Math.random() < 0.25) spawnSpark(now, x, y, z, rand(-1.5, 1.5), rand(0.5, 2), rand(-1.5, 1.5), 0.07, rand(300, 500));
 }
 
+/** The element drawn onto the limb during the coil, before the strike lets it go. */
+export function coilOnLimb(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, size: number): void {
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const ax = dx / len, ay = dy / len, az = dz / len;
+  const pull = airLook ? 1.1 : earthLook ? 0.6 : 1.6;
+  const s = size * (airLook ? 0.42 : earthLook ? 0.5 : 0.7);
+  spawnFlame(
+    now, x, y, z,
+    -ax * pull + rand(-0.8, 0.8), -ay * pull + rand(-0.3, 0.6), -az * pull + rand(-0.8, 0.8),
+    s, airLook ? 180 : 260, airLook || waterLook ? 0 : 0.5,
+  );
+}
+
+/**
+ * The release: a short form of the element shot off the limb along the aim.
+ * Air is a thin slice, water a stream, earth chips of stone, fire a jet.
+ * Big moves (a tornado, a wave) draw themselves; this is the ordinary strike.
+ */
+export function releaseForm(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const ax = dx / len, ay = dy / len, az = dz / len;
+  if (airLook) {
+    for (let i = 0; i < 7; i++) {
+      const spread = (i - 3) * 0.22;
+      const sp = rand(12, 16);
+      spawnFlame(now, x, y, z, ax * sp + az * spread, ay * sp + rand(-0.4, 0.8), az * sp - ax * spread, rand(0.18, 0.32), rand(200, 280), 0);
+    }
+    return;
+  }
+  if (waterLook) {
+    for (let i = 0; i < 6; i++) {
+      const sp = rand(8, 12);
+      spawnFlame(now, x, y, z, ax * sp + rand(-0.6, 0.6), ay * sp + 0.5, az * sp + rand(-0.6, 0.6), rand(0.26, 0.4), rand(300, 420), 0);
+    }
+    return;
+  }
+  if (earthLook) {
+    dust(now, x, y, z, 5, 0.4);
+    for (let i = 0; i < 4; i++) spawnSpark(now, x, y, z, ax * rand(5, 8), rand(1, 3), az * rand(5, 8), 0.09, rand(360, 480));
+    return;
+  }
+  for (let i = 0; i < 5; i++) {
+    const sp = rand(9, 14);
+    spawnFlame(now, x, y, z, ax * sp + rand(-0.5, 0.5), ay * sp + rand(0.2, 1.2), az * sp + rand(-0.5, 0.5), rand(0.4, 0.65), rand(240, 340), 1.5);
+  }
+}
+
 /** Fire thrown outwards by an impact. */
 export function burst(now: number, x: number, y: number, z: number, heavy: boolean): void {
   if (airLook) {
