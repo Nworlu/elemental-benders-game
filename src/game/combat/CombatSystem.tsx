@@ -26,7 +26,7 @@ import type { Technique } from "./effectsState";
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
-import { airLook, boostFx, burst, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
+import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets, getTarget } from "./targets";
@@ -216,6 +216,16 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     const p = rb.translation();
     _pos.set(p.x, p.y, p.z);
     const dir = { x: combat.aimDirX, y: 0, z: combat.aimDirZ };
+
+    // The element leaves the limb toward what is being struck, or else the same point a shot would fly to.
+    // (a move with its own effect, a tornado or a wave, draws that instead)
+    if (a.limb && a.kind !== "dash" && !a.fx && !(a.kind === "melee" && (a.channel || a.launch))) {
+      if (a.kind === "melee" && s.assist?.isAlive()) {
+        const c = s.assist.center();
+        _aim.set(c.x, c.y, c.z);
+      } else aimPoint(_aim, _pos);
+      releaseForm(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, _aim.x - combat.muzzleX, _aim.y - combat.muzzleY, _aim.z - combat.muzzleZ);
+    }
 
     if (a.kind === "melee" && a.channel) {
       releaseBend(a, now, p, dir);

@@ -11,10 +11,11 @@ import type { ClipName } from "../animation/clips";
 import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, pingPong, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
+import { formPlayback, formTimeScale } from "../animation/form";
 import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
-import { dust, emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
+import { coilOnLimb, dust, emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import type { Ability } from "../core/abilities";
 import type { Kit } from "../core/kit";
@@ -537,7 +538,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       const windupTs = cutTimeScale(ability);
       const restSec = Math.max(0.05, (ability.activeMs + ability.recoveryMs + combat.actionExtraMs) / 1000);
       const followTs = Math.min(windupTs * 1.8, Math.max(0.35, (ability.anim.end - ability.anim.peak) / restSec));
-      const ts = sinceStart < ability.windupMs ? windupTs : followTs;
+      // A leap stays on the clip's own timing, so the body and the jump agree.
+      // So does a move that charges: it is held at a point of its clip chosen on that timing.
+      // Every other strike coils, then snaps: the element is gathered, then released.
+      const plainTiming = ability.kind === "melee" && (!!ability.leap || !!ability.charge);
+      const ts = sinceStart < ability.windupMs
+        ? (plainTiming ? windupTs : formTimeScale(windupTs, sinceStart, ability.windupMs, kit.feel?.weight ?? 1))
+        : followTs;
       clipTail.current = combat.actionStartedAt + ability.windupMs + ((ability.anim.end - ability.anim.peak) / followTs) * 1000;
       const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= 3 || (ability.stepSide ?? 0) >= 3);
       // (a move with its own leap plays whole: its legs are part of it, like the fold of a jump smash)
@@ -847,20 +854,23 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
 
-    // Fire trails off the striking limb: from just before the strike lands
-    // until a moment after, so each move draws a flame arc in the air.
-    if (ability?.limb) {
+    // The element lives on the striking limb: coiled there through the gather,
+    // then trailing off it as the strike lands (the burst thrown off along the
+    // aim is made where the strike fires: see CombatSystem's fire).
+    if (ability?.limb && ability.kind !== "dash") {
       const elapsed = performance.now() - combat.actionStartedAt;
-      const from = ability.windupMs * 0.45;
+      const gatherUntil = ability.windupMs * formPlayback(kit.feel?.weight ?? 1).gatherTime;
       const to = ability.windupMs + ability.activeMs + 160;
       const limb = ability.limb;
-      if (elapsed >= from && elapsed <= to) {
-        // Both hands trace the circle in fire for a two-handed move.
+      if (elapsed >= ability.windupMs * 0.08 && elapsed <= to) {
+        const gathering = elapsed < gatherUntil;
         for (const name of limb.also ? [limb.bone, limb.also] : [limb.bone]) {
           const bone = bones.get(name);
           if (!bone) continue;
           bone.getWorldPosition(_world);
-          if (waterLook) {
+          if (gathering) {
+            if (Math.random() < 0.65) coilOnLimb(performance.now(), _world.x, _world.y, _world.z, combat.aimDirX, combat.aimDirY, combat.aimDirZ, limb.size);
+          } else if (waterLook) {
             // Water: the held stream does the lashing (WaterEffects); the limb only sheds spray.
             emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.7);
           } else {
