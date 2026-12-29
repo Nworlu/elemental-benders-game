@@ -8,6 +8,7 @@ import { useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { useDevice } from "@/game/input/device";
+import { setVibration, useVibration } from "@/game/input/rumble";
 import { Controls } from "./Controls";
 import { MoveList } from "./MoveList";
 
@@ -24,6 +25,7 @@ export function PauseOverlay() {
   const quality = useQuality();
   const buffer = useBuffer();
   const pad = useDevice() !== "keys";
+  const vibration = useVibration();
   const volumes = useVolumes();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
@@ -67,6 +69,7 @@ export function PauseOverlay() {
             onClick={() => setBuffer(BUFFER_SETTINGS[(BUFFER_SETTINGS.indexOf(buffer) + 1) % BUFFER_SETTINGS.length])}
             label={`Input buffer: ${BUFFER_LABEL[buffer]}`}
           />
+          {pad && <SmallButton onClick={() => setVibration(!vibration)} label={`Vibration: ${vibration ? "On" : "Off"}`} />}
           {/* The tutorial: move on past a step, or leave it. */}
           {tutorial && <SmallButton onClick={() => { skipStep(); lock(); }} label="Skip this step" />}
           {tutorial && <SmallButton onClick={() => { markTutorialSeen(); matchActions.goTitle(); }} label="End tutorial" />}

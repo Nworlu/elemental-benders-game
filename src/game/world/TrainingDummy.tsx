@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
 import { registerTarget } from "../combat/targets";
+import { rumble } from "../input/rumble";
 
 const MAX_HEALTH = 60;
 const RESPAWN_MS = 3000;
@@ -38,7 +39,8 @@ export function TrainingDummy({ id, position }: Props) {
       center: () => ({ x, y: y + 1.1, z }),
       radius: 0.6,
       isAlive: () => !isDefeated(live.current.health),
-      onHit: (damage, _point, from) => {
+      onHit: (damage, _point, from, info) => {
+        if (info?.heavy ?? damage >= 12) rumble("land");
         const l = live.current;
         l.health = applyDamage(l.health, damage);
         l.wobble = 1; l.flash = 1;

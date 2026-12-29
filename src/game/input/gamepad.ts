@@ -14,6 +14,7 @@ import { BTN, HOLDS, PRESSES, isDown, lookCurve, mainKey, moveKeys, stickPushed 
 import type { Dir } from "./padMap";
 import { menuEnsure, menuMove, menuPress, menuPressMarked, menuScroll } from "./padMenu";
 import { padDevice } from "./prompts";
+import { setRumblePad } from "./rumble";
 
 /** How fast the look stick turns the camera at the edge (radians a second). */
 const TURN = 3.4, TILT = 2.1;
@@ -142,6 +143,7 @@ export function attachGamepad(): () => void {
     const gp = mineBusy ? mine : used ?? mine ?? null;
     if (used && gp) {
       active = gp.index;
+      setRumblePad(active);
       setDevice(padDevice(gp.id));
     }
     return gp;
@@ -183,6 +185,7 @@ export function attachGamepad(): () => void {
   const onGone = (e: GamepadEvent) => {
     if (e.gamepad.index !== active) return;
     active = null;
+    setRumblePad(null);
     release();
     const m = getMatch();
     if (getDevice() !== "keys" && currentMode() === "fight" && !m.online) matchActions.pause();
@@ -200,6 +203,7 @@ export function attachGamepad(): () => void {
   window.addEventListener("mousemove", onMouse);
   return () => {
     cancelAnimationFrame(raf);
+    setRumblePad(null);
     release();
     window.removeEventListener("gamepaddisconnected", onGone);
     window.removeEventListener("keydown", onKeys);

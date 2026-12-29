@@ -23,6 +23,7 @@ import type { HitInfo } from "../combat/targets";
 import { bindKit } from "../data/kitStore";
 import { bindInput, createInput, humanInput } from "../input/input";
 import type { InputState } from "../input/input";
+import { rumble } from "../input/rumble";
 import { bindPlayerState, createPlayerState } from "../player/playerState";
 import type { PlayerStateT } from "../player/playerState";
 import { bindPlayerBody } from "../player/playerBody";
@@ -194,7 +195,10 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   if (now < f.combat.parryUntil && !held) {
     f.combat.parriedAt = now;
     f.combat.parryUntil = 0;
-    if (f.human) noteParry();
+    if (f.human) {
+      noteParry();
+      rumble("parry");
+    }
     f.combat.parryEndsAt = now + 120; // free to counter almost at once
     f.combat.invulnerableUntil = Math.max(f.combat.invulnerableUntil, now + 250);
     gainSpecialFor(f.combat, f.kit, PARRY.METER);
@@ -288,6 +292,11 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   if (by && info.melee) holdForHitstop(by.combat, now, stop, false);
   // The camera answers a big blow the player gives or takes.
   if ((f.human || by?.human) && (heavy || knockedDown)) addPunch(knockedDown ? 1 : 0.55);
+  // ...and so does their controller.
+  if (heavy || knockedDown) {
+    if (f.human) rumble(knockedDown ? "knockdown" : "hurt");
+    else if (by?.human) rumble("land");
+  }
   if (special) {
     if (!held) {
       const p = f.body.current?.translation();
