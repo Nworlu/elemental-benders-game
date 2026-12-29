@@ -43,7 +43,7 @@ export function CharacterSelect() {
     <div className="absolute inset-0 overflow-y-auto bg-[#0b0d12] text-white">
       <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-7 px-6 py-6">
         <header className="flex items-center justify-between">
-          <button type="button" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
+          <button type="button" data-pad="back" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
             ← Back
           </button>
           <h1 className="font-display text-2xl tracking-wide">{versus ? "Choose your fighters" : "Choose a fighter to train"}</h1>
@@ -156,6 +156,7 @@ export function CharacterSelect() {
           </button>
           <button
             type="button"
+            data-pad="default"
             onClick={() => void (versus ? matchActions.startVersus() : matchActions.startTraining())}
             className="border border-[#e3c27a] bg-[#e3c27a] px-10 py-3 font-display text-lg tracking-widest text-[#14110a] transition hover:bg-[#f1d89a]"
           >

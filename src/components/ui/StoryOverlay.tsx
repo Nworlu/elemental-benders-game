@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { matchActions, useMatch } from "@/game/match/matchStore";
+import { useDevice, usePrompts } from "@/game/input/device";
 import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
 import { CAST, chapterById, isChoice } from "@/game/story/chapters";
 import type { Line } from "@/game/story/chapters";
@@ -30,6 +31,8 @@ function speakerOf(who: string, heroId: string, foeId: string): Speaker {
 
 export function StoryOverlay() {
   const { scene, setup, story } = useMatch();
+  const pad = useDevice() !== "keys";
+  const label = usePrompts();
   const beat = scene ? scene.beats[scene.at] : undefined;
   const choice = beat && isChoice(beat) ? beat : null;
   const line: Line | null = beat && !isChoice(beat) ? beat : null;
@@ -106,13 +109,14 @@ export function StoryOverlay() {
         </p>
         <button
           type="button"
+          data-pad="skip"
           onClick={(e) => {
             e.stopPropagation();
             matchActions.sceneSkip();
           }}
           className="text-[11px] tracking-[0.25em] text-white/50 uppercase hover:text-white"
         >
-          Skip scene › <span className="text-white/30">Esc</span>
+          Skip scene › <span className="text-white/30">{label("Esc")}</span>
         </button>
       </div>
 
@@ -136,6 +140,7 @@ export function StoryOverlay() {
                     <button
                       key={i}
                       type="button"
+                      data-pad={i === 0 ? "default" : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         matchActions.sceneNext(i);
@@ -158,7 +163,7 @@ export function StoryOverlay() {
                   {!done && <span className="opacity-0">{text.slice(typed)}</span>}
                 </p>
                 <p className={`mt-2 text-right text-[10px] tracking-[0.3em] text-white/35 uppercase transition-opacity ${done ? "opacity-100" : "opacity-0"}`}>
-                  Click or Space ›
+                  {pad ? label("Space") : "Click or Space"} ›
                 </p>
               </>
             )}

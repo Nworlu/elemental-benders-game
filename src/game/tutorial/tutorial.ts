@@ -14,12 +14,14 @@ export type TutorialStep = {
   title: string;
   /** What to do; keys in [brackets] are drawn as key caps. */
   how: string;
+  /** The same for a controller, where it is more than the names of the keys that change. */
+  howPad?: string;
   /** How many times (hits, blocks...) it takes. */
   goal: number;
 };
 
 export const STEPS: readonly TutorialStep[] = [
-  { id: "move", title: "Move", how: "Walk with [W] [A] [S] [D] and look around with the mouse. Hold [Shift] to run.", goal: 1 },
+  { id: "move", title: "Move", how: "Walk with [W] [A] [S] [D] and look around with the mouse. Hold [Shift] to run.", howPad: "Walk with the [left stick] and look around with the [right stick]. Click the left stick ([Shift]) to run.", goal: 1 },
   { id: "jump", title: "Jump", how: "Jump with [Space]. Tap it again in the air to flip.", goal: 1 },
   { id: "combo", title: "Combo", how: "Walk up to the dummy and press [Left click] again and again: each press is the next hit of a combo.", goal: 4 },
   { id: "heavy", title: "Heavy combo", how: "[Right click] is your heavy combo: slower, harder hits. Land two.", goal: 2 },

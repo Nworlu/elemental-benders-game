@@ -63,7 +63,7 @@ export function OnlineLobby() {
     <div className="absolute inset-0 overflow-y-auto bg-[#0b0d12] text-white">
       <div className="mx-auto flex min-h-full max-w-4xl flex-col gap-7 px-6 py-6">
         <header className="flex items-center justify-between">
-          <button type="button" onClick={back} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
+          <button type="button" data-pad="back" onClick={back} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
             ← Back
           </button>
           <h1 className="font-display text-2xl tracking-wide">Play online</h1>

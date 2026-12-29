@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { loadCharacter } from "./data/kitStore";
 import { allFighters } from "./fighters/fighter";
 import { attachInput } from "./input/input";
+import { attachGamepad } from "./input/gamepad";
 import { getMatch, matchActions, useMatch } from "./match/matchStore";
 import type { MatchState } from "./match/matchStore";
 import type { ArenaId } from "./world/arenas";
@@ -36,6 +37,7 @@ const ArenaCanvas = lazy(loadArenaCode);
 export default function GameCanvas() {
   const match = useMatch();
   useEffect(() => attachInput(), []);
+  useEffect(() => attachGamepad(), []);
   // Sound: the music by screen, the rounds' drums, menu clicks (and the fight's own, see AudioDirector).
   useGameAudio();
   // The player's own fighters, from their account (or this browser for a guest).

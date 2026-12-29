@@ -117,15 +117,15 @@ export function MatchHud() {
             {story ? (
               <div className="mt-2 flex gap-3">
                 {result === "win" ? (
-                  <button type="button" onClick={() => matchActions.goStory()} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+                  <button type="button" data-pad="default" onClick={() => matchActions.goStory()} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
                     Continue the story
                   </button>
                 ) : (
-                  <button type="button" onClick={() => { matchActions.rematch(); matchActions.play(); }} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
+                  <button type="button" data-pad="default" onClick={() => { matchActions.rematch(); matchActions.play(); }} className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-3 font-display tracking-widest text-[#14110a] hover:bg-[#f1d89a]">
                     Try again
                   </button>
                 )}
-                <button type="button" onClick={() => matchActions.goStory()} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">
+                <button type="button" data-pad="back" onClick={() => matchActions.goStory()} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">
                   Back to the story
                 </button>
               </div>
@@ -136,6 +136,7 @@ export function MatchHud() {
               ) : (
               <button
                 type="button"
+                data-pad="default"
                 onClick={() => {
                   matchActions.rematch();
                   matchActions.play();
@@ -145,7 +146,7 @@ export function MatchHud() {
                 Rematch
               </button>
               )}
-              <button type="button" onClick={() => (online ? matchActions.goOnline() : matchActions.goSelect("versus"))} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">
+              <button type="button" data-pad="back" onClick={() => (online ? matchActions.goOnline() : matchActions.goSelect("versus"))} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">
                 Change fighters
               </button>
               <button type="button" onClick={() => matchActions.goTitle()} className="border border-white/25 px-6 py-3 text-xs tracking-[0.25em] uppercase hover:border-white/70">

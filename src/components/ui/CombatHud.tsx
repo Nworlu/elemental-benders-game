@@ -5,6 +5,7 @@ import { remainingMs } from "@/game/core/cooldowns";
 import { humanFighter } from "@/game/fighters/fighter";
 import { MoveList } from "./MoveList";
 import { useMatch } from "@/game/match/matchStore";
+import { usePrompts } from "@/game/input/device";
 import { useKit } from "@/game/data/kitStore";
 
 type Slot = {
@@ -26,6 +27,7 @@ const SHOT_LABEL: Record<string, string> = { fire: "Flame Shots", water: "Ice Sh
 
 export function CombatHud({ showName = true }: { showName?: boolean }) {
   const kit = useKit();
+  const label = usePrompts();
 
   const slots = useMemo<Slot[]>(() => {
     const out: Slot[] = [];
@@ -131,7 +133,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full border border-black/60 bg-black/50">
             <div className="h-full bg-gradient-to-r from-sky-300 to-white" style={{ width: `${fuel * 100}%` }} />
           </div>
-          <div className="mt-0.5 text-center text-[10px] tracking-wide text-sky-100/90">WIND · jump twice and hold Space to fly · keys fly where you look, Space rises · double-tap Space to drop and glide</div>
+          <div className="mt-0.5 text-center text-[10px] tracking-wide text-sky-100/90">{label("WIND · jump twice and hold Space to fly · move to fly where you look, Space rises · double-tap Space to drop and glide")}</div>
         </div>
       )}
       {kit.traits.flight && kit.element !== "air" && (
@@ -139,7 +141,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full border border-black/60 bg-black/50">
             <div className="h-full bg-gradient-to-r from-orange-600 to-amber-300" style={{ width: `${fuel * 100}%` }} />
           </div>
-          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">FLIGHT · double-tap Space to flip, hold it to light the jets · double-tap a direction or Space to boost</div>
+          <div className="mt-0.5 text-center text-[10px] tracking-wide text-amber-200/90">{label("FLIGHT · double-tap Space to flip, hold it to light the jets · double-tap a direction or Space to boost")}</div>
         </div>
       )}
       {(guard < 1 || guarding) && (
@@ -161,13 +163,13 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
       {!locked ? null : showMoves ? (
         <div className="absolute top-20 right-4 max-h-[70vh] w-[min(560px,92vw)] overflow-y-auto rounded-sm border border-white/10 bg-black/70 p-4 text-white backdrop-blur-sm">
           <MoveList kit={kit} />
-          <div className="mt-3 text-[10px] tracking-[0.2em] text-white/40 uppercase">M to close</div>
+          <div className="mt-3 text-[10px] tracking-[0.2em] text-white/40 uppercase">{label("M")} to close</div>
         </div>
       ) : (
         <div className="absolute top-20 right-4 flex flex-col items-end gap-1.5">
           {/* (online the match goes on behind the menu: the other player is still playing) */}
-          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">Esc · {online ? "Menu" : "Pause"}</div>
-          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">M · Move list</div>
+          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">{label("Esc")} · {online ? "Menu" : "Pause"}</div>
+          <div className="rounded-sm bg-black/40 px-2.5 py-1 text-[10px] tracking-[0.2em] text-white/60 uppercase">{label("M")} · Move list</div>
         </div>
       )}
       <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 gap-3">
@@ -179,7 +181,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
               key={s.key}
               className={`relative h-14 w-14 overflow-hidden rounded-lg border bg-black/55 text-center text-white ${ready ? "border-amber-300 shadow-[0_0_10px_rgba(255,170,40,0.8)]" : "border-white/30"}`}
             >
-              <div className="mt-1 text-[10px] font-semibold tracking-wide text-amber-300">{s.key}</div>
+              <div className="mt-1 text-[10px] font-semibold tracking-wide text-amber-300">{label(s.key)}</div>
               <div className="px-0.5 text-[10px] leading-tight">{s.name}</div>
               {empty > 0 && <div className="absolute inset-x-0 bottom-0 bg-black/65" style={{ height: `${empty * 100}%` }} />}
             </div>

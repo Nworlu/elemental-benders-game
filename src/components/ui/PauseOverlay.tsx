@@ -7,6 +7,7 @@ import { setVolumes, useVolumes } from "@/game/audio/audio";
 import { useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { matchActions, useMatch } from "@/game/match/matchStore";
+import { useDevice } from "@/game/input/device";
 import { Controls } from "./Controls";
 import { MoveList } from "./MoveList";
 
@@ -22,6 +23,7 @@ export function PauseOverlay() {
   const { locked, screen, phase, round, banner, online, trying, tutorial } = useMatch();
   const quality = useQuality();
   const buffer = useBuffer();
+  const pad = useDevice() !== "keys";
   const volumes = useVolumes();
   const [tab, setTab] = useState<Tab>("moves");
   if (locked) return null;
@@ -41,9 +43,10 @@ export function PauseOverlay() {
         <button
           type="button"
           onClick={lock}
+          data-pad="default"
           className="border border-[#e3c27a] bg-[#e3c27a] px-12 py-3 font-display text-lg tracking-widest text-[#14110a] hover:bg-[#f1d89a]"
         >
-          {starting ? "Click to fight" : "Resume"}
+          {starting ? pad ? "Fight" : "Click to fight" : "Resume"}
         </button>
         <div className="flex flex-wrap justify-center gap-3">
           {screen === "versus" && !starting && !online && (

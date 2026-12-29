@@ -88,7 +88,7 @@ export function TitleScreen() {
           {FEATURES.customFighters && <MenuButton onClick={() => matchActions.goCreator()} label="Create Fighter" hint={mine.length ? `Make another (you have ${mine.length})` : "Your own bender: look, element, combos"} />}
           <MenuButton onClick={() => matchActions.goProgress()} label="Progress" hint={`Level ${playerLevel(progress).level} · mastery, titles, challenges`} />
           {!newPlayer && <MenuButton onClick={() => void matchActions.startTutorial()} label="Tutorial" hint="Move, combos, guard, parry, specials" />}
-          <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keys and mouse" />
+          <MenuButton onClick={() => setShowControls((v) => !v)} label={showControls ? "Hide controls" : "Controls"} hint="Keyboard, mouse and controller" />
         </nav>
 
         {showControls && (
@@ -105,6 +105,7 @@ function MenuButton({ label, hint, onClick, primary }: { label: string; hint: st
   return (
     <button
       type="button"
+      data-pad={primary ? "default" : undefined}
       onClick={onClick}
       className={`group flex w-96 items-baseline justify-between gap-4 border-l-2 px-5 py-3 text-left transition-colors max-md:w-full ${
         primary ? "border-[#e3c27a] bg-[#e3c27a]/10 hover:bg-[#e3c27a]/20" : "border-white/15 hover:border-white/60 hover:bg-white/5"

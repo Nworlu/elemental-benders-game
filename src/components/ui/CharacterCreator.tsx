@@ -151,7 +151,7 @@ export function CharacterCreator() {
             <p className="mt-1 text-sm text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length} · ${demo.moves[demoStep]?.name}` : "…"}</p>
           </div>
         )}
-        <button type="button" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
+        <button type="button" data-pad="back" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
           ← Back
         </button>
         {!RIGGED_BODIES.has(draft.look.body) && (

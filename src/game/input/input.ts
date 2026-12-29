@@ -1,8 +1,8 @@
 // Input state. Read every frame by the player and camera; it lives outside
 // React so key and mouse events never cause re-renders.
 //
-// Every fighter has an input: the human's is written by the keyboard and mouse
-// (humanInput), a CPU's by its brain (fighters/cpuBrain.ts). "input" is the
+// Every fighter has an input: the human's is written by the keyboard and mouse,
+// or a controller (humanInput; see gamepad.ts), a CPU's by its brain (fighters/cpuBrain.ts). "input" is the
 // one of the fighter being updated right now (see fighters/fighter.ts).
 
 export function createInput() {
@@ -82,60 +82,88 @@ export function setEscapeHandler(fn: (() => void) | null): void {
   onEscape = fn;
 }
 
+/** The buttons that act once per press (a press is also told to the other player online). */
+const QUEUED = {
+  attack: "attackQueued", heavy: "heavyQueued", bolt: "boltQueued", special: "specialQueued",
+  ult: "ultQueued", dash: "dashQueued", parry: "parryQueued", jump: "jumpQueued",
+} as const;
+export type Press = keyof typeof QUEUED;
+
+/** The human pressed one of the action buttons. */
+export function press(kind: Press): void {
+  humanInput[QUEUED[kind]] = true;
+  if (isActive()) onPress?.(kind);
+}
+
+const lastTap = new Map<string, number>();
+/** A movement key or Space went down: two quick taps of the same one make a double tap. */
+export function tap(code: string): void {
+  if (!isActive()) return;
+  const now = performance.now();
+  if (now - (lastTap.get(code) ?? -1e9) < DOUBLE_TAP_MS) {
+    humanInput.doubleTap = code;
+    onPress?.(`tap:${code}`);
+    lastTap.set(code, -1e9); // a triple tap is not two double taps
+  } else {
+    lastTap.set(code, now);
+  }
+}
+
+/** Turn the camera by these angles (radians). Locked on, it turns to the target by itself: only the tilt is the player's. */
+export function look(dYaw: number, dPitch: number): void {
+  if (!humanInput.lockTarget) humanInput.yaw += dYaw;
+  humanInput.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, humanInput.pitch + dPitch));
+}
+
+/** Keys down on the keyboard itself, so a controller letting go of one does not release a key still held. */
+const physicalKeys = new Set<string>();
+/** Let go of a key a controller was holding. */
+export function releaseKey(code: string): void {
+  if (!physicalKeys.has(code)) humanInput.keys.delete(code);
+}
+
 /** Attach window listeners. Returns a cleanup function. */
 export function attachInput(): () => void {
-  const lastTap = new Map<string, number>();
   const TAP_KEYS = new Set(["Space", "KeyW", "KeyA", "KeyS", "KeyD"]);
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+    physicalKeys.add(e.code);
     humanInput.keys.add(e.code);
     if (e.code === "Escape" && !isLocked() && active) onEscape?.();
-    if (TAP_KEYS.has(e.code) && isActive()) {
-      const now = performance.now();
-      const prev = lastTap.get(e.code) ?? -1e9;
-      if (now - prev < DOUBLE_TAP_MS) {
-        humanInput.doubleTap = e.code;
-        onPress?.(`tap:${e.code}`);
-        lastTap.set(e.code, -1e9); // a triple tap is not two double taps
-      } else {
-        lastTap.set(e.code, now);
-      }
-    }
+    if (TAP_KEYS.has(e.code)) tap(e.code);
     if (e.code === "Space") {
-      humanInput.jumpQueued = true;
-      if (isActive()) onPress?.("jump");
+      press("jump");
       e.preventDefault();
     }
     if (isActive()) {
-      if (e.code === "KeyQ") { humanInput.boltQueued = true; onPress?.("bolt"); }
-      if (e.code === "KeyE") { humanInput.specialQueued = true; onPress?.("special"); }
-      if (e.code === "KeyR") { humanInput.ultQueued = true; onPress?.("ult"); }
-      if (e.code === "KeyC") { humanInput.dashQueued = true; onPress?.("dash"); }
+      if (e.code === "KeyQ") press("bolt");
+      if (e.code === "KeyE") press("special");
+      if (e.code === "KeyR") press("ult");
+      if (e.code === "KeyC") press("dash");
       if (e.code === "KeyF") humanInput.lockToggle = true;
-      if (e.code === "KeyV") { humanInput.parryQueued = true; onPress?.("parry"); }
+      if (e.code === "KeyV") press("parry");
     }
   };
-  const onKeyUp = (e: KeyboardEvent) => humanInput.keys.delete(e.code);
+  const onKeyUp = (e: KeyboardEvent) => {
+    physicalKeys.delete(e.code);
+    humanInput.keys.delete(e.code);
+  };
   const onBlur = () => {
+    physicalKeys.clear();
     humanInput.keys.clear();
     humanInput.attackHeld = false;
     humanInput.heavyHeld = false;
   };
   const onMouseMove = (e: MouseEvent) => {
     if (!isActive()) return;
-    // Locked on: the camera turns to the target by itself; the mouse only tilts it.
-    if (!humanInput.lockTarget) humanInput.yaw -= e.movementX * MOUSE_SENSITIVITY;
     if (Math.abs(e.movementX) > 1) humanInput.lastLookAt = performance.now();
-    humanInput.pitch = Math.min(
-      PITCH_MAX,
-      Math.max(PITCH_MIN, humanInput.pitch + e.movementY * MOUSE_SENSITIVITY),
-    );
+    look(-e.movementX * MOUSE_SENSITIVITY, e.movementY * MOUSE_SENSITIVITY);
   };
 
   const onMouseDown = (e: MouseEvent) => {
     if (!isActive()) return;
-    if (e.button === 0) { humanInput.attackQueued = true; humanInput.attackHeld = true; onPress?.("attack"); }
-    if (e.button === 2) { humanInput.heavyQueued = true; humanInput.heavyHeld = true; onPress?.("heavy"); }
+    if (e.button === 0) { humanInput.attackHeld = true; press("attack"); }
+    if (e.button === 2) { humanInput.heavyHeld = true; press("heavy"); }
     if (e.button === 1) { humanInput.lockToggle = true; e.preventDefault(); }
   };
   const onMouseUp = (e: MouseEvent) => {

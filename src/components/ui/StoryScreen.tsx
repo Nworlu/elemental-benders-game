@@ -49,7 +49,7 @@ export function StoryScreen() {
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_90%_60%_at_50%_0%,#2a1c3c_0%,#0d0f1c_55%,#06080f_100%)]" />
       <div className="relative mx-auto flex min-h-full max-w-5xl flex-col gap-7 px-6 py-6">
         <header className="flex items-center justify-between">
-          <button type="button" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
+          <button type="button" data-pad="back" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
             ← Back
           </button>
           <div className="text-center">
@@ -138,6 +138,7 @@ export function StoryScreen() {
                   {state !== "locked" ? (
                     <button
                       type="button"
+                      data-pad={state === "next" ? "default" : undefined}
                       onClick={() => void matchActions.startStory(chapter.id, i)}
                       className={state === "next" ? "rounded-sm bg-gradient-to-b from-[#f6cf7a] to-[#d99a3a] px-5 py-2 font-display text-[#1a1206]" : "rounded-sm border border-white/20 px-4 py-2 text-xs tracking-[0.2em] uppercase hover:border-white/60"}
                     >

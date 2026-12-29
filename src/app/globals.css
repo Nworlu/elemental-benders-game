@@ -71,6 +71,9 @@ body {
 .health-fill { transition: width 0.12s linear; }
 .health-trail { transition: width 0.6s ease-out 0.25s; }
 
+/* Moving through the menus with a controller: what is selected is always clear. */
+[data-input="pad"] :is(button, input, select, a):focus { outline: 3px solid #f1d89a; outline-offset: 3px; }
+
 /* Titles and banners: a classical serif already on the player's system (no download). */
 .font-display { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif; }
 @keyframes move-callout {

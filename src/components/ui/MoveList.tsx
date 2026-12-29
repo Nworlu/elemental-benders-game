@@ -1,6 +1,7 @@
 "use client";
 
 import type { Kit } from "@/game/core/kit";
+import { usePrompts } from "@/game/input/device";
 
 /**
  * One line of a move list: the input, what kind of move it is, and its name. A
@@ -63,6 +64,7 @@ function shieldName(element: string): string {
 
 /** A fighter's move list, laid out like a fighting game's command list. */
 export function MoveList({ kit }: { kit: Kit }) {
+  const label = usePrompts();
   return (
     <div className="flex flex-col gap-4 text-left">
       <div className="flex items-baseline gap-2">
@@ -75,13 +77,13 @@ export function MoveList({ kit }: { kit: Kit }) {
           <div className="flex flex-col divide-y divide-white/5">
             {section.rows.map((r) => (
               <div key={r.input + r.label} className="grid grid-cols-[9.5rem_6.5rem_1fr] items-baseline gap-3 py-1.5 text-xs max-sm:grid-cols-1 max-sm:gap-0.5">
-                <span className="font-mono text-[11px] text-white/85">{r.input}</span>
+                <span className="font-mono text-[11px] text-white/85">{label(r.input)}</span>
                 <span className="text-white/45">{r.label}</span>
                 <span className="flex flex-wrap gap-y-0.5 text-white/80">
                   {r.moves.map((m, i) => (
                     <span key={i} className="whitespace-nowrap">
                       {i > 0 && <span className="px-1.5 text-white/30">›</span>}
-                      {m}
+                      {section.title === "Moving" ? label(m) : m}
                     </span>
                   ))}
                   {r.hits && r.hits > 1 && <span className="pl-2 text-white/35">· {r.hits} hits</span>}
