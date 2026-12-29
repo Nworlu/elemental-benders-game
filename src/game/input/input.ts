@@ -131,11 +131,12 @@ export function attachInput(): () => void {
     humanInput.keys.add(e.code);
     if (e.code === "Escape" && !isLocked() && active) onEscape?.();
     if (TAP_KEYS.has(e.code)) tap(e.code);
-    if (e.code === "Space") {
-      press("jump");
-      e.preventDefault();
-    }
     if (isActive()) {
+      // (only in a fight: in a menu, Space types a space or presses a button)
+      if (e.code === "Space") {
+        press("jump");
+        e.preventDefault();
+      }
       if (e.code === "KeyQ") press("bolt");
       if (e.code === "KeyE") press("special");
       if (e.code === "KeyR") press("ult");
