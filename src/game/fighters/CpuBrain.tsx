@@ -22,6 +22,7 @@ import { DIFFICULTIES } from "../match/difficulty";
 import type { CpuProfile, Difficulty } from "../match/difficulty";
 import { getFighter, inputsAreLocked, opponentOf } from "./fighter";
 import type { Fighter } from "./fighter";
+import { cpuPitch } from "./cpuAim";
 
 type Plan = "approach" | "retreat" | "pressure" | "space" | "shoot" | "refill" | "hesitate";
 type Range = "close" | "mid" | "far";
@@ -150,7 +151,8 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
   const want = Math.atan2(-faceX, -faceZ); // the input's yaw looks along (-sin, -cos)
   b.yaw += angleTo(b.yaw, want) * Math.min(1, p.turnRate * dt);
   input.yaw = b.yaw;
-  input.pitch = 0.25;
+  // Aim the element at them: level when they stand, up when they are in the air.
+  input.pitch = cpuPitch(fp.y - mp.y);
 
   // Up close (and not closing in), it squares up to its opponent: a style with
   // footwork (Aera's ginga) then circles and steps facing them.
@@ -219,7 +221,7 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
     input.ultQueued = true;
   }
   const busy = me.combat.actionId !== null;
-  if (now >= b.planUntil && !busy) decide(me, p, b, now, d, reach, !!src);
+  if (now >= b.planUntil && !busy) decide(me, foe, p, b, now, d, reach, !!src);
 
   // --- doing it --------------------------------------------------------------
   // Now and then, from a few metres off and not mid-move: work the element (X), held a moment.
@@ -301,7 +303,7 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
   }
 }
 
-function decide(me: Fighter, p: CpuProfile, b: Brain, now: number, d: number, reach: number, hasPool: boolean): void {
+function decide(me: Fighter, foe: Fighter, p: CpuProfile, b: Brain, now: number, d: number, reach: number, hasPool: boolean): void {
   const input = me.input;
   if (rnd() < p.hesitate) {
     b.plan = "hesitate";
@@ -336,6 +338,25 @@ function decide(me: Fighter, p: CpuProfile, b: Brain, now: number, d: number, re
     b.plan = "retreat";
     b.planUntil = now + 900 + rnd() * 600;
     return;
+  }
+
+  // Off the ground, a kick passes under them. Throw the element instead.
+  if (!foe.state.grounded && d > 1.2 && d < 14) {
+    const r = rnd();
+    if (specialReady && r < p.specialChance + 0.2) {
+      input.specialQueued = true;
+      b.plan = "space";
+      b.restKeys = [b.circleKey];
+      b.planUntil = now + 700;
+      return;
+    }
+    if (r < 0.7) {
+      b.plan = "shoot";
+      b.presses = 2;
+      b.nextPressAt = now;
+      b.planUntil = now + 1400;
+      return;
+    }
   }
 
   if (b.range === "far") {
