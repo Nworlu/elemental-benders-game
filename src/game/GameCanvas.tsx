@@ -22,6 +22,7 @@ import { ProgressScreen } from "@/components/ui/ProgressScreen";
 import { TutorialPanel } from "@/components/ui/TutorialPanel";
 import { StoryScreen } from "@/components/ui/StoryScreen";
 import { StoryOverlay } from "@/components/ui/StoryOverlay";
+import { PadChrome } from "@/components/ui/PadChrome";
 import { useGameAudio } from "./audio/useGameAudio";
 import { deleteFighter, startFighterSaves } from "./custom/customSaves";
 import { FEATURES } from "./features";
@@ -107,6 +108,7 @@ export default function GameCanvas() {
           <PauseOverlay />
         </>
       ))}
+      <PadChrome />
     </div>
   );
 }

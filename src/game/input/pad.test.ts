@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BTN, isDown, lookCurve, mainKey, moveKeys, nextBox, stickPushed } from "./padMap";
-import { keyLabel, padDevice } from "./prompts";
+import { keyLabel, padDevice, promptParts } from "./prompts";
 
 describe("controller stick", () => {
   it("holds the movement keys for the eight directions", () => {
@@ -37,6 +37,13 @@ describe("controller menus", () => {
     expect(nextBox(grid[3], grid, "up")).toBe(1);
     expect(nextBox(grid[0], grid, "left")).toBe(-1);
   });
+  it("crosses to a panel beside a list when nothing is on the same row", () => {
+    const list = [box(0, 0), box(0, 60), box(300, 200), box(300, 260)];
+    expect(nextBox(list[0], list, "right")).toBe(2);
+    expect(nextBox(list[3], list, "left")).toBe(1);
+    // ...but the same row always comes first
+    expect(nextBox(list[0], [...list, box(500, 0)], "right")).toBe(4);
+  });
 });
 
 describe("control names", () => {
@@ -46,6 +53,10 @@ describe("control names", () => {
     expect(keyLabel("C, then Left click", "playstation")).toBe("Circle, then Square");
     expect(keyLabel("X (hold)", "xbox")).toBe("D-pad ↓ (hold)");
     expect(keyLabel("Space", "nintendo")).toBe("B");
+  });
+  it("cuts a prompt into its words and its controls", () => {
+    expect(promptParts("W + Left click")).toEqual([{ control: "W" }, { text: " + " }, { control: "Left click" }]);
+    expect(promptParts("Near a pool")).toEqual([{ text: "Near a pool" }]);
   });
   it("tells the makes apart", () => {
     expect(padDevice("DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)")).toBe("playstation");

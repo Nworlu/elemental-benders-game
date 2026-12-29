@@ -12,7 +12,7 @@ import { getDevice, setDevice } from "./device";
 import { humanInput, look, press, releaseKey, tap } from "./input";
 import { BTN, HOLDS, PRESSES, isDown, lookCurve, mainKey, moveKeys, stickPushed } from "./padMap";
 import type { Dir } from "./padMap";
-import { menuEnsure, menuMove, menuPress, menuPressMarked, menuScroll } from "./padMenu";
+import { menuEnsure, menuMove, menuPress, menuPressMarked, menuScroll, menuTab } from "./padMenu";
 import { padDevice } from "./prompts";
 import { setRumblePad } from "./rumble";
 
@@ -24,7 +24,7 @@ const SCROLL_PX = 900;
 
 type Mode = "fight" | "scene" | "menu";
 
-function currentMode(): Mode {
+export function currentMode(): Mode {
   const m = getMatch();
   if (m.screen === "versus" && m.phase === "scene") {
     const beat = m.scene?.beats[m.scene.at];
@@ -130,7 +130,9 @@ export function attachGamepad(): () => void {
     if (scroll) menuScroll(scroll * SCROLL_PX * dt);
     if (pressed(BTN.A)) menuPress();
     else if (pressed(BTN.B)) menuPressMarked("back");
-    else if (pressed(BTN.MENU)) menuPressMarked("default");
+    else if (pressed(BTN.MENU)) menuPressMarked("start");
+    else if (pressed(BTN.LB)) menuTab(-1);
+    else if (pressed(BTN.RB)) menuTab(1);
   };
 
   /** The controller to read: one just used, or the one used last. */

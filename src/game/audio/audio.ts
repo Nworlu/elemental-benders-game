@@ -402,6 +402,14 @@ export function sfxClick(): void {
   noise(b, out, t, { type: "highpass", freq: 5000, gain: 0.1, decay: 0.01 });
 }
 
+/** The selection moving in a menu (a controller): a soft wooden tick, quieter than a click. */
+export function sfxFocus(): void {
+  const b = bus;
+  if (!b) return;
+  const t = b.ctx.currentTime;
+  tone(b, placed(b, null, 0.16), t, { freq: 760, to: 620, gain: 0.2, decay: 0.025 });
+}
+
 // --- plucked strings (the music uses these too) ---------------------------------------------------
 
 const plucks = new Map<number, AudioBuffer>();

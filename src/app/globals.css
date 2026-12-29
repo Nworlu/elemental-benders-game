@@ -10,6 +10,7 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-ui: var(--font-saira);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -18,6 +19,10 @@
     --foreground: #ededed;
   }
 }
+
+/* The whole interface grows with the screen, as a console game's does: the same
+   layout on a laptop and on a television, never too small to read from a sofa. */
+html { font-size: clamp(14px, min(2.2vh, 1.25vw), 32px); }
 
 body {
   background: var(--background);
@@ -71,8 +76,49 @@ body {
 .health-fill { transition: width 0.12s linear; }
 .health-trail { transition: width 0.6s ease-out 0.25s; }
 
-/* Moving through the menus with a controller: what is selected is always clear. */
-[data-input="pad"] :is(button, input, select, a):focus { outline: 3px solid #f1d89a; outline-offset: 3px; }
+/* Moving through the menus with a controller: the selector (PadChrome) frames
+   what is selected, so the browser's own outline is not needed, nor the mouse. */
+[data-input="pad"], [data-input="pad"] * { cursor: none; }
+[data-input="pad"] :is(button, input, select, a) { scroll-margin: 5.5rem 1rem; }
+[data-input="pad"] :is(button, input, select, a):focus { outline: none; }
+.pad-cursor { filter: drop-shadow(0 0 0.6rem color-mix(in srgb, #f1d89a 55%, transparent)); transition: opacity 0.12s; }
+.pad-cursor > i { position: absolute; width: 0.95rem; height: 0.95rem; border: solid #f6e2a8; border-width: 0; animation: pad-breathe 1.5s ease-in-out infinite; }
+.pad-cursor > i:nth-child(1) { top: -0.45rem; left: -0.45rem; border-top-width: 0.2rem; border-left-width: 0.2rem; --out: -0.16rem, -0.16rem; }
+.pad-cursor > i:nth-child(2) { top: -0.45rem; right: -0.45rem; border-top-width: 0.2rem; border-right-width: 0.2rem; --out: 0.16rem, -0.16rem; }
+.pad-cursor > i:nth-child(3) { bottom: -0.45rem; right: -0.45rem; border-bottom-width: 0.2rem; border-right-width: 0.2rem; --out: 0.16rem, 0.16rem; }
+.pad-cursor > i:nth-child(4) { bottom: -0.45rem; left: -0.45rem; border-bottom-width: 0.2rem; border-left-width: 0.2rem; --out: -0.16rem, 0.16rem; }
+@keyframes pad-breathe { 50% { transform: translate(var(--out)); } }
+.pad-bar { height: 3.4rem; background: linear-gradient(0deg, rgba(5, 7, 12, 0.96) 35%, rgba(5, 7, 12, 0)); }
+/* A screen's last row clears the prompt bar. */
+[data-input="pad"] .pad-room { padding-bottom: 4rem; }
+
+/* A row of a menu: selected (by either hand), a brushstroke of light sweeps in behind it. */
+.row { position: relative; isolation: isolate; transition: color 0.15s, transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.row::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; transform: scaleX(0); transform-origin: left; opacity: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent, #e3c27a) 62%, transparent), transparent 92%);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.15s;
+}
+:root:not([data-input="pad"]) .row:hover, .row:focus-visible, [data-input="pad"] .row:focus, .row[aria-current="true"] { color: #fff; transform: translateX(0.5rem); }
+:root:not([data-input="pad"]) .row:hover::before, .row:focus-visible::before, [data-input="pad"] .row:focus::before, .row[aria-current="true"]::before { transform: scaleX(1); opacity: 1; }
+
+/* The big gold button (play, resume, rematch). */
+.act { background: linear-gradient(180deg, #f3d995, #cf9f45); color: #171106; clip-path: polygon(0.7rem 0, 100% 0, 100% calc(100% - 0.7rem), calc(100% - 0.7rem) 100%, 0 100%, 0 0.7rem); transition: filter 0.15s; }
+:root:not([data-input="pad"]) .act:hover, .act:focus-visible, [data-input="pad"] .act:focus { filter: brightness(1.14); }
+
+/* The fight's controls: diamonds, laid out like the buttons on the controller. */
+.gem { position: absolute; width: var(--gem); height: var(--gem); transform: translate(-50%, -50%) rotate(45deg); background: rgba(9, 11, 17, 0.74); box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.26), 0 0.1rem 0.8rem rgba(0, 0, 0, 0.45); overflow: hidden; transition: box-shadow 0.12s, background 0.12s; }
+.gem[data-on="true"] { background: color-mix(in srgb, var(--accent) 70%, #0b0d12); box-shadow: inset 0 0 0 0.15rem #fff, 0 0 1.1rem var(--accent); }
+.gem[data-ready="true"] { box-shadow: inset 0 0 0 0.16rem #f6e2a8, 0 0 1.4rem #e3a84a; animation: gem-ready 1.1s ease-in-out infinite; }
+@keyframes gem-ready { 50% { box-shadow: inset 0 0 0 0.16rem #fff, 0 0 2rem #f6c45a; } }
+/* A hint that has been read: it leaves the fight to itself. */
+@keyframes hint-leaves { 0%, 85% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+.hint-leaves { animation: hint-leaves 12s linear forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pad-cursor > i, .gem[data-ready="true"], .drift { animation: none; }
+  .row, .row::before { transition: none; }
+}
 
 /* Titles and banners: a classical serif already on the player's system (no download). */
 .font-display { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif; }

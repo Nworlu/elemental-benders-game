@@ -81,9 +81,10 @@ export function nextBox(from: Box, boxes: readonly Box[], dir: Dir): number {
     // The gap to it, and how far it is to the side (nothing when the two overlap that way).
     const ahead = Math.max(0, vertical ? (sign > 0 ? b.top - from.bottom : from.top - b.bottom) : (sign > 0 ? b.left - from.right : from.left - b.right));
     const aside = Math.max(0, vertical ? Math.max(b.left - from.right, from.left - b.right) : Math.max(b.top - from.bottom, from.top - b.bottom));
-    // (sideways, only things on the same row)
-    if (!vertical && aside > 0) return;
-    const score = ahead + aside * 2 + centre * 0.05 + Math.abs(mid(b, !vertical) - mid(from, !vertical)) * 0.1;
+    // (sideways, something on the same row comes first; off it, only what is wholly past this one, as a panel beside a list)
+    const offRow = !vertical && aside > 0;
+    if (offRow && (sign > 0 ? b.left < from.right : b.right > from.left)) return;
+    const score = (offRow ? 10000 : 0) + ahead + aside * 2 + centre * 0.05 + Math.abs(mid(b, !vertical) - mid(from, !vertical)) * 0.1;
     if (score < bestScore) { bestScore = score; best = i; }
   });
   return best;

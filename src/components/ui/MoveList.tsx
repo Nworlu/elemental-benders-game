@@ -1,7 +1,7 @@
 "use client";
 
 import type { Kit } from "@/game/core/kit";
-import { usePrompts } from "@/game/input/device";
+import { Prompt } from "./Glyph";
 
 /**
  * One line of a move list: the input, what kind of move it is, and its name. A
@@ -64,29 +64,28 @@ function shieldName(element: string): string {
 
 /** A fighter's move list, laid out like a fighting game's command list. */
 export function MoveList({ kit }: { kit: Kit }) {
-  const label = usePrompts();
   return (
-    <div className="flex flex-col gap-4 text-left">
+    <div className="flex flex-col gap-5 text-left font-ui">
       <div className="flex items-baseline gap-2">
-        <span className="font-display text-2xl">{kit.name}</span>
-        <span className="text-[11px] tracking-[0.2em] text-white/55 uppercase">{kit.element} · {kit.styleName}</span>
+        <span className="font-display text-3xl">{kit.name}</span>
+        <span className="text-lg font-medium text-white/70 capitalize">{kit.element}, {kit.styleName}</span>
       </div>
       {moveRows(kit).map((section) => (
         <section key={section.title}>
-          <h3 className="mb-1.5 text-[10px] tracking-[0.3em] text-[#e3c27a] uppercase">{section.title}</h3>
-          <div className="flex flex-col divide-y divide-white/5">
+          <h3 className="mb-1 text-lg font-semibold text-[#f1d89a]">{section.title}</h3>
+          <div className="flex flex-col divide-y divide-white/10">
             {section.rows.map((r) => (
-              <div key={r.input + r.label} className="grid grid-cols-[9.5rem_6.5rem_1fr] items-baseline gap-3 py-1.5 text-xs max-sm:grid-cols-1 max-sm:gap-0.5">
-                <span className="font-mono text-[11px] text-white/85">{label(r.input)}</span>
-                <span className="text-white/45">{r.label}</span>
-                <span className="flex flex-wrap gap-y-0.5 text-white/80">
+              <div key={r.input + r.label} className="grid grid-cols-[12.5rem_10.5rem_1fr] items-center gap-3 py-1.5 text-lg leading-tight font-medium max-sm:grid-cols-1 max-sm:gap-0.5">
+                <span className="flex flex-wrap items-center gap-x-1.5 whitespace-pre-wrap text-white/85"><Prompt text={r.input} /></span>
+                <span className="text-white/65">{r.label}</span>
+                <span className="flex flex-wrap gap-y-0.5 text-white">
                   {r.moves.map((m, i) => (
                     <span key={i} className="whitespace-nowrap">
                       {i > 0 && <span className="px-1.5 text-white/30">›</span>}
-                      {section.title === "Moving" ? label(m) : m}
+                      {section.title === "Moving" ? <Prompt text={m} size={1.5} /> : m}
                     </span>
                   ))}
-                  {r.hits && r.hits > 1 && <span className="pl-2 text-white/35">· {r.hits} hits</span>}
+                  {r.hits && r.hits > 1 && <span className="pl-3 text-white/60 tabular-nums">{r.hits} hits</span>}
                 </span>
               </div>
             ))}

@@ -32,10 +32,12 @@ const NAMES: readonly (readonly [string, string, string, string])[] = [
   ["R", "D-pad ↑", "D-pad ↑", "D-pad ↑"],
   ["F", "R3", "R3", "R3"],
   ["M", "View", "Create", "−"],
+  ["Left stick", "Left stick", "Left stick", "Left stick"],
+  ["Right stick", "Right stick", "Right stick", "Right stick"],
 ];
 const COLUMN = { xbox: 1, playstation: 2, nintendo: 3 } as const;
 const BY_KEY = new Map(NAMES.map((n) => [n[0], n]));
-const ANY = /Left click|Right click|\b(?:LMB|RMB|Space|Shift|Esc|[WASDQECVGXRFM])\b/g;
+const ANY = /Left stick|Right stick|Left click|Right click|\b(?:LMB|RMB|Space|Shift|Esc|[WASDQECVGXRFM])\b/g;
 
 /**
  * Text naming keyboard controls, with each control's name swapped for the
@@ -44,4 +46,20 @@ const ANY = /Left click|Right click|\b(?:LMB|RMB|Space|Shift|Esc|[WASDQECVGXRFM]
 export function keyLabel(text: string, device: Device): string {
   if (device === "keys") return text;
   return text.replace(ANY, (k) => BY_KEY.get(k)?.[COLUMN[device]] ?? k);
+}
+
+/** A piece of a prompt: plain text, or a control (by its keyboard name) to draw as a button. */
+export type PromptPart = { text: string } | { control: string };
+
+/** Text naming keyboard controls, cut into its words and its controls ("W + Left click" is W, " + ", Left click). */
+export function promptParts(text: string): PromptPart[] {
+  const out: PromptPart[] = [];
+  let at = 0;
+  for (const m of text.matchAll(ANY)) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index) });
+    out.push({ control: m[0] });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
 }

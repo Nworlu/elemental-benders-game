@@ -1,13 +1,27 @@
 // Menus with a controller: the stick or the D-pad moves between the buttons on
-// screen, A presses one, B goes back. It works on whatever the screen shows,
-// so a new menu needs nothing special; two optional marks on a button help:
-//   data-pad="default"  where the selection starts, and what Menu/Start presses
-//   data-pad="back"     what B presses
+// screen, A presses one, B goes back, the bumpers turn through tabs. It works
+// on whatever the screen shows, so a new menu needs nothing special. Optional
+// marks on a button (data-pad="...", more than one with spaces) help:
+//   default  where the selection starts
+//   back     what B presses
+//   start    what Menu/Options presses (data-pad-label names it in the prompt bar)
+//   tab      turned through with the bumpers (aria-selected on the open one)
+//   option   left and right change it (it gets the arrow keys)
+//   skip     never selected (it has a button of its own, or the mouse)
+// components/ui/PadChrome.tsx draws the selection and the prompt bar.
 
+import { sfxFocus } from "../audio/audio";
 import { nextBox } from "./padMap";
 import type { Dir } from "./padMap";
 
+/** How far up or down moves a page that has nothing to select (px). */
+const PAGE_STEP = 140;
+
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]";
+
+const has = (el: HTMLElement, mark: string) => (el.dataset.pad ?? "").split(" ").includes(mark);
+
+const isText = (el: Element) => el instanceof HTMLInputElement && !/range|color|checkbox/.test(el.type);
 
 /** The buttons and fields that can be reached: shown, and not covered by something in front of them (an open menu). */
 function choices(): HTMLElement[] {
@@ -22,9 +36,8 @@ function choices(): HTMLElement[] {
   });
 }
 
-function marked(list: readonly HTMLElement[], mark: string): HTMLElement | undefined {
-  return list.find((el) => el.dataset.pad === mark);
-}
+/** What the stick moves between: not the tabs, nor what has a button of its own. */
+const selectable = () => choices().filter((el) => !has(el, "tab") && !has(el, "skip"));
 
 function select(el: HTMLElement): void {
   el.focus({ preventScroll: true });
@@ -35,7 +48,8 @@ function select(el: HTMLElement): void {
 function selected(list: readonly HTMLElement[]): { el: HTMLElement | undefined; fresh: boolean } {
   const now = document.activeElement as HTMLElement | null;
   if (now && list.includes(now)) return { el: now, fresh: false };
-  const el = marked(list, "default") ?? list.find((b) => b.dataset.pad !== "back") ?? list[0];
+  // (not a text field, if there is anything else: there is no typing with a controller)
+  const el = list.find((b) => has(b, "default")) ?? list.find((b) => !has(b, "back") && !isText(b)) ?? list[0];
   if (el) select(el);
   return { el, fresh: true };
 }
@@ -45,10 +59,12 @@ export function menuEnsure(): boolean {
   const now = document.activeElement;
   // (cheap while the selection stands: this runs every frame)
   if (now && now !== document.body && now.isConnected) return false;
-  return selected(choices()).fresh;
+  // (a page with nothing to select has nothing to show: its presses all count)
+  const { el, fresh } = selected(selectable());
+  return fresh && !!el;
 }
 
-/** Left and right on a slider or a list change its value. */
+/** Left and right on a slider, a list or an option change its value. */
 function nudge(el: HTMLElement, dir: Dir): boolean {
   if (dir !== "left" && dir !== "right") return false;
   if (el instanceof HTMLInputElement && el.type === "range") {
@@ -65,32 +81,79 @@ function nudge(el: HTMLElement, dir: Dir): boolean {
     }
     return true;
   }
+  if (has(el, "option")) {
+    const key = dir === "right" ? "ArrowRight" : "ArrowLeft";
+    el.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent("keyup", { key, code: key, bubbles: true }));
+    return true;
+  }
   return false;
 }
 
 export function menuMove(dir: Dir): void {
-  const list = choices();
+  const list = selectable();
   const { el, fresh } = selected(list);
-  if (!el || fresh || nudge(el, dir)) return;
+  if (!el) menuScroll(dir === "up" ? -PAGE_STEP : dir === "down" ? PAGE_STEP : 0);
+  if (!el || fresh) return;
+  if (nudge(el, dir)) {
+    sfxFocus();
+    return;
+  }
   const at = nextBox(el.getBoundingClientRect(), list.map((b) => b.getBoundingClientRect()), dir);
-  if (at >= 0) select(list[at]);
+  if (at < 0) return;
+  select(list[at]);
+  sfxFocus();
 }
 
 export function menuPress(): void {
-  const { el, fresh } = selected(choices());
+  const { el, fresh } = selected(selectable());
   if (el && !fresh) el.click();
 }
 
-export function menuPressMarked(mark: "default" | "back"): void {
-  marked(choices(), mark)?.click();
+export function menuPressMarked(mark: "back" | "start"): void {
+  choices().find((el) => has(el, mark))?.click();
 }
 
-/** The right stick scrolls what the selection is in. */
+/** The bumpers: the tab before or after the open one (round at the ends). */
+export function menuTab(by: 1 | -1): void {
+  const tabs = choices().filter((el) => has(el, "tab"));
+  if (tabs.length < 2) return;
+  const at = tabs.findIndex((el) => el.getAttribute("aria-selected") === "true");
+  tabs[(at + by + tabs.length) % tabs.length].click();
+}
+
+/** The right stick scrolls what the selection is in, or else the panel marked for it (data-pad-scroll). */
 export function menuScroll(dy: number): void {
+  const scrolls = (el: Element) => el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY);
   for (let el = document.activeElement?.parentElement; el; el = el.parentElement) {
-    if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+    if (scrolls(el)) {
       el.scrollTop += dy;
       return;
     }
   }
+  const panel = document.querySelector("[data-pad-scroll]");
+  if (panel) panel.scrollTop += dy;
+}
+
+/** What the prompt bar offers right now. */
+export type MenuHints = { press: string | null; adjust: boolean; back: string | null; start: string | null; tabs: boolean; scroll: boolean };
+
+export function menuHints(): MenuHints {
+  const now = document.activeElement as HTMLElement | null;
+  const on = now && now !== document.body && now.matches(FOCUSABLE) ? now : null;
+  const adjust = !!on && ((on instanceof HTMLInputElement && on.type === "range") || on instanceof HTMLSelectElement || has(on, "option"));
+  const typing = !!on && isText(on);
+  const label = (mark: string, otherwise: string | null) => {
+    const el = document.querySelector<HTMLElement>(`[data-pad~="${mark}"]`);
+    return el ? el.dataset.padLabel ?? otherwise : null;
+  };
+  const panel = document.querySelector("[data-pad-scroll]");
+  return {
+    press: !on || adjust || typing ? null : "Select",
+    adjust,
+    back: label("back", "Back"),
+    start: label("start", null),
+    tabs: document.querySelectorAll('[data-pad~="tab"]').length > 1,
+    scroll: !!panel && panel.scrollHeight > panel.clientHeight + 1,
+  };
 }
