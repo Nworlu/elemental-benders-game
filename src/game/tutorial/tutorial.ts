@@ -21,7 +21,7 @@ export type TutorialStep = {
 };
 
 export const STEPS: readonly TutorialStep[] = [
-  { id: "move", title: "Move", how: "Walk with [W] [A] [S] [D] and look around with the mouse. Hold [Shift] to run.", howPad: "Walk with the [left stick] and look around with the [right stick]. Click the left stick ([Shift]) to run.", goal: 1 },
+  { id: "move", title: "Move", how: "Walk with [W] [A] [S] [D] and look around with the mouse. Hold [Shift] to run.", howPad: "Walk with the [Left stick] and look around with the [Right stick]. Click the left stick ([Shift]) to run.", goal: 1 },
   { id: "jump", title: "Jump", how: "Jump with [Space]. Tap it again in the air to flip.", goal: 1 },
   { id: "combo", title: "Combo", how: "Walk up to the dummy and press [Left click] again and again: each press is the next hit of a combo.", goal: 4 },
   { id: "heavy", title: "Heavy combo", how: "[Right click] is your heavy combo: slower, harder hits. Land two.", goal: 2 },
