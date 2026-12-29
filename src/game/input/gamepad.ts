@@ -133,6 +133,9 @@ export function attachGamepad(): () => void {
     else if (pressed(BTN.MENU)) menuPressMarked("start");
     else if (pressed(BTN.LB)) menuTab(-1);
     else if (pressed(BTN.RB)) menuTab(1);
+    else if (pressed(BTN.X)) menuPressMarked("erase");
+    else if (pressed(BTN.Y)) menuPressMarked("space");
+    else if (pressed(BTN.LT)) menuPressMarked("shift");
   };
 
   /** The controller to read: one just used, or the one used last. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BTN, isDown, lookCurve, mainKey, moveKeys, nextBox, stickPushed } from "./padMap";
 import { keyLabel, padDevice, promptParts } from "./prompts";
+import { added, erased } from "./padType";
 
 describe("controller stick", () => {
   it("holds the movement keys for the eight directions", () => {
@@ -64,5 +65,19 @@ describe("control names", () => {
     expect(padDevice("DualSense Wireless Controller Extended Gamepad")).toBe("playstation"); // (Safari)
     expect(padDevice("Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)")).toBe("nintendo");
     expect(padDevice("Xbox 360 Controller (XInput STANDARD GAMEPAD)")).toBe("xbox");
+  });
+});
+
+describe("typing with a controller", () => {
+  it("adds to the end, and stops at the field's limit", () => {
+    expect(added("Big", " ", -1)).toBe("Big ");
+    expect(added("ABCD", "E", 5)).toBe("ABCDE");
+    expect(added("ABCDE", "F", 5)).toBe("ABCDE");
+    expect(added("me@site", ".com", 9)).toBe("me@site"); // (all of it or none)
+  });
+  it("erases one whole character", () => {
+    expect(erased("Kael")).toBe("Kae");
+    expect(erased("")).toBe("");
+    expect(erased("fire🔥")).toBe("fire");
   });
 });

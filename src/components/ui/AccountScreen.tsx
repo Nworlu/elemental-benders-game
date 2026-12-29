@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useDevice } from "@/game/input/device";
 import { accountActions, authMessage, useAccount } from "@/game/account/account";
 import { matchActions } from "@/game/match/matchStore";
 import { useMyFighters } from "@/game/custom/customRegistry";
@@ -57,28 +58,38 @@ function SignInForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
+  const pad = useDevice() !== "keys";
+  /** What is being waited for: an answer to the form, or the Google window. */
+  const [busy, setBusy] = useState<"form" | "google" | null>(null);
+  /** Which try this is: an answer to one that was given up is ignored. */
+  const tries = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const run = async (fn: () => Promise<void>, done?: string) => {
-    setBusy(true);
+  const run = async (what: "form" | "google", fn: () => Promise<void>, done?: string) => {
+    const mine = ++tries.current;
+    setBusy(what);
     setError(null);
     setNotice(null);
     try {
       await fn();
-      if (done) setNotice(done);
+      if (done && mine === tries.current) setNotice(done);
     } catch (e) {
-      setError(authMessage(e));
+      if (mine === tries.current) setError(authMessage(e));
     } finally {
-      setBusy(false);
+      if (mine === tries.current) setBusy(null);
     }
+  };
+  /** Stop waiting for the Google window (closing that window is not always noticed). */
+  const giveUp = () => {
+    tries.current++;
+    setBusy(null);
   };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === "signIn") void run(() => accountActions.signIn(email, password));
-    else if (mode === "signUp") void run(() => accountActions.signUp(email, password, name));
-    else void run(() => accountActions.resetPassword(email), "If there is an account with that email, a link to reset the password is on its way.");
+    if (mode === "signIn") void run("form", () => accountActions.signIn(email, password));
+    else if (mode === "signUp") void run("form", () => accountActions.signUp(email, password, name));
+    else void run("form", () => accountActions.resetPassword(email), "If there is an account with that email, a link to reset the password is on its way.");
   };
 
   const field = "w-full border border-white/15 bg-white/5 px-3 py-2.5 text-lg outline-none placeholder:text-white/30 focus:border-[#e3c27a]";
@@ -105,15 +116,27 @@ function SignInForm() {
         ))}
       </div>
 
+      {busy === "google" ? (
+        <div role="status" className="flex items-center justify-between gap-4 bg-white/8 px-4 py-3">
+          <p className="text-lg leading-snug">
+            Finish signing in in the Google window.
+            {pad && <span className="block text-white/75">That window needs a mouse and keyboard. To stay on the controller, cancel and use your email below.</span>}
+          </p>
+          <button type="button" data-pad="default" onClick={giveUp} className="shrink-0 border border-white/40 px-4 py-2 text-lg font-semibold hover:border-white">
+            Cancel
+          </button>
+        </div>
+      ) : (
       <button
         type="button"
-        disabled={busy}
-        onClick={() => void run(() => accountActions.signInWithGoogle())}
+        disabled={busy === "form"}
+        onClick={() => void run("google", () => accountActions.signInWithGoogle())}
         className="flex items-center justify-center gap-3 bg-white px-4 py-2.5 text-lg font-medium text-[#1f1f1f] transition hover:bg-white/90 disabled:opacity-60"
       >
         <GoogleG />
         Continue with Google
       </button>
+      )}
 
       <div className="flex items-center gap-3 text-base text-white/70">
         <span className="h-px flex-1 bg-white/10" /> or with email <span className="h-px flex-1 bg-white/10" />
@@ -140,10 +163,10 @@ function SignInForm() {
         {notice && <p className="border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-base text-emerald-100">{notice}</p>}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy === "form"}
           className="mt-1 act px-6 py-3 font-ui text-xl leading-tight font-bold disabled:opacity-60"
         >
-          {busy ? "…" : mode === "signIn" ? "Sign in" : mode === "signUp" ? "Create account" : "Send reset link"}
+          {busy === "form" ? "One moment…" : mode === "signIn" ? "Sign in" : mode === "signUp" ? "Create account" : "Send reset link"}
         </button>
         <button
           type="button"

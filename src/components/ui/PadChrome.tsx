@@ -5,7 +5,9 @@ import { useDevice } from "@/game/input/device";
 import { currentMode } from "@/game/input/gamepad";
 import { menuHints } from "@/game/input/padMenu";
 import type { MenuHints } from "@/game/input/padMenu";
+import { closeTyping } from "@/game/input/padType";
 import { Glyph } from "./Glyph";
+import { PadKeyboard } from "./PadKeyboard";
 
 const same = (a: MenuHints | null, b: MenuHints | null) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -16,7 +18,11 @@ const same = (a: MenuHints | null, b: MenuHints | null) => a === b || JSON.strin
  */
 export function PadChrome() {
   const pad = useDevice() !== "keys";
-  return pad ? <Chrome /> : null;
+  // Back to the mouse and keyboard: the on-screen keyboard has no use.
+  useEffect(() => {
+    if (!pad) closeTyping();
+  }, [pad]);
+  return pad ? <><PadKeyboard /><Chrome /></> : null;
 }
 
 function Chrome() {

@@ -8,11 +8,15 @@
 //   tab      turned through with the bumpers (aria-selected on the open one)
 //   option   left and right change it (it gets the arrow keys)
 //   skip     never selected (it has a button of its own, or the mouse)
+//   erase, space, shift   X, Y and the left trigger (the on-screen keyboard)
+// Something marked data-pad-modal is all there is while it is up. A on a text
+// field opens the on-screen keyboard (padType.ts).
 // components/ui/PadChrome.tsx draws the selection and the prompt bar.
 
 import { sfxFocus } from "../audio/audio";
 import { nextBox } from "./padMap";
 import type { Dir } from "./padMap";
+import { openTyping } from "./padType";
 
 /** How far up or down moves a page that has nothing to select (px). */
 const PAGE_STEP = 140;
@@ -21,11 +25,14 @@ const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disa
 
 const has = (el: HTMLElement, mark: string) => (el.dataset.pad ?? "").split(" ").includes(mark);
 
-const isText = (el: Element) => el instanceof HTMLInputElement && !/range|color|checkbox/.test(el.type);
+/** What the controller reaches: the page, or only what is up in front of it. */
+const scope = (): ParentNode => document.querySelector("[data-pad-modal]") ?? document;
+
+const isText = (el: Element): el is HTMLInputElement => el instanceof HTMLInputElement && !/range|color|checkbox/.test(el.type);
 
 /** The buttons and fields that can be reached: shown, and not covered by something in front of them (an open menu). */
 function choices(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => {
+  return [...scope().querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => {
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") return false;
     const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
@@ -48,7 +55,7 @@ function select(el: HTMLElement): void {
 function selected(list: readonly HTMLElement[]): { el: HTMLElement | undefined; fresh: boolean } {
   const now = document.activeElement as HTMLElement | null;
   if (now && list.includes(now)) return { el: now, fresh: false };
-  // (not a text field, if there is anything else: there is no typing with a controller)
+  // (not a text field, if there is anything else)
   const el = list.find((b) => has(b, "default")) ?? list.find((b) => !has(b, "back") && !isText(b)) ?? list[0];
   if (el) select(el);
   return { el, fresh: true };
@@ -58,7 +65,7 @@ function selected(list: readonly HTMLElement[]): { el: HTMLElement | undefined; 
 export function menuEnsure(): boolean {
   const now = document.activeElement;
   // (cheap while the selection stands: this runs every frame)
-  if (now && now !== document.body && now.isConnected) return false;
+  if (now && now !== document.body && now.isConnected && scope().contains(now)) return false;
   // (a page with nothing to select has nothing to show: its presses all count)
   const { el, fresh } = selected(selectable());
   return fresh && !!el;
@@ -107,10 +114,12 @@ export function menuMove(dir: Dir): void {
 
 export function menuPress(): void {
   const { el, fresh } = selected(selectable());
-  if (el && !fresh) el.click();
+  if (!el || fresh) return;
+  if (isText(el)) openTyping(el);
+  else el.click();
 }
 
-export function menuPressMarked(mark: "back" | "start"): void {
+export function menuPressMarked(mark: "back" | "start" | "erase" | "space" | "shift"): void {
   choices().find((el) => has(el, mark))?.click();
 }
 
@@ -142,18 +151,17 @@ export function menuHints(): MenuHints {
   const now = document.activeElement as HTMLElement | null;
   const on = now && now !== document.body && now.matches(FOCUSABLE) ? now : null;
   const adjust = !!on && ((on instanceof HTMLInputElement && on.type === "range") || on instanceof HTMLSelectElement || has(on, "option"));
-  const typing = !!on && isText(on);
   const label = (mark: string, otherwise: string | null) => {
-    const el = document.querySelector<HTMLElement>(`[data-pad~="${mark}"]`);
+    const el = scope().querySelector<HTMLElement>(`[data-pad~="${mark}"]`);
     return el ? el.dataset.padLabel ?? otherwise : null;
   };
-  const panel = document.querySelector("[data-pad-scroll]");
+  const panel = scope().querySelector("[data-pad-scroll]");
   return {
-    press: !on || adjust || typing ? null : "Select",
+    press: !on || adjust ? null : isText(on) ? "Type" : "Select",
     adjust,
     back: label("back", "Back"),
     start: label("start", null),
-    tabs: document.querySelectorAll('[data-pad~="tab"]').length > 1,
+    tabs: scope().querySelectorAll('[data-pad~="tab"]').length > 1,
     scroll: !!panel && panel.scrollHeight > panel.clientHeight + 1,
   };
 }
