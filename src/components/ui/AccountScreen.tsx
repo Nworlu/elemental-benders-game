@@ -4,6 +4,7 @@ import { useState } from "react";
 import { accountActions, authMessage, useAccount } from "@/game/account/account";
 import { matchActions } from "@/game/match/matchStore";
 import { useMyFighters } from "@/game/custom/customRegistry";
+import { Back } from "./bits";
 
 type Mode = "signIn" | "signUp" | "reset";
 
@@ -12,37 +13,35 @@ export function AccountScreen() {
   const account = useAccount();
   const fighters = useMyFighters();
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-[#0b0d12] text-white">
-      <div className="mx-auto flex min-h-full max-w-md flex-col gap-8 px-6 py-6">
+    <div className="absolute inset-0 overflow-y-auto bg-[#0b0d12] font-ui text-white">
+      <div className="pad-room mx-auto flex min-h-full max-w-lg flex-col gap-8 px-6 py-6">
         <header className="flex items-center justify-between">
-          <button type="button" data-pad="back" onClick={() => matchActions.leaveAccount()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
-            ← Back
-          </button>
-          <h1 className="font-display text-2xl tracking-wide">Account</h1>
+          <Back onClick={() => matchActions.leaveAccount()} />
+          <h1 className="font-display text-4xl leading-none font-bold">Account</h1>
           <span className="w-16" />
         </header>
 
         {account.status === "off" && (
-          <p className="text-sm leading-relaxed text-white/65">
+          <p className="text-lg leading-snug text-white/65">
             Accounts are not switched on in this build yet. Your fighters are kept in this browser until they are.
           </p>
         )}
-        {account.status === "loading" && <p className="text-sm text-white/60">Checking…</p>}
+        {account.status === "loading" && <p className="text-lg text-white/60">Checking…</p>}
         {account.status === "guest" && <SignInForm />}
         {account.status === "signed-in" && account.player && (
           <section className="flex flex-col gap-5">
             <div>
-              <p className="text-[10px] tracking-[0.3em] text-[#e3c27a] uppercase">Signed in</p>
+              <p className="text-base text-[#e3c27a]">Signed in</p>
               <p className="mt-2 font-display text-3xl">{account.player.name}</p>
-              {account.player.email && <p className="mt-1 text-sm text-white/55">{account.player.email}</p>}
+              {account.player.email && <p className="mt-1 text-lg text-white/70">{account.player.email}</p>}
             </div>
-            <p className="text-sm text-white/65">
+            <p className="text-lg text-white/65">
               {fighters.length} fighter{fighters.length === 1 ? "" : "s"} saved to your account. They follow you to any device you sign in on.
             </p>
             <button
               type="button"
               onClick={() => void accountActions.signOut()}
-              className="self-start border border-white/20 px-5 py-2.5 text-xs tracking-[0.25em] uppercase hover:border-white/60"
+              className="self-start border border-white/20 px-5 py-2.5 text-base hover:border-white/60"
             >
               Sign out
             </button>
@@ -82,21 +81,24 @@ function SignInForm() {
     else void run(() => accountActions.resetPassword(email), "If there is an account with that email, a link to reset the password is on its way.");
   };
 
-  const field = "w-full rounded-sm border border-white/15 bg-white/5 px-3 py-2.5 text-sm outline-none placeholder:text-white/30 focus:border-[#e3c27a]";
+  const field = "w-full border border-white/15 bg-white/5 px-3 py-2.5 text-lg outline-none placeholder:text-white/30 focus:border-[#e3c27a]";
   return (
     <section className="flex flex-col gap-5">
-      <p className="text-sm leading-relaxed text-white/65">
+      <p className="text-lg leading-snug text-white/65">
         Sign in to keep your fighters (and, soon, your story progress) in your account and play them anywhere.
         Fighters you made as a guest come with you.
       </p>
 
-      <div className="flex gap-1 border-b border-white/10">
+      <div role="tablist" className="flex gap-1 border-b border-white/20">
         {(["signIn", "signUp"] as const).map((m) => (
           <button
             key={m}
             type="button"
+            role="tab"
+            aria-selected={mode === m}
+            data-pad="tab"
             onClick={() => { setMode(m); setError(null); setNotice(null); }}
-            className={`-mb-px border-b-2 px-3 py-2 text-xs tracking-[0.2em] uppercase ${mode === m ? "border-[#e3c27a] text-white" : "border-transparent text-white/50 hover:text-white"}`}
+            className={`-mb-px border-b-2 px-3 py-2 text-xl font-semibold ${mode === m ? "border-[#e3c27a] text-white" : "border-transparent text-white/70 hover:text-white"}`}
           >
             {m === "signIn" ? "Sign in" : "Create account"}
           </button>
@@ -107,13 +109,13 @@ function SignInForm() {
         type="button"
         disabled={busy}
         onClick={() => void run(() => accountActions.signInWithGoogle())}
-        className="flex items-center justify-center gap-3 rounded-sm bg-white px-4 py-2.5 text-sm font-medium text-[#1f1f1f] transition hover:bg-white/90 disabled:opacity-60"
+        className="flex items-center justify-center gap-3 bg-white px-4 py-2.5 text-lg font-medium text-[#1f1f1f] transition hover:bg-white/90 disabled:opacity-60"
       >
         <GoogleG />
         Continue with Google
       </button>
 
-      <div className="flex items-center gap-3 text-[10px] tracking-[0.3em] text-white/35 uppercase">
+      <div className="flex items-center gap-3 text-base text-white/70">
         <span className="h-px flex-1 bg-white/10" /> or with email <span className="h-px flex-1 bg-white/10" />
       </div>
 
@@ -134,19 +136,19 @@ function SignInForm() {
             autoComplete={mode === "signUp" ? "new-password" : "current-password"}
           />
         )}
-        {error && <p className="rounded-sm border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</p>}
-        {notice && <p className="rounded-sm border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">{notice}</p>}
+        {error && <p className="border border-red-400/40 bg-red-500/10 px-3 py-2 text-base text-red-200">{error}</p>}
+        {notice && <p className="border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-base text-emerald-100">{notice}</p>}
         <button
           type="submit"
           disabled={busy}
-          className="mt-1 border border-[#e3c27a] bg-[#e3c27a] px-6 py-3 font-display text-base tracking-widest text-[#14110a] transition hover:bg-[#f1d89a] disabled:opacity-60"
+          className="mt-1 act px-6 py-3 font-ui text-xl leading-tight font-bold disabled:opacity-60"
         >
           {busy ? "…" : mode === "signIn" ? "Sign in" : mode === "signUp" ? "Create account" : "Send reset link"}
         </button>
         <button
           type="button"
           onClick={() => { setMode(mode === "reset" ? "signIn" : "reset"); setError(null); setNotice(null); }}
-          className="self-start text-xs text-white/50 hover:text-white"
+          className="self-start text-base text-white/70 hover:text-white"
         >
           {mode === "reset" ? "← Back to signing in" : "Forgot your password?"}
         </button>

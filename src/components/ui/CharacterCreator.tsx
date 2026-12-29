@@ -24,6 +24,7 @@ import type { Finish } from "@/game/custom/customCharacter";
 import { playerLevel } from "@/game/progress/progress";
 import { useProgress } from "@/game/progress/progressStore";
 import { lookLock, moveLock } from "@/game/progress/unlocks";
+import { Back, Lock } from "./bits";
 
 type Tab = "look" | "element" | "combos" | "specials" | "stats";
 
@@ -142,28 +143,26 @@ export function CharacterCreator() {
   };
 
   return (
-    <div className="absolute inset-0 grid grid-cols-[minmax(0,1fr)_minmax(0,30rem)] bg-[#0b0d12] text-white max-lg:grid-cols-1 max-lg:grid-rows-[45vh_1fr]">
+    <div className="absolute inset-0 grid grid-cols-[minmax(0,1fr)_minmax(0,30rem)] bg-[#0b0d12] font-ui text-white max-lg:grid-cols-1 max-lg:grid-rows-[45vh_1fr]">
       <div className="relative min-h-0">
         <FighterPreview look={draft.look} stance={style?.stance} fist={draft.element === "fire" || draft.element === "earth" ? 1 : 0.4} demo={demo} onStep={onStep} />
         {demo && (
           <div className="pointer-events-none absolute inset-x-0 top-16 text-center">
             <p className="font-display text-2xl tracking-wide text-[#f1d89a] drop-shadow">{demo.label}</p>
-            <p className="mt-1 text-sm text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length} · ${demo.moves[demoStep]?.name}` : "…"}</p>
+            <p className="mt-1 text-lg text-white/75">{demoStep >= 0 ? `${demoStep + 1} / ${demo.moves.length}: ${demo.moves[demoStep]?.name}` : "…"}</p>
           </div>
         )}
-        <button type="button" data-pad="back" onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 text-xs tracking-[0.3em] text-white/60 uppercase hover:text-white">
-          ← Back
-        </button>
+        <Back onClick={() => matchActions.leaveCreator()} className="absolute top-5 left-6 z-10" />
         {!RIGGED_BODIES.has(draft.look.body) && (
-          <p className="absolute bottom-4 left-6 max-w-sm text-[11px] leading-snug text-white/45">
+          <p className="absolute bottom-4 left-6 max-w-sm text-base leading-snug text-white/70">
             This body is still being rigged: for now it borrows a hero&apos;s model, and the colours show once its own model is in.
           </p>
         )}
       </div>
 
-      <div className="flex min-h-0 flex-col border-l border-white/10 bg-[#0e1119] max-lg:border-t max-lg:border-l-0">
+      <div className="pad-room flex min-h-0 flex-col border-l border-white/10 bg-[#0e1119] max-lg:border-t max-lg:border-l-0">
         <div className="px-6 pt-6">
-          <p className="text-[10px] tracking-[0.3em] text-[#e3c27a] uppercase">{editing ? "Change your fighter" : "Create a fighter"}</p>
+          <p className="text-lg font-semibold text-[#f1d89a]">{editing ? "Change your fighter" : "Create a fighter"}</p>
           <input
             value={draft.name}
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
@@ -171,16 +170,19 @@ export function CharacterCreator() {
             aria-label="Fighter name"
             className="mt-2 w-full border-b border-white/15 bg-transparent pb-1 font-display text-3xl outline-none focus:border-[#e3c27a]"
           />
-          <p className="mt-1 text-[11px] tracking-[0.2em] text-white/55 uppercase">
+          <p className="mt-1 text-lg font-medium text-white/80 capitalize">
             <span style={{ color: ELEMENT_COLOUR[draft.element] }}>{draft.element}</span> · {style?.name}
           </p>
-          <nav className="mt-5 flex gap-1 border-b border-white/10">
+          <nav role="tablist" className="mt-5 flex gap-1 border-b border-white/20">
             {(["look", "element", "combos", "specials", "stats"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
+                role="tab"
+                aria-selected={tab === t}
+                data-pad="tab"
                 onClick={() => setTab(t)}
-                className={`-mb-px border-b-2 px-3 py-2 text-xs tracking-[0.2em] uppercase ${tab === t ? "border-[#e3c27a] text-white" : "border-transparent text-white/50 hover:text-white"}`}
+                className={`-mb-px border-b-2 px-3 py-2 text-xl font-semibold capitalize ${tab === t ? "border-[#e3c27a] text-white" : "border-transparent text-white/70 hover:text-white"}`}
               >
                 {t}
               </button>
@@ -204,9 +206,9 @@ export function CharacterCreator() {
         </div>
 
         <footer className="flex items-center gap-3 border-t border-white/10 px-6 py-4">
-          {error && <p className="flex-1 text-xs text-red-300">{error}</p>}
+          {error && <p className="flex-1 text-base text-red-300">{error}</p>}
           {!error && editing && (
-            <button type="button" onClick={() => void remove()} className="text-xs tracking-[0.2em] text-white/45 uppercase hover:text-red-300">
+            <button type="button" onClick={() => void remove()} className="text-base text-white/70 hover:text-red-300">
               Delete
             </button>
           )}
@@ -215,7 +217,7 @@ export function CharacterCreator() {
             type="button"
             onClick={tryIt}
             title="Fight straw dummies with this fighter as it is now, then come back here"
-            className="border border-white/25 px-5 py-2.5 text-xs tracking-[0.2em] uppercase transition hover:border-white/70"
+            className="border border-white/30 px-5 py-2.5 text-xl leading-tight font-semibold transition hover:border-white/70"
           >
             Try it
           </button>
@@ -223,7 +225,7 @@ export function CharacterCreator() {
             type="button"
             disabled={busy}
             onClick={() => void save()}
-            className="border border-[#e3c27a] bg-[#e3c27a] px-8 py-2.5 font-display text-base tracking-widest text-[#14110a] transition hover:bg-[#f1d89a] disabled:opacity-60"
+            className="act px-8 py-2.5 font-ui text-xl leading-tight font-bold disabled:opacity-60"
           >
             {busy ? "Saving…" : "Save fighter"}
           </button>
@@ -262,7 +264,7 @@ function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) 
       </Section>
       {/* Colours need the body's own model (its texture is made for recolouring); a stand-in only takes the gear. */}
       {!RIGGED_BODIES.has(look.body) && (
-        <p className="rounded-sm border border-[#e3c27a]/30 bg-[#e3c27a]/5 px-3 py-2 text-xs leading-relaxed text-[#f1d89a]/90">
+        <p className="border border-[#e3c27a]/30 bg-[#e3c27a]/5 px-3 py-2 text-base leading-snug text-[#f1d89a]/90">
           This body&apos;s own model is still being rigged, so the preview borrows a hero&apos;s. Colours switch on when it arrives; gear works now (it takes the belt colour below).
         </p>
       )}
@@ -281,7 +283,7 @@ function LookTab({ look, onChange }: { look: Look; onChange: (p: Partial<Look>) 
             </Choice>
           ))}
         </div>
-        <p className="mt-1.5 text-[11px] text-white/45">{FINISH_HINT[look.finish ?? "matte"]}</p>
+        <p className="mt-1.5 text-base text-white/70">{FINISH_HINT[look.finish ?? "matte"]}</p>
       </Section>
       {(Object.keys(GEAR) as (keyof typeof GEAR)[]).map((slot) => (
         <Section key={slot} title={GEAR_LABEL[slot]}>
@@ -313,8 +315,8 @@ function Swatches({ title, value, options, onChange }: { title: string; value: s
           />
         ))}
         <label className="relative ml-1 h-7 w-7 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-white/30 hover:border-white/70" title="Any colour">
-          <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
-          <span className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-white/60">+</span>
+          <input type="color" data-pad="skip" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+          <span className="pointer-events-none absolute inset-0 grid place-items-center text-base text-white/60">+</span>
         </label>
       </div>
     </Section>
@@ -326,7 +328,7 @@ function Swatches({ title, value, options, onChange }: { title: string; value: s
 function ElementTab({ element, onChange }: { element: Element; onChange: (e: Element) => void }) {
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-xs leading-relaxed text-white/55">Your element sets your martial art, your specials and the moves you can build combos from. Changing it starts the combos fresh.</p>
+      <p className="text-base leading-snug text-white/70">Your element sets your martial art, your specials and the moves you can build combos from. Changing it starts the combos fresh.</p>
       {ELEMENTS.map((e) => {
         const s = styleFor(e);
         return (
@@ -334,14 +336,14 @@ function ElementTab({ element, onChange }: { element: Element; onChange: (e: Ele
             key={e}
             type="button"
             onClick={() => onChange(e)}
-            className={`flex items-center gap-4 rounded-sm border p-3 text-left transition ${element === e ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
+            className={`flex items-center gap-4 border p-3 text-left transition ${element === e ? "border-[#e3c27a] bg-[#e3c27a]/8" : "border-white/12 hover:border-white/40"}`}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/emblems/${e}.svg`} alt="" className="h-14 w-14 rounded-sm" />
+            <img src={`/emblems/${e}.svg`} alt="" className="h-14 w-14" />
             <span className="flex-1">
               <span className="block font-display text-lg capitalize" style={{ color: element === e ? ELEMENT_COLOUR[e] : undefined }}>{e}</span>
-              <span className="block text-[11px] tracking-[0.15em] text-white/50 uppercase">{s.name}</span>
-              <span className="mt-1 block text-xs leading-snug text-white/60">{s.summary}</span>
+              <span className="block text-base text-white/70">{s.name}</span>
+              <span className="mt-1 block text-base leading-snug text-white/60">{s.summary}</span>
             </span>
           </button>
         );
@@ -365,13 +367,13 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-start gap-3">
-        <p className="flex-1 text-xs leading-relaxed text-white/55">
+        <p className="flex-1 text-base leading-snug text-white/70">
           Your fighter has a style of its own: moves from every martial art, recast in your element. Change any combo ({CHAIN_LENGTH.min} to {CHAIN_LENGTH.max} hits, in the order they play), name it, and press ▶ to see it. Your air combo, shots and specials come with your element.
         </p>
         <button
           type="button"
           onClick={onNewStyle}
-          className="shrink-0 rounded-sm border border-[#e3c27a]/50 px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase transition hover:bg-[#e3c27a]/10"
+          className="shrink-0 border border-[#e3c27a]/50 px-3 py-1.5 text-base text-[#f1d89a] transition hover:bg-[#e3c27a]/10"
           title="Draw a whole new set of combos"
         >
           ↻ New style
@@ -380,7 +382,7 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
       {chains.map((chain) => {
         const ids = draft.chains[chain] ?? [];
         return (
-          <section key={chain} className="rounded-sm border border-white/10 p-3">
+          <section key={chain} className="border border-white/10 p-3">
             <div className="flex items-baseline justify-between gap-3">
               <input
                 value={draft.comboNames[chain] ?? ""}
@@ -390,12 +392,12 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
                 aria-label={`${CHAIN_LABEL[chain].label} combo name`}
                 className="min-w-0 flex-1 bg-transparent font-display text-lg outline-none placeholder:text-white/80 focus:placeholder:text-white/30"
               />
-              <span className="font-mono text-[10px] whitespace-nowrap text-white/45">{CHAIN_LABEL[chain].input}</span>
+              <span className="font-mono text-base whitespace-nowrap text-white/70">{CHAIN_LABEL[chain].input}</span>
               <button
                 type="button"
                 onClick={() => onPreview(chain)}
                 aria-label={`Preview ${CHAIN_LABEL[chain].label} combo`}
-                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] transition ${
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-base transition ${
                   playing === chain ? "border-[#e3c27a] bg-[#e3c27a] text-[#14110a]" : "border-white/25 text-white/80 hover:border-[#e3c27a] hover:text-[#f1d89a]"
                 }`}
               >
@@ -404,8 +406,8 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
             </div>
             <ol className="mt-2 flex flex-col gap-1">
               {ids.map((id, i) => (
-                <li key={`${id}-${i}`} className="flex items-center gap-2 rounded-sm bg-white/[0.03] px-2 py-1 text-xs">
-                  <span className="w-4 text-white/35">{i + 1}</span>
+                <li key={`${id}-${i}`} className="flex items-center gap-2 bg-white/[0.03] px-2 py-1 text-base">
+                  <span className="w-4 text-white/70">{i + 1}</span>
                   <span className="flex-1">{byId.get(id)?.name ?? id}</span>
                   <IconButton label="Earlier" disabled={i === 0} onClick={() => setChain(chain, swap(ids, i, i - 1))}>↑</IconButton>
                   <IconButton label="Later" disabled={i === ids.length - 1} onClick={() => setChain(chain, swap(ids, i, i + 1))}>↓</IconButton>
@@ -417,7 +419,7 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
               <select
                 value=""
                 onChange={(e) => e.target.value && setChain(chain, [...ids, e.target.value])}
-                className="mt-2 w-full rounded-sm border border-white/12 bg-[#151a24] px-2 py-1.5 text-xs text-white/75"
+                className="mt-2 w-full border border-white/12 bg-[#151a24] px-2 py-1.5 text-base text-white/75"
                 aria-label={`Add a move to ${CHAIN_LABEL[chain].label}`}
               >
                 <option value="">+ Add a move…</option>
@@ -426,7 +428,7 @@ function CombosTab({ draft, pool, chains, styleNames, onChange, onPreview, playi
                   const lock = moveLock(m.id);
                   const locked = !!lock && level < lock.level;
                   return (
-                    <option key={m.id} value={m.id} disabled={locked}>{m.name}{lock ? (locked ? ` 🔒 level ${lock.level}` : " ★") : ""}</option>
+                    <option key={m.id} value={m.id} disabled={locked}>{m.name}{lock ? (locked ? ` (level ${lock.level})` : " ★") : ""}</option>
                   );
                 })}
               </select>
@@ -459,7 +461,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
       type="button"
       onClick={() => onPreview(key)}
       aria-label={`Preview ${label}`}
-      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] transition ${
+      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-base transition ${
         playing === key ? "border-[#e3c27a] bg-[#e3c27a] text-[#14110a]" : "border-white/25 text-white/80 hover:border-[#e3c27a] hover:text-[#f1d89a]"
       }`}
     >
@@ -468,17 +470,17 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
   );
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-3 rounded-sm border border-[#e3c27a]/30 bg-[#e3c27a]/5 p-3">
-        <p className="flex-1 text-xs leading-relaxed text-white/70">
+      <div className="flex items-start gap-3 border border-[#e3c27a]/30 bg-[#e3c27a]/5 p-3">
+        <p className="flex-1 text-base leading-snug text-white/70">
           ▶ shows the movement here. To see the fire, water, stone or wind as well, try your fighter against straw dummies, then come straight back.
         </p>
-        <button type="button" onClick={onTry} className="shrink-0 border border-[#e3c27a] px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:bg-[#e3c27a]/10">
+        <button type="button" onClick={onTry} className="shrink-0 border border-[#e3c27a] px-3 py-1.5 text-base text-[#f1d89a] hover:bg-[#e3c27a]/10">
           Try it
         </button>
       </div>
 
       <Section title="Special · E">
-        <div className="mb-3 flex items-center gap-3 rounded-sm border border-white/10 p-3">
+        <div className="mb-3 flex items-center gap-3 border border-white/10 p-3">
           <input
             value={draft.specialName}
             onChange={(e) => onChange((d) => ({ ...d, specialName: e.target.value }))}
@@ -488,7 +490,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
           />
           {play("special", draft.specialName)}
         </div>
-        <p className="mb-2 text-[11px] text-white/45">Its technique: pick one, and your special is named after you (rename it as you like).</p>
+        <p className="mb-2 text-base text-white/70">Its technique: pick one, and your special is named after you (rename it as you like).</p>
         <div className="flex flex-col gap-2">
           {SPECIALS[draft.element].map((sp) => {
             const on = draft.special === sp.id;
@@ -497,7 +499,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
             return (
               <div
                 key={sp.id}
-                className={`flex items-center gap-3 rounded-sm border p-3 transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
+                className={`flex items-center gap-3 border p-3 transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
               >
                 <button
                   type="button"
@@ -507,10 +509,10 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
                 >
                   <span className={`block font-display text-base ${on ? "text-[#f1d89a]" : ""}`}>
                     {sp.name}
-                    {sp.hero && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{heroName[draft.element]}&apos;s</span>}
-                    {sp.at && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${sp.at.level}` : "Unlocked"}</span>}
+                    {sp.hero && <span className="ml-2 text-base text-white/70">{heroName[draft.element]}&apos;s</span>}
+                    {sp.at && <span className="ml-2 text-base text-white/70">{locked ? <><Lock /> Level {sp.at.level}</> : "Unlocked"}</span>}
                   </span>
-                  <span className="mt-0.5 block text-xs leading-snug text-white/55">{sp.what}</span>
+                  <span className="mt-0.5 block text-base leading-snug text-white/70">{sp.what}</span>
                 </button>
 
               </div>
@@ -520,7 +522,7 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
       </Section>
 
       <Section title="Ultimate · R">
-        <div className="rounded-sm border border-white/10 p-3">
+        <div className="border border-white/10 p-3">
           <div className="flex items-center gap-3">
             <input
               value={draft.ultimate.name}
@@ -543,29 +545,29 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
                   type="button"
                   disabled={locked}
                   onClick={() => onChange((d) => ({ ...d, ultimate: { ...d.ultimate, form: f } }))}
-                  className={`rounded-sm border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "cursor-default border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
+                  className={`border px-3 py-2 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/8" : locked ? "cursor-default border-white/5 opacity-45" : "border-white/12 hover:border-white/40"}`}
                 >
-                  <span className={`block font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>
+                  <span className={`block font-display text-lg ${on ? "text-[#f1d89a]" : ""}`}>
                     {ULTIMATE_FORM_INFO[f].name}
-                    {need && <span className="ml-2 text-[10px] tracking-[0.15em] text-white/40 uppercase">{locked ? `🔒 Level ${need}` : "Unlocked"}</span>}
+                    {need && <span className="ml-2 text-base text-white/70">{locked ? <><Lock /> Level {need}</> : "Unlocked"}</span>}
                   </span>
-                  <span className="block text-[11px] leading-snug text-white/55">{ULTIMATE_FORM_INFO[f].what}</span>
+                  <span className="block text-base leading-snug text-white/70">{ULTIMATE_FORM_INFO[f].what}</span>
                 </button>
               );
             })}
           </div>
-          <p className="mt-2 text-[11px] text-white/45">
+          <p className="mt-2 text-base text-white/70">
             Made of: {draft.ultimate.flurry.map((id) => kit.abilities.get(id)?.name ?? movesById.get(id)?.name ?? "").filter(Boolean).join(" › ")}
             {" "}· finishing with {movesById.get(draft.ultimate.finisher)?.name ?? "its strongest move"}
           </p>
-          <button type="button" onClick={onNewUltimate} className="mt-2 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:underline">
+          <button type="button" onClick={onNewUltimate} className="mt-2 text-base text-[#f1d89a] hover:underline">
             ↻ New ultimate
           </button>
         </div>
       </Section>
 
       <Section title="Shots · Q">
-        <div className="rounded-sm border border-white/10 p-3">
+        <div className="border border-white/10 p-3">
           <div className="flex items-center gap-3">
             <input
               value={draft.shots.name}
@@ -576,12 +578,12 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
             />
             {play("shots", draft.shots.name)}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/70">
-            <span className="text-white/45">Quick shots</span>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-base text-white/70">
+            <span className="text-white/70">Quick shots</span>
             {Array.from({ length: SMALL_SHOTS.max - SMALL_SHOTS.min + 1 }, (_, i) => SMALL_SHOTS.min + i).map((n) => (
               <Choice key={n} on={draft.shots.small === n} onClick={() => onChange((d) => ({ ...d, shots: { ...d.shots, small: n } }))}>{n}</Choice>
             ))}
-            <span className="ml-2 text-white/45">then a</span>
+            <span className="ml-2 text-white/70">then a</span>
             {SHOT_FINISHERS.map((f: ShotFinisher) => (
               <Choice key={f} on={draft.shots.finisher === f} onClick={() => onChange((d) => ({ ...d, shots: { ...d.shots, finisher: f } }))}>
                 {f === "homing" ? "homing" : f === "fast" ? "fast" : "wide"} shot
@@ -592,10 +594,10 @@ function SpecialsTab({ draft, kit, onChange, onPreview, playing, onNewUltimate, 
       </Section>
 
       <Section title="Evade · C">
-        <div className="flex items-center gap-3 rounded-sm border border-white/10 p-3">
+        <div className="flex items-center gap-3 border border-white/10 p-3">
           <div className="flex-1">
             <div className="font-display text-base">{kit.slots.evade?.name}</div>
-            <div className="text-xs text-white/55">How your element moves you: it comes with {draft.element}.</div>
+            <div className="text-base text-white/70">How your element moves you: it comes with {draft.element}.</div>
           </div>
           {play("evade", kit.slots.evade?.name ?? "evade")}
         </div>
@@ -610,15 +612,15 @@ function StatsTab({ stats, onChange }: { stats: Record<Stat, number>; onChange: 
   const left = pointsLeft(stats);
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs leading-relaxed text-white/55">
+      <p className="text-base leading-snug text-white/70">
         Everyone has the same points, so a build is a choice, not an advantage. Two in a stat is the standard; each point moves it 4%.
         <span className="mt-1 block text-white/80">{left === 0 ? "All points spent." : `${left} point${left === 1 ? "" : "s"} left to spend.`}</span>
       </p>
       {STATS.map((k) => (
-        <div key={k} className="flex items-center gap-4 rounded-sm border border-white/10 p-3">
+        <div key={k} className="flex items-center gap-4 border border-white/10 p-3">
           <div className="flex-1">
             <div className="font-display text-base">{STAT_LABEL[k].name}</div>
-            <div className="text-[11px] text-white/50">{STAT_LABEL[k].what}</div>
+            <div className="text-base text-white/70">{STAT_LABEL[k].what}</div>
           </div>
           <IconButton label={`Less ${k}`} disabled={stats[k] <= 0} onClick={() => onChange({ ...stats, [k]: stats[k] - 1 })}>−</IconButton>
           <div className="flex gap-1">
@@ -638,7 +640,7 @@ function StatsTab({ stats, onChange }: { stats: Record<Stat, number>; onChange: 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
-      <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/50 uppercase">{title}</h3>
+      <h3 className="mb-2 text-lg font-semibold">{title}</h3>
       {children}
     </section>
   );
@@ -652,12 +654,12 @@ function Choice({ on, onClick, children, locked }: { on: boolean; onClick: () =>
       onClick={onClick}
       disabled={!!locked}
       title={locked ? `Unlocked at ${locked}` : undefined}
-      className={`rounded-sm border px-3 py-2 text-left text-xs transition ${
+      className={`border px-3 py-2 text-left text-base transition ${
         on ? "border-[#e3c27a] bg-[#e3c27a]/10 text-[#f1d89a]" : locked ? "cursor-default border-white/5 text-white/30" : "border-white/12 text-white/75 hover:border-white/40"
       }`}
     >
       {children}
-      {locked && <span className="ml-1.5 text-[10px] text-white/35">🔒 {locked}</span>}
+      {locked && <span className="ml-1.5 text-base text-white/70"><Lock /> {locked}</span>}
     </button>
   );
 }
@@ -669,7 +671,7 @@ function IconButton({ label, disabled, onClick, children }: { label: string; dis
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="grid h-6 w-6 place-items-center rounded-sm border border-white/10 text-sm text-white/70 transition hover:border-white/40 hover:text-white disabled:opacity-25"
+      className="grid h-6 w-6 place-items-center border border-white/10 text-lg text-white/70 transition hover:border-white/40 hover:text-white disabled:opacity-25"
     >
       {children}
     </button>
