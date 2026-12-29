@@ -20,12 +20,12 @@ export function MatchRewards({ fighterName }: { fighterName: string }) {
   }, [levelledUp, r]);
   if (!r) return null;
   return (
-    <div className="fade-up w-[min(92vw,440px)] border border-white/12 bg-black/45 px-5 py-4 text-left">
+    <div className="fade-up w-[min(92vw,34rem)] bg-black/60 px-6 py-4 text-left font-ui">
       <div className="flex items-baseline justify-between">
-        <span className="text-[10px] tracking-[0.3em] text-white/55 uppercase">Experience</span>
-        <span className="font-display text-2xl text-[#f1d89a] tabular-nums">+{r.total}</span>
+        <span className="text-xl font-semibold">Experience</span>
+        <span className="text-3xl font-bold text-[#f1d89a] tabular-nums">+{r.total}</span>
       </div>
-      <ul className="mt-2 space-y-0.5 text-xs text-white/70">
+      <ul className="mt-1 space-y-0.5 text-lg leading-snug font-medium text-white/80">
         {r.lines.map((l) => (
           <li key={l.label} className="flex justify-between"><span>{l.label}</span><span className="tabular-nums">+{l.xp}</span></li>
         ))}
@@ -39,20 +39,20 @@ export function MatchRewards({ fighterName }: { fighterName: string }) {
       </div>
       {r.unlocked.length > 0 && (
         <div className="mt-4">
-          <div className="text-[10px] tracking-[0.3em] text-white/55 uppercase">Unlocked</div>
+          <div className="text-xl font-semibold">Unlocked</div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {r.unlocked.map((u) => (
-              <span key={u} className="border border-[#e3c27a]/60 bg-[#e3c27a]/10 px-2 py-0.5 text-[11px] text-[#f1d89a]">{u}</span>
+              <span key={u} className="border border-[#e3c27a]/60 bg-[#e3c27a]/10 px-2 py-0.5 text-lg font-semibold text-[#f1d89a]">{u}</span>
             ))}
           </div>
-          <div className="mt-1.5 text-[11px] text-white/45">Put them on from Progress on the main menu.</div>
+          <div className="mt-1.5 text-base text-white/70">Put them on from Progress on the main menu.</div>
         </div>
       )}
       {/* A guest's progress lasts this visit only: signing in now keeps it. */}
       {!saved && account.status !== "off" && (
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
-          <span className="text-xs text-white/60">Not saved: you are playing as a guest.</span>
-          <button type="button" onClick={() => matchActions.goAccount()} className="shrink-0 border border-[#e3c27a]/70 px-3 py-1.5 text-[11px] tracking-[0.15em] text-[#f1d89a] uppercase hover:bg-[#e3c27a]/10">
+          <span className="text-lg text-white/75">Not saved: you are playing as a guest.</span>
+          <button type="button" onClick={() => matchActions.goAccount()} className="shrink-0 border border-[#e3c27a]/70 px-4 py-1.5 text-lg font-semibold text-[#f1d89a] hover:bg-[#e3c27a]/10">
             Sign in to keep it
           </button>
         </div>
@@ -66,15 +66,15 @@ function LevelBar({ label, before, after }: { label: string; before: LevelInfo; 
   const pct = after.max ? 100 : (100 * after.into) / after.need;
   return (
     <div>
-      <div className="flex items-baseline justify-between text-xs">
-        <span className="text-white/75">{label} <span className="font-display text-base text-white">{after.level}</span></span>
+      <div className="flex items-baseline justify-between text-lg font-medium">
+        <span className="text-white/85">{label} <span className="text-xl font-bold text-white">{after.level}</span></span>
         {up ? (
-          <span className="banner-in text-[11px] tracking-[0.2em] text-[#f1d89a] uppercase">Level up!</span>
+          <span className="banner-in text-lg font-bold text-[#f1d89a]">Level up!</span>
         ) : (
-          <span className="text-[11px] text-white/45 tabular-nums">{after.max ? "Top level" : `${after.into} / ${after.need}`}</span>
+          <span className="text-base text-white/70 tabular-nums">{after.max ? "Top level" : `${after.into} / ${after.need}`}</span>
         )}
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+      <div className="mt-1 h-2 -skew-x-[24deg] overflow-hidden bg-white/15">
         <div className="h-full bg-gradient-to-r from-[#e0a21c] to-[#f1d89a] transition-[width] duration-700" style={{ width: `${pct}%` }} />
       </div>
     </div>
