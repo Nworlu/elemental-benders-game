@@ -1,19 +1,17 @@
-// Air: Baguazhang, with capoeira's flow. Light, circling and evasive: she slips aside from attacks,
-// and answers with palm strikes that throw gusts and spinning kicks that cut
-// the air. Air is everywhere, so she needs nothing to bend it: her palms push
-// it, her kicks fling it, and her big moves turn it into gales, shockwaves and
-// a tornado. Built from Aera's own Mixamo clips; each move carries its own cut.
+// Air: Baguazhang. She is never planted. A strike starts as a palm that draws
+// the air in, then lets it go as a gust; a kick is the finisher, and it throws
+// the air with the foot. Air is everywhere, so she needs nothing to bend it.
+// Built from Aera's own Mixamo clips; each move carries its own cut.
 
 import type { AnimCut, DashAbility, Limb, MeleeAbility, ProjectileAbility } from "../core/abilities";
 import type { StyleDef } from "../core/kit";
 import { ACROBAT_CLIPS, CAPOEIRA, GINGA_FOOTWORK } from "./moveLibrary";
 
 const {
-  gustPalm: GUST, twinPalm: TWIN, whirlwind: WHIRL, armada: ARMADA, martelo: MARTELO, martelo3: MARTELO_3,
-  meiaLuaFrente: MEIA_FRENTE, meiaLuaCompasso: MEIA_COMPASSO, meiaLuaBack: MEIA_BACK, queshada: QUESHADA, queshada1: QUESHADA_1,
-  chapa: CHAPA, chapaGiro: CHAPA_GIRO, chapaGiroLow: CHAPA_GIRO_LOW, bencao: BENCAO, pontera: PONTERA,
-  marteloChao: MARTELO_CHAO, marteloSemMao: MARTELO_SEM_MAO, chapeuDeCouro: CHAPEU, hurricane: HURRICANE,
-  flyingKick: FLYING, rasteira: RASTEIRA, rasteira2: RASTEIRA_2, macaco: MACACO,
+  gustPalm: GUST, twinPalm: TWIN, whirlwind: WHIRL, armada: ARMADA, martelo: MARTELO,
+  meiaLuaFrente: MEIA_FRENTE, chapaGiro: CHAPA_GIRO,
+  marteloChao: MARTELO_CHAO, chapeuDeCouro: CHAPEU, hurricane: HURRICANE,
+  flyingKick: FLYING, rasteira2: RASTEIRA_2, macaco: MACACO,
   esquivaSpin: ESQUIVA_SPIN, esquivaLow: ESQUIVA_LOW, dodgeLeft: DODGE_LEFT, dodgeRight: DODGE_RIGHT,
   au: AU, backflip: BACKFLIP, flipKick: FLIP_KICK, cartwheel: CARTWHEEL,
   insideCrescent: CRESCENT, butterflyTwirl: BUTTERFLY, aerialEvade: AERIAL, stylishFlip: DIVING_FLIP,
@@ -49,21 +47,19 @@ const shot = (id: string, name: string, damage: number, speed: number, radius: n
   cooldownMs: o.cooldown ?? 0, windupMs: quick(windupMs), activeMs: 0, recoveryMs: quick(recoveryMs), anim, limb, blendMs: BLEND, ...(o.homing ? { homing: true } : {}),
 });
 
-// Standing (left mouse): a gusting palm, quick kicks, then both palms throw a gale.
+// Standing (left mouse): palms that draw the air and let it go, one kick that
+// throws it, then both palms fire a gale.
 export const AIR_LIGHT: readonly MeleeAbility[] = [
-  m("air_gust_palm", "Gust Palm", 6, 2.0, 0.85, 250, 230, GUST, R(0.4)),
-  m("air_martelo", "Martelo", 7, 2.3, 0.9, 230, 260, MARTELO, LF(0.45)),
-  m("air_pontera", "Pontera", 8, 2.3, 0.9, 260, 270, PONTERA, RF(0.45)),
-  m("air_rising_martelo", "Rising Martelo", 8, 2.3, 0.9, 260, 260, MARTELO_3, RF(0.45)),
-  m("air_queshada_snap", "Queshada", 9, 2.4, 1.0, 320, 280, QUESHADA_1, LF(0.5)),
-  m("air_light_compass", "Compass Gale", 11, 2.5, 1.1, 400, 320, MEIA_COMPASSO, RF(0.55), { step: 0.5 }),
-  m("air_twin_gale", "Twin Gale", 12, 2.6, 1.2, 380, 420, TWIN, BOTH(0.6), { step: 0, cooldown: 600, fx: "gust" }),
+  { ...m("air_gust_palm", "Gust Palm", 6, 2.3, 0.9, 280, 220, GUST, R(0.45), { step: 0.6 }), push: 6 },
+  m("air_spiral_palm", "Spiral Palm", 8, 2.4, 1.0, 320, 250, WHIRL, BOTH(0.5), { step: 0.4 }),
+  m("air_arc_kick", "Arc Kick", 9, 2.4, 1.0, 300, 260, MARTELO, LF(0.5), { step: 0.8 }),
+  m("air_twin_gale", "Twin Gale", 12, 2.6, 1.2, 380, 400, TWIN, BOTH(0.6), { step: 0, cooldown: 600, fx: "gust" }),
 ];
 
-// Heavy (right mouse): spinning kicks, each bigger, leaving the ground at the
-// end (a jumping crescent, a butterfly twist), finishing with the hurricane.
+// Heavy (right mouse): both palms gather a gale, then the kicks throw it
+// further, leaving the ground at the end and finishing with the hurricane.
 export const AIR_HEAVY: readonly MeleeAbility[] = [
-  m("air_bencao", "Bencao", 9, 2.4, 0.95, 290, 300, BENCAO, RF(0.5), { step: 1.5 }),
+  m("air_gathering", "Gathering Palms", 8, 2.4, 1.05, 340, 260, TWIN, BOTH(0.55), { step: 0.4 }),
   m("air_meia_lua", "Meia Lua", 10, 2.5, 1.0, 320, 320, MEIA_FRENTE, LF(0.5)),
   m("air_armada", "Armada", 12, 2.6, 1.1, 380, 340, ARMADA, LF(0.55)),
   m("air_chapeu", "Chapeu de Couro", 13, 2.6, 1.15, 420, 340, CHAPEU, LF(0.6)),
@@ -73,11 +69,11 @@ export const AIR_HEAVY: readonly MeleeAbility[] = [
 ];
 
 // Heavy, with a direction held (right mouse with W, S, A or D).
-// Forward (Typhoon): kicks that drive in, then both palms fire compressed air
-// that blows them clean across the floor.
+// Forward (Typhoon): a palm drives them back, a spiral follows, then both palms
+// fire compressed air that blows them clean across the floor.
 export const AIR_HEAVY_FORWARD: readonly MeleeAbility[] = [
-  m("air_hf_chapa", "Driving Chapa", 10, 2.4, 0.95, 280, 280, CHAPA, RF(0.5), { step: 3 }),
-  m("air_hf_martelo", "Gale Martelo", 12, 2.5, 1.05, 360, 320, MARTELO_SEM_MAO, RF(0.55), { step: 2 }),
+  { ...m("air_hf_palm", "Driving Palm", 10, 2.5, 1.0, 280, 250, GUST, R(0.5), { step: 2.6 }), push: 10 },
+  m("air_hf_spiral", "Gale Spiral", 12, 2.5, 1.1, 340, 280, WHIRL, BOTH(0.55), { step: 1.4, fx: "gust" }),
   { ...m("air_hf_typhoon", "Typhoon Palm", 14, 2.6, 1.2, 380, 420, TWIN, BOTH(0.65), { step: 0.6, cooldown: 900, fx: "gust" }), push: 18 },
 ];
 // Back (Vacuum): she spins away, a palm pulls the air out from in front of
@@ -95,11 +91,11 @@ export const AIR_HEAVY_SIDE: readonly MeleeAbility[] = [
   { ...m("air_hs_sweep", "Sweeping Wind", 13, 2.5, 1.2, 400, 360, RASTEIRA_2, RF(0.6), { step: 0.4, cooldown: 800, fx: "shockwave" }), floors: true },
 ];
 
-// Moving forward: kicks that drive in, then a leaping kick on a gust of wind.
+// Moving forward: palms that shove the air ahead of her, then she tumbles through it.
 export const AIR_FORWARD: readonly MeleeAbility[] = [
-  m("air_chapa", "Chapa", 8, 2.4, 0.9, 260, 260, CHAPA, RF(0.5), { step: 2.6 }),
-  m("air_martelo_rush", "Martelo Rush", 9, 2.4, 0.95, 300, 300, MARTELO_3, LF(0.5), { step: 2.2 }),
-  m("air_martelo_sem_mao", "Martelo sem Mao", 11, 2.5, 1.05, 380, 320, MARTELO_SEM_MAO, RF(0.55), { step: 1.6 }),
+  { ...m("air_driving_palm", "Driving Palm", 7, 2.5, 0.95, 260, 220, GUST, R(0.5), { step: 2.2 }), push: 8 },
+  { ...m("air_rushing_gale", "Rushing Gale", 9, 2.5, 1.05, 300, 240, TWIN, BOTH(0.55), { step: 1.8 }), push: 10 },
+  m("air_spiral_rush", "Spiral Rush", 10, 2.5, 1.1, 340, 260, WHIRL, BOTH(0.55), { step: 1.2, fx: "gust" }),
   // A cartwheel straight at them, the legs coming over the top.
   m("air_cartwheel", "Cartwheel Gale", 10, 2.4, 1.1, 500, 340, CARTWHEEL, RF(0.55), { step: 3.2, stepAll: true, evade: 400 }),
   // A somersault: up off the ground, a kick at the top of the flip, and down.
@@ -111,33 +107,31 @@ export const AIR_FORWARD: readonly MeleeAbility[] = [
   }),
 ];
 
-// Moving back: she ducks low, sweeps, then flips away throwing a gust.
+// Moving back: she leaves on the air, a palm shoves anyone who follows, then she flips clear.
 export const AIR_BACK: readonly MeleeAbility[] = [
   // A backflip away (the leap matches the clip: off the ground 220 ms in, about half a second in the air), throwing a gust.
   m("air_backflip", "Backflip Gale", 9, 2.2, 1.0, 590, 380, BACKFLIP, RF(0.5), {
     step: 0, evade: 800, fx: "gust", leap: { up: 5.2, forward: -5, ms: 460, delayMs: 220 },
   }),
   m("air_esquiva", "Esquiva Palm", 6, 2.0, 0.9, 260, 280, ESQUIVA_LOW, BOTH(0.45), { step: -1.6, evade: 320 }),
-  m("air_rasteira", "Rasteira", 8, 2.2, 1.0, 340, 300, RASTEIRA, LF(0.5), { step: -1.2, evade: 220 }),
-  m("air_meia_lua_back", "Meia Lua Back", 10, 2.4, 1.1, 380, 320, MEIA_BACK, LF(0.55), { step: -1 }),
+  { ...m("air_warding_palm", "Warding Palm", 8, 2.4, 1.0, 280, 250, GUST, R(0.5), { step: -1.2 }), push: 9 },
   m("air_macaco", "Macaco Flip", 10, 2.4, 1.0, 560, 420, MACACO, R(0.5), { step: -2.6, stepAll: true, evade: 520, cooldown: 700, fx: "gust" }),
 ];
 
-// Moving right: she slips aside on the wind, spins, and kicks a gale.
+// Moving right: she slips aside on the wind, a palm turns with her, and a kick throws a gale.
 export const AIR_SIDE: readonly MeleeAbility[] = [
   m("air_slip_right", "Slipping Gust", 6, 2.0, 0.85, 260, 240, DODGE_RIGHT, R(0.4), { step: 0, side: 3.2, evade: 300 }),
-  m("air_compasso", "Meia Lua de Compasso", 11, 2.5, 1.1, 420, 340, MEIA_COMPASSO, RF(0.55), { step: 0, side: 1.4 }),
+  m("air_circling_palm", "Circling Palm", 8, 2.3, 1.0, 300, 250, WHIRL, BOTH(0.5), { step: 0.2, side: 1.6 }),
   // A cartwheel that carries her all the way across (the clip goes left; mirrored to the right).
   m("air_au_right", "Au Breeze", 8, 2.2, 1.0, 380, 320, AU, LF(0.5), { step: 0, side: 4.2, evade: 600, stepAll: true, mirrorWhen: 1 }),
   // A spin away and an aerial, no hands (the clip goes right; mirrored to the left).
   m("air_aerial_right", "Aerial Drift", 11, 2.4, 1.15, 700, 340, AERIAL, FEET(0.55), { step: 0, side: 4.4, evade: 700, stepAll: true, mirrorWhen: -1 }),
-  m("air_chapa_low", "Chapa Giratoria", 11, 2.5, 1.1, 400, 320, CHAPA_GIRO_LOW, RF(0.55), { step: 0.5, side: 1.2 }),
-  m("air_spinning_chapa", "Spinning Chapa", 13, 2.6, 1.2, 440, 380, CHAPA_GIRO, RF(0.6), { step: 0.8, cooldown: 700, fx: "gust" }),
+  m("air_spinning_chapa", "Spinning Gale", 13, 2.6, 1.2, 440, 380, CHAPA_GIRO, RF(0.6), { step: 0.8, cooldown: 700, fx: "gust" }),
 ];
-// Moving left: she slips the other way, a jumping spin kick, then a kick off the floor that bursts outward.
+// Moving left: the same circle the other way, ending in a kick off the floor.
 export const AIR_SIDE_LEFT: readonly MeleeAbility[] = [
   m("air_slip_left", "Slipping Palm", 6, 2.0, 0.85, 260, 240, DODGE_LEFT, L(0.4), { step: 0, side: 3.2, evade: 300 }),
-  m("air_queshada", "Queshada", 11, 2.5, 1.1, 380, 320, QUESHADA, LF(0.55), { step: 0, side: 1.4 }),
+  m("air_circling_palm_left", "Circling Palm", 8, 2.3, 1.0, 300, 250, WHIRL, BOTH(0.5), { step: 0.2, side: 1.6 }),
   m("air_au_left", "Au Breeze", 8, 2.2, 1.0, 380, 320, AU, LF(0.5), { step: 0, side: 4.2, evade: 600, stepAll: true }),
   m("air_aerial_left", "Aerial Drift", 11, 2.4, 1.15, 700, 340, AERIAL, FEET(0.55), { step: 0, side: 4.4, evade: 700, stepAll: true, mirrorWhen: -1 }),
   m("air_rasteira_spin", "Rasteira Spin", 11, 2.4, 1.1, 400, 320, RASTEIRA_2, RF(0.55), { step: 0, side: 1.2 }),
@@ -187,13 +181,13 @@ const flurryStep = (id: string, windupMs: number, anim: AnimCut, limb: Limb, dam
   cooldownMs: 0, windupMs, activeMs: 70, recoveryMs: 100, anim, limb, blendMs: 80,
 });
 
-/** Baguazhang, with capoeira's flow. Circling and evasive. */
+/** Baguazhang. Circling and evasive: the palms bend the air, the kicks finish. */
 export const baguazhang: StyleDef = {
   id: "baguazhang",
   name: "Baguazhang",
-  art: "Baguazhang, with capoeira's flow",
+  art: "Baguazhang",
   element: "air",
-  summary: "Circling and evasive. Palm strikes that throw gusts, spinning kicks that cut the air, a double jump, flight on the wind, a glide, and a tornado.",
+  summary: "Circling and evasive. Palms draw the air and let it go; kicks finish and throw it. A double jump, flight on the wind, a glide, and a tornado.",
   // What each combo is called in the move list.
   comboNames: { light: "Gale Palm", heavy: "Hurricane Ring", heavyForward: "Typhoon", heavyBack: "Vacuum", heavySide: "Cyclone Step", forward: "Wind Rush", back: "Backdraft", side: "Circling Breeze", sideLeft: "Turning Gust", air: "Sky Dance", slam: "Falling Gale", shot: "Wind Volley" },
   stance: "/animations/aera/fight-idle.fbx",
@@ -222,14 +216,13 @@ export const baguazhang: StyleDef = {
     ultimate: {
       id: "eye_of_the_storm", name: "Eye of the Storm", maxCharge: 100, startCharge: 100, chargePerDamage: 1.6,
       rush,
-      // She rides the wind in, then a storm of kicks: a snapping martelo, a
-      // spinning compasso, the armada, a kick off the floor, then the whirlwind
+      // She rides the wind in, palms throwing gusts, one kick, then the whirlwind
       // closes into a sphere of wind round them and carries them off, spinning,
       // until it bursts and throws them down.
       flurry: [
-        flurryStep("storm_martelo", 200, MARTELO, LF(0.55), 9),
-        flurryStep("storm_compasso", 260, MEIA_COMPASSO, RF(0.6), 11),
-        flurryStep("storm_armada", 280, ARMADA, LF(0.6), 12),
+        flurryStep("storm_palm", 180, GUST, R(0.5), 8),
+        flurryStep("storm_spiral", 220, WHIRL, BOTH(0.55), 10),
+        flurryStep("storm_martelo", 240, MARTELO, LF(0.55), 11),
         { ...flurryStep("storm_chao", 320, MARTELO_CHAO, RF(0.65), 13), fx: "shockwave" as const },
         { ...flurryStep("storm_finisher", 460, WHIRL, BOTH(0.85), 24), name: "Eye of the Storm", range: 3, radius: 1.6, activeMs: 140, recoveryMs: 560, fx: "sphere" as const },
       ],
