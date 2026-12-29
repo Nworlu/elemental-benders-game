@@ -13,6 +13,7 @@ import { OnlineLobby } from "@/components/ui/OnlineLobby";
 import { getNet } from "./net/net";
 import { iceWalls, particles, projectiles, spawnIceWall, spawnTechnique, techniques } from "./combat/effectsState";
 import { CombatHud } from "@/components/ui/CombatHud";
+import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { MatchHud } from "@/components/ui/MatchHud";
 import { PauseOverlay } from "@/components/ui/PauseOverlay";
 import { TitleScreen } from "@/components/ui/TitleScreen";
@@ -85,7 +86,7 @@ export default function GameCanvas() {
     <div className="fixed inset-0 bg-[#0b0d12]">
       {inArena && (
         // (the fight's code is normally loaded by now, with the fighters; if not, the loading screen stays up for it)
-        <Suspense fallback={<LoadingScreen progress={null} />}>
+        <Suspense fallback={<LoadingScreen progress={null} bare />}>
           <ArenaCanvas key={match.matchKey} match={match} />
         </Suspense>
       )}
@@ -109,21 +110,6 @@ export default function GameCanvas() {
         </>
       ))}
       <PadChrome />
-    </div>
-  );
-}
-
-/** "Entering the arena", and how much of the fighters' models and moves has arrived. */
-function LoadingScreen({ progress }: { progress: MatchState["loadProgress"] }) {
-  const pct = progress && progress.total ? (100 * progress.done) / progress.total : 0;
-  return (
-    <div className="absolute inset-0 grid place-items-center">
-      <div className="flex w-64 flex-col items-center gap-4">
-        <p className="text-sm tracking-[0.3em] text-white/70 uppercase">Entering the arena…</p>
-        <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-          <div className="h-full bg-amber-300/80 transition-[width] duration-200" style={{ width: `${pct}%` }} />
-        </div>
-      </div>
     </div>
   );
 }

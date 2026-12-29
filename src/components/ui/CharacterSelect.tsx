@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DIFFICULTIES, DIFFICULTY_ORDER } from "@/game/match/difficulty";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { ELEMENT_COLOUR, ROSTER, rosterEntry } from "@/game/match/roster";
 import type { RosterEntry } from "@/game/match/roster";
 import { ARENAS } from "@/game/world/arenas";
+import type { ArenaId } from "@/game/world/arenas";
 import { useMyFighters } from "@/game/custom/customRegistry";
 import { FEATURES } from "@/game/features";
 import { masteryOf } from "@/game/progress/progress";
@@ -13,162 +14,160 @@ import { useProgress } from "@/game/progress/progressStore";
 import { badgeFor } from "@/game/progress/unlocks";
 import { BadgeMark } from "./ProgressScreen";
 
-type Side = "p1" | "cpu";
+type Step = "p1" | "cpu" | "arena";
 
-/** Pick your fighter, the CPU's fighter, the difficulty and the arena. */
+const YOU = "#4aa3ff", CPU = "#ff5a4d";
+const TITLE: Record<Step, string> = { p1: "Choose your fighter", cpu: "Choose the opponent", arena: "Choose the arena" };
+
+function anyFighter(): RosterEntry {
+  const ready = ROSTER.filter((r) => r.ready);
+  return ready[Math.floor(Math.random() * ready.length)];
+}
+
+/**
+ * Three quick choices, each a screen of its own: your fighter, the CPU's, then
+ * the arena and how hard the CPU fights. The two fighters stand at the sides
+ * all the while, and whoever is under the selection is shown there at once.
+ */
 export function CharacterSelect() {
   const { setup, intent, error } = useMatch();
   const versus = intent === "versus";
-  const [side, setSide] = useState<Side>("p1");
+  const [step, setStep] = useState<Step>("p1");
+  /** The fighter or arena under the selection (not picked yet). */
+  const [hot, setHot] = useState<string | null>(null);
+  const start = useRef<HTMLButtonElement>(null);
+  const mine = useMyFighters();
   // Load the picked fighters while the rest is chosen, so the fight opens sooner.
   useEffect(() => {
     matchActions.warmFighter(setup.p1);
     if (versus) matchActions.warmFighter(setup.cpu);
   }, [setup.p1, setup.cpu, versus]);
+
+  const steps: Step[] = versus ? ["p1", "cpu", "arena"] : ["p1", "arena"];
+  const at = steps.indexOf(step);
+  const go = (to: Step) => {
+    setHot(null);
+    setStep(to);
+  };
+  const back = () => (at > 0 ? go(steps[at - 1]) : matchActions.goTitle());
   const choose = (r: RosterEntry) => {
-    if (!r.ready) return;
-    matchActions.setSetup(side === "p1" ? { p1: r.id } : { cpu: r.id });
-    if (side === "p1" && versus) setSide("cpu");
+    if (!r.ready || step === "arena") return;
+    matchActions.setSetup(step === "p1" ? { p1: r.id } : { cpu: r.id });
+    go(steps[at + 1]);
   };
-  const randomCpu = () => {
-    const ready = ROSTER.filter((r) => r.ready);
-    matchActions.setSetup({ cpu: ready[Math.floor(Math.random() * ready.length)].id });
-  };
-  const mine = useMyFighters();
-  const pickedFor = (id: string) => (setup.p1 === id ? ["p1"] : []).concat(versus && setup.cpu === id ? ["cpu"] : []);
-  const p1 = rosterEntry(setup.p1);
-  const cpu = rosterEntry(setup.cpu);
+  const begin = () => void (versus ? matchActions.startVersus() : matchActions.startTraining());
+
+  const p1 = rosterEntry(step === "p1" && hot ? hot : setup.p1) ?? ROSTER[0];
+  const cpu = rosterEntry(step === "cpu" && hot ? hot : setup.cpu) ?? ROSTER[1];
+  const arena = ARENAS.find((a) => a.id === (step === "arena" && hot ? hot : setup.arena)) ?? ARENAS[0];
+  const picked = step === "cpu" ? setup.cpu : setup.p1;
+  const watch = (id: string) => ({ onFocus: () => setHot(id), onMouseEnter: () => setHot(id), onMouseLeave: () => setHot(null) });
+  const accent = step === "cpu" ? CPU : YOU;
 
   return (
-    <div className="absolute inset-0 overflow-y-auto bg-[#0b0d12] text-white">
-      <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-7 px-6 py-6">
-        <header className="flex items-center justify-between">
-          <button type="button" data-pad="back" onClick={() => matchActions.goTitle()} className="text-xs tracking-[0.3em] text-white/55 uppercase hover:text-white">
-            ← Back
-          </button>
-          <h1 className="font-display text-2xl tracking-wide">{versus ? "Choose your fighters" : "Choose a fighter to train"}</h1>
-          <span className="w-16" />
+    <div className="absolute inset-0 overflow-hidden bg-[#0b0d12] font-ui text-white">
+      {/* The arena behind everything: faint while the fighters are chosen, then the picture itself. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img key={arena.id} src={`/arenas/${arena.id}.jpg`} alt="" className={`fade-up absolute inset-0 h-full w-full object-cover transition-[filter] duration-500 ${step === "arena" ? "brightness-75" : "brightness-[0.28] saturate-50"}`} />
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(7,9,14,0.75)_0%,rgba(7,9,14,0.05)_24%,rgba(7,9,14,0.35)_44%,rgba(7,9,14,0.9)_100%)]" />
+
+      <Standing entry={p1} who="You" colour={YOU} active={step === "p1"} slim={step === "arena"} />
+      {versus && <Standing entry={cpu} who="CPU" colour={CPU} active={step === "cpu"} waiting={step === "p1"} slim={step === "arena"} right />}
+
+      <button type="button" data-pad="back skip" onClick={back} className="absolute top-6 left-[3vw] z-20 bg-black/55 px-4 py-2 text-lg font-semibold text-white/85 transition hover:bg-black/80 hover:text-white">
+        Back
+      </button>
+
+      <div key={step} className={`pad-room absolute inset-y-0 z-10 flex flex-col items-center gap-5 pt-6 pb-6 max-md:inset-x-3 max-md:top-[36vh] ${step === "arena" ? (versus ? "inset-x-[25vw]" : "right-[12vw] left-[32vw]") : versus ? "inset-x-[32vw]" : "right-[10vw] left-[38vw]"}`}>
+        <header className="fade-up shrink-0 text-center">
+          <h1 className="font-display text-4xl leading-none font-bold drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] max-md:text-3xl">{TITLE[step]}</h1>
+          <div className="mt-4 flex justify-center gap-3" role="img" aria-label={`Choice ${at + 1} of ${steps.length}`}>
+            {steps.map((s, i) => <span key={s} className={`h-2.5 w-2.5 rotate-45 ${i <= at ? "bg-[#f1d89a]" : "bg-white/25"}`} />)}
+          </div>
         </header>
 
-        {/* The two fighters, facing off. */}
-        <section className={`grid gap-4 ${versus ? "grid-cols-[1fr_auto_1fr]" : "grid-cols-1 justify-items-center"} items-stretch max-md:grid-cols-1`}>
-          <FighterPanel entry={p1} label="You" accent="#4aa3ff" active={side === "p1"} onClick={() => setSide("p1")} />
-          {versus && <div className="self-center font-display text-3xl text-white/30">vs</div>}
-          {versus && (
-            <FighterPanel entry={cpu} label="CPU" accent="#ff4a3d" active={side === "cpu"} onClick={() => setSide("cpu")} mirrored />
-          )}
-        </section>
-
-        {/* The roster. */}
-        <section>
-          <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-xs tracking-[0.3em] text-white/50 uppercase">
-              Picking for <span className={side === "p1" ? "text-[#7cc0ff]" : "text-[#ff8a80]"}>{side === "p1" ? "you" : "the CPU"}</span>
-            </h2>
-            {versus && side === "cpu" && (
-              <button type="button" onClick={randomCpu} className="text-xs text-white/55 hover:text-white">
-                Random
-              </button>
-            )}
-          </div>
-          {/* Your own fighters first, then the heroes. */}
-          {FEATURES.customFighters && (<>
-          <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Your fighters</h3>
-          <div className="mb-5 grid grid-cols-4 gap-3 max-sm:grid-cols-2">
-            {mine.map((c) => {
-              const r = rosterEntry(c.id);
-              return r ? <RosterCard key={c.id} r={r} picked={pickedFor(r.id)} onClick={() => choose(r)} onEdit={() => matchActions.goCreator(c.id)} /> : null;
-            })}
-            <button
-              type="button"
-              onClick={() => matchActions.goCreator()}
-              className="grid aspect-[5/4] place-items-center rounded-sm border border-dashed border-white/20 text-center transition hover:border-[#e3c27a] hover:bg-[#e3c27a]/5"
-            >
-              <span>
-                <span className="block font-display text-3xl text-[#e3c27a]">+</span>
-                <span className="mt-1 block text-xs tracking-[0.2em] text-white/70 uppercase">New fighter</span>
-              </span>
-            </button>
-          </div>
-          </>)}
-          <h3 className="mb-2 text-[10px] tracking-[0.3em] text-white/40 uppercase">Heroes</h3>
-          <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-2">
-            {ROSTER.map((r) => (
-              <RosterCard key={r.id} r={r} picked={pickedFor(r.id)} onClick={() => choose(r)} />
-            ))}
-          </div>
-        </section>
-
-        {versus && (
-          <section>
-            <h2 className="mb-2 text-xs tracking-[0.3em] text-white/50 uppercase">Difficulty</h2>
-            <div className="grid grid-cols-4 gap-2 max-sm:grid-cols-2">
-              {DIFFICULTY_ORDER.map((d) => {
-                const on = setup.difficulty === d;
-                return (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => matchActions.setSetup({ difficulty: d })}
-                    className={`rounded-sm border px-4 py-3 text-left transition ${on ? "border-[#e3c27a] bg-[#e3c27a]/12" : "border-white/12 hover:border-white/40"}`}
-                  >
-                    <div className={`font-display text-base ${on ? "text-[#f1d89a]" : ""}`}>{DIFFICULTIES[d].label}</div>
-                    <div className="mt-1 text-[11px] leading-snug text-white/55">{DIFFICULTIES[d].blurb}</div>
-                  </button>
-                );
+        {step !== "arena" ? (
+          <div className="fade-up flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto p-2" style={{ animationDelay: "60ms" }}>
+            <div className="grid shrink-0 grid-cols-4 gap-2 max-md:grid-cols-3">
+              {/* Your own fighters first, then the heroes. */}
+              {FEATURES.customFighters && mine.map((c) => {
+                const r = rosterEntry(c.id);
+                return r ? <Card key={c.id} r={r} accent={accent} start={picked === r.id} onClick={() => choose(r)} onEdit={() => matchActions.goCreator(c.id)} {...watch(r.id)} /> : null;
               })}
+              {ROSTER.map((r) => <Card key={r.id} r={r} accent={accent} start={picked === r.id} onClick={() => choose(r)} {...watch(r.id)} />)}
+              {step === "cpu" ? <Other sign="?" label="Surprise me" onFocus={() => setHot(null)} onClick={() => choose(anyFighter())} />
+                : FEATURES.customFighters && <Other sign="+" label="New fighter" onFocus={() => setHot(null)} onClick={() => matchActions.goCreator()} />}
             </div>
-          </section>
-        )}
-
-        <section>
-          <h2 className="mb-2 text-xs tracking-[0.3em] text-white/50 uppercase">Arena</h2>
-          <div className="grid grid-cols-4 gap-2 max-md:grid-cols-2">
-            {ARENAS.map((a) => {
-              const on = setup.arena === a.id;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => matchActions.setSetup({ arena: a.id })}
-                  className={`overflow-hidden rounded-sm border text-left transition ${on ? "border-[#e3c27a]" : "border-white/12 hover:border-white/40"}`}
-                >
-                  <div className="h-16" style={{ background: `linear-gradient(135deg, ${a.swatch[0]} 0%, ${a.swatch[1]} 60%, ${a.swatch[2]} 100%)` }} />
-                  <div className="px-3 py-2">
-                    <div className={`font-display text-sm ${on ? "text-[#f1d89a]" : ""}`}>{a.name}</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-white/50">{a.blurb}</div>
-                  </div>
-                </button>
-              );
-            })}
           </div>
-        </section>
-
-        {error && <p className="rounded-sm border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">Could not start: {error}</p>}
-
-        <footer className="mt-auto flex items-center justify-end gap-3 pb-2">
-          <button
-            type="button"
-            onClick={() => void (versus ? matchActions.startTraining() : matchActions.startVersus())}
-            className="px-4 py-3 text-xs tracking-[0.25em] text-white/55 uppercase hover:text-white"
-          >
-            {versus ? "Train instead" : "Fight the CPU instead"}
-          </button>
-          <button
-            type="button"
-            data-pad="default"
-            onClick={() => void (versus ? matchActions.startVersus() : matchActions.startTraining())}
-            className="border border-[#e3c27a] bg-[#e3c27a] px-10 py-3 font-display text-lg tracking-widest text-[#14110a] transition hover:bg-[#f1d89a]"
-          >
-            {versus ? "Fight" : "Train"}
-          </button>
-        </footer>
+        ) : (
+          <div className="fade-up flex min-h-0 w-full flex-1 flex-col justify-end gap-4 overflow-y-auto p-2" style={{ animationDelay: "60ms" }}>
+            <div className="shrink-0 text-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+              <h2 className="font-display text-3xl font-bold">{arena.name}</h2>
+              <p className="mx-auto mt-1 min-h-[2.6em] max-w-[34rem] text-lg leading-snug text-balance font-medium text-white/95">{arena.blurb}</p>
+            </div>
+            <div className="flex shrink-0 flex-wrap justify-center gap-2.5">
+              {ARENAS.map((a) => (
+                <ArenaCard key={a.id} id={a.id} name={a.name} on={setup.arena === a.id} onClick={() => { matchActions.setSetup({ arena: a.id }); start.current?.focus(); }} {...watch(a.id)} />
+              ))}
+            </div>
+            {versus && (
+              <div className="shrink-0">
+                <div role="group" aria-label="Difficulty" className="grid grid-cols-4 gap-1.5">
+                  {DIFFICULTY_ORDER.map((d) => {
+                    const on = setup.difficulty === d;
+                    return (
+                      <button key={d} type="button" aria-pressed={on} onFocus={() => setHot(null)} onClick={() => matchActions.setSetup({ difficulty: d })} className={`px-2 py-2.5 text-xl leading-none font-semibold transition-colors ${on ? "bg-[#f1d89a] text-[#171106]" : "bg-black/65 text-white/85 hover:bg-black/85 hover:text-white"}`}>
+                        {DIFFICULTIES[d].label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-center text-lg leading-snug font-medium text-white/90 drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)]">{DIFFICULTIES[setup.difficulty].blurb}</p>
+              </div>
+            )}
+            {error && <p role="alert" className="shrink-0 bg-red-950/90 px-4 py-2 text-lg text-red-100">Could not start: {error}</p>}
+            <div className="flex shrink-0 items-center justify-center gap-3">
+              <button ref={start} type="button" data-pad="start" data-pad-label={versus ? "Fight" : "Train"} onFocus={() => setHot(null)} onClick={begin} className="act px-14 py-3.5 text-[1.7rem] leading-none font-bold">
+                {versus ? "Fight" : "Train"}
+              </button>
+              <button type="button" onFocus={() => setHot(null)} onClick={() => void (versus ? matchActions.startTraining() : matchActions.startVersus())} className="row px-4 py-3 text-lg font-semibold text-white/85">
+                {versus ? "Train instead" : "Fight the CPU instead"}
+              </button>
+            </div>
+          </div>
+        )}
+        {step !== "arena" && error && <p role="alert" className="shrink-0 bg-red-950/90 px-4 py-2 text-lg text-red-100">Could not start: {error}</p>}
       </div>
     </div>
   );
 }
 
-function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: string[]; onClick: () => void; onEdit?: () => void }) {
+type Watch = { onFocus: () => void; onMouseEnter: () => void; onMouseLeave: () => void };
+
+/** One of the two fighters, the height of the screen at its side. */
+function Standing({ entry, who, colour, active, waiting, slim, right }: { entry: RosterEntry; who: string; colour: string; active: boolean; waiting?: boolean; slim?: boolean; right?: boolean }) {
+  const element = ELEMENT_COLOUR[entry.element];
+  return (
+    <div
+      className={`absolute top-0 h-full transition-[width,opacity,filter] duration-300 ease-out ${slim ? "w-[24vw]" : "w-[33vw]"} max-md:h-[34vh] max-md:w-1/2 ${right ? "right-0" : "left-0"} ${waiting ? "opacity-40 grayscale" : ""}`}
+      style={{ clipPath: right ? "polygon(0 0, 100% 0, 100% 100%, 22% 100%)" : "polygon(0 0, 100% 0, 78% 100%, 0 100%)" }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img key={entry.id} src={entry.portrait} alt="" className={`fade-up absolute inset-0 h-full w-full ${entry.custom ? "object-contain p-[4vw]" : "object-cover object-top"}`} />
+      <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 42%, ${element}aa 78%, #0b0d12 112%)` }} />
+      {/* (whose turn it is to be chosen: a bright edge in their colour) */}
+      <div className="absolute inset-0 transition-opacity duration-300" style={{ opacity: active ? 1 : 0, background: right ? `linear-gradient(to left, transparent 88%, ${colour})` : `linear-gradient(to right, transparent 88%, ${colour})` }} />
+      <div className={`absolute bottom-20 w-[68%] drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] max-md:bottom-3 ${right ? "right-[3vw] text-right" : "left-[3vw]"}`}>
+        <p className="inline-block px-2 py-0.5 text-lg leading-tight font-bold text-[#0b0d12]" style={{ background: colour }}>{who}</p>
+        <p className="mt-2 font-display text-6xl leading-none font-bold max-md:text-3xl">{entry.name}</p>
+        <p className="mt-2 text-xl leading-tight font-semibold">{entry.style}</p>
+        {!slim && <p className="mt-1.5 min-h-[5.2em] text-lg leading-snug font-medium text-white/90 max-md:hidden">{entry.tagline}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Card({ r, accent, start, onClick, onEdit, ...watch }: { r: RosterEntry; accent: string; start: boolean; onClick: () => void; onEdit?: () => void } & Watch) {
   // Its mastery, once it has fought: the level and its badge.
   const { progress } = useProgress();
   const fought = !!progress.fighters[r.id];
@@ -177,39 +176,27 @@ function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: st
     <div className="relative">
       <button
         type="button"
+        data-pad={start ? "default" : undefined}
         disabled={!r.ready}
         onClick={onClick}
-        className={`group relative block aspect-[5/4] w-full overflow-hidden rounded-sm border text-left transition ${
-          r.ready ? "border-white/15 hover:border-white/60" : "cursor-not-allowed border-white/5 opacity-45 grayscale"
-        }`}
+        {...watch}
+        className={`group relative block h-[10.6rem] w-full overflow-hidden bg-[#151923] text-left ${r.ready ? "" : "cursor-not-allowed opacity-45 grayscale"}`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={r.portrait} alt={r.name} className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105" />
-        <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 45%, ${ELEMENT_COLOUR[r.element]}cc 100%)` }} />
-        <div className="absolute inset-x-0 bottom-0 p-3">
-          <div className="flex items-center gap-2">
-            <span className="font-display text-lg leading-none">{r.name}</span>
-            {badge && <BadgeMark badge={badge} />}
-            {fought && <span className="text-[10px] text-white/70 tabular-nums">M{masteryOf(progress, r.id).level}</span>}
-          </div>
-          <div className="mt-1 text-[10px] tracking-[0.2em] text-white/75 uppercase">
-            {r.ready ? `${r.element} · ${r.style}` : "Coming soon"}
-          </div>
-        </div>
-        <div className="absolute top-2 left-2 flex gap-1">
-          {picked.map((p) => (
-            <span key={p} className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold ${p === "p1" ? "bg-[#4aa3ff] text-black" : "bg-[#ff4a3d] text-black"}`}>
-              {p === "p1" ? "YOU" : "CPU"}
-            </span>
-          ))}
-        </div>
+        <img src={r.portrait} alt="" className={`absolute inset-0 h-full w-full transition-transform duration-300 group-hover:scale-107 group-focus:scale-107 ${r.custom ? "object-contain p-6" : "object-cover object-[50%_8%]"}`} />
+        <span className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 52%, ${ELEMENT_COLOUR[r.element]} 118%)` }} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`/emblems/${r.element}.svg`} alt={r.element} className="absolute top-1.5 right-1.5 h-6 w-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+        <span className="absolute inset-x-2.5 bottom-1.5 flex items-center gap-2 text-2xl leading-tight font-bold drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)]">
+          {r.name}
+          {badge && <BadgeMark badge={badge} />}
+          {fought && <span className="ml-auto text-base font-semibold tabular-nums" title="Mastery level">{masteryOf(progress, r.id).level}</span>}
+          {!r.ready && <span className="text-base">Coming soon</span>}
+        </span>
+        {start && <span className="absolute inset-0" style={{ boxShadow: `inset 0 0 0 0.2rem ${accent}` }} />}
       </button>
       {onEdit && (
-        <button
-          type="button"
-          onClick={onEdit}
-          className="absolute top-2 right-2 rounded-sm bg-black/55 px-2 py-0.5 text-[10px] tracking-[0.15em] text-white/80 uppercase backdrop-blur hover:bg-black/80 hover:text-white"
-        >
+        <button type="button" onClick={onEdit} className="absolute top-1.5 left-1.5 bg-black/75 px-2.5 py-0.5 text-base font-semibold text-white/90 hover:bg-black hover:text-white">
           Edit
         </button>
       )}
@@ -217,25 +204,21 @@ function RosterCard({ r, picked, onClick, onEdit }: { r: RosterEntry; picked: st
   );
 }
 
-function FighterPanel({ entry, label, accent, active, onClick, mirrored }: {
-  entry: RosterEntry | undefined; label: string; accent: string; active: boolean; onClick: () => void; mirrored?: boolean;
-}) {
-  if (!entry) return null;
+/** The last card: not a fighter, but a way to get one. */
+function Other({ sign, label, onClick, onFocus }: { sign: string; label: string; onClick: () => void; onFocus: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`relative flex h-56 w-full max-w-xl overflow-hidden rounded-sm border text-left transition ${mirrored ? "flex-row-reverse text-right" : ""}`}
-      style={{ borderColor: active ? accent : "rgba(255,255,255,0.12)", boxShadow: active ? `0 0 0 1px ${accent}55, 0 10px 40px -12px ${accent}66` : undefined }}
-    >
+    <button type="button" onClick={onClick} onFocus={onFocus} className="grid h-[10.6rem] place-items-center bg-black/50 text-center text-lg leading-tight font-semibold text-white/85 transition hover:bg-black/75 hover:text-white focus:bg-black/75">
+      <span><span className="mb-1 block font-display text-5xl leading-none text-[#f1d89a]">{sign}</span>{label}</span>
+    </button>
+  );
+}
+
+function ArenaCard({ id, name, on, onClick, ...watch }: { id: ArenaId; name: string; on: boolean; onClick: () => void } & Watch) {
+  return (
+    <button type="button" data-pad={on ? "default" : undefined} aria-pressed={on} aria-label={name} onClick={onClick} {...watch} className="relative h-[5.1rem] w-[8.8rem] overflow-hidden bg-black shadow-[0_0.2rem_1rem_rgba(0,0,0,0.6)] transition hover:brightness-115">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={entry.portrait} alt={entry.name} className="h-full w-44 object-cover object-top" />
-      <div className="flex flex-1 flex-col justify-end gap-2 p-5" style={{ background: `linear-gradient(${mirrored ? "270deg" : "90deg"}, ${ELEMENT_COLOUR[entry.element]}33, transparent)` }}>
-        <div className="text-[10px] font-semibold tracking-[0.3em] uppercase" style={{ color: accent }}>{label}</div>
-        <div className="font-display text-4xl leading-none">{entry.name}</div>
-        <div className="text-[11px] tracking-[0.2em] text-white/70 uppercase">{entry.element} · {entry.style}</div>
-        <p className="text-xs leading-relaxed text-white/55">{entry.tagline}</p>
-      </div>
+      <img src={`/arenas/${id}.jpg`} alt="" className="h-full w-full object-cover" />
+      <span className="absolute inset-0" style={{ boxShadow: on ? "inset 0 0 0 0.2rem #f1d89a" : "inset 0 0 0 0.08rem rgba(255,255,255,0.3)" }} />
     </button>
   );
 }
