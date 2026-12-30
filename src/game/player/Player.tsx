@@ -129,9 +129,11 @@ export function Player({ fighterId }: { fighterId: string }) {
     if (model.current) model.current.rotation.order = "YXZ";
   }, []);
 
-  // Development only: movement mode, the attack, and how far the capsule is travelling.
+  // Development only, with ?debug=move in the address (it covers the buttons at the foot of
+  // the screen): movement mode, the attack, and how far the capsule is travelling.
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
+    if (new URLSearchParams(window.location.search).get("debug") !== "move") return;
     const f = getFighter(fighterId);
     if (!f?.human) return;
     const el = document.createElement("pre");
