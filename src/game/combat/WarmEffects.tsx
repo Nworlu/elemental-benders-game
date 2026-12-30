@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
-import type * as THREE from "three";
+import * as THREE from "three";
 
 /** Far below everything: drawn, but nothing of it can be seen. */
 const OUT_OF_SIGHT = -5000;
@@ -27,30 +27,50 @@ function hideAgain(group: THREE.Group, hidden: THREE.Object3D[]): void {
  * The effects wait, hidden, until a move needs them, and the graphics card only
  * prepares a shader the first time it is drawn: the first cast of a big move
  * froze the picture for a tenth of a second. So each one is drawn once, out of
- * sight, in the first frame of the arena, where the wait does not show.
+ * sight, as the arena opens, where the wait does not show.
  */
 export function WarmEffects({ children }: { children: ReactNode }) {
   const group = useRef<THREE.Group>(null);
+  const drawnRef = useRef(false);
   return (
     <>
-      <group ref={group}>{children}</group>
-      <WarmOnce group={group} />
+      <group ref={group}>
+        {children}
+        <DrawnLast drawnRef={drawnRef} />
+      </group>
+      <WarmOnce group={group} drawnRef={drawnRef} />
     </>
   );
 }
 
-/** (After the effects themselves, so it has the last word on what this frame shows.) */
-function WarmOnce({ group }: { group: RefObject<THREE.Group | null> }) {
-  const hidden = useRef<THREE.Object3D[] | null>(null);
+/**
+ * A speck, hidden like the effects and drawn after all of them: it notes that the picture has
+ * really been drawn. (The first frames of an arena draw nothing, while the glow is being set up.)
+ */
+function DrawnLast({ drawnRef }: { drawnRef: RefObject<boolean> }) {
+  const speck = useMemo(() => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshBasicMaterial({ transparent: true }));
+    m.visible = false;
+    m.frustumCulled = false;
+    m.renderOrder = 1e6;
+    return m;
+  }, []);
+  return <primitive object={speck} onAfterRender={() => { drawnRef.current = true; }} />;
+}
+
+/** (After the effects themselves, so it has the last word on what each frame shows.) */
+function WarmOnce({ group, drawnRef }: { group: RefObject<THREE.Group | null>; drawnRef: RefObject<boolean> }) {
+  const hidden = useRef<Set<THREE.Object3D>>(new Set());
   const done = useRef(false);
   useFrame(() => {
     if (done.current || !group.current) return;
-    if (!hidden.current) {
-      hidden.current = showAll(group.current);
-    } else {
-      hideAgain(group.current, hidden.current);
+    if (drawnRef.current) {
+      hideAgain(group.current, [...hidden.current]);
+      hidden.current.clear();
       done.current = true;
-      hidden.current = null;
+    } else {
+      // (every frame until then: an effect with nothing to show hides itself again)
+      for (const o of showAll(group.current)) hidden.current.add(o);
     }
   });
   return null;
