@@ -12,6 +12,7 @@ import {
   WAVE_COUNT, WAVE_FALL_MS, WAVE_RISE_MS, GEYSER_COUNT, GEYSER_RISE_MS, geysers,
   RING_MS, VORTEX_GATHER_MS, VORTEX_MS, VORTEX_RADIUS, iceShells, iceTiles, projectiles, pushRibbon, ribbons, shatter, spawnSpark, spawnSplash, splashes, waveDistance, waves,
 } from "./effectsState";
+import { FLAME } from "./shaderNoise";
 
 /** Up to this many fighters each get their own spout and water ring. */
 const FIGHTER_SLOTS = 2;
@@ -48,14 +49,14 @@ const NOISE = /* glsl */ `
 `;
 
 const RIBBON_VERT = /* glsl */ `
-  attribute vec2 aAge; // how old this point is (0..1), and how much seafoam the ribbon carries
+  attribute vec2 aAge; // how old this point is (0..1), and what the ribbon is made of (RIBBON_LOOK)
   varying vec2 vUv;
   varying float vAge;
-  varying float vFoam;
+  varying float vLook;
   void main() {
     vUv = uv;
     vAge = aAge.x;
-    vFoam = aAge.y;
+    vLook = aAge.y;
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -64,11 +65,25 @@ const RIBBON_FRAG = /* glsl */ `
   uniform float uTime;
   varying vec2 vUv;
   varying float vAge;
-  varying float vFoam;
+  varying float vLook;
   ${NOISE}
+  ${FLAME}
+  // Fire off a hand or a foot: noise races back along it and wears it into tongues toward its tail.
+  void drawFlame(float across, float along) {
+    float torn = smoothstep(0.15, 0.75, fbm(vec2(vUv.x * 7.0 - uTime * 6.5, vUv.y * 1.5 + 3.0)));
+    float lick = smoothstep(0.2, 0.8, fbm(vec2(vUv.x * 17.0 - uTime * 11.0, vUv.y * 2.6 - 7.0)));
+    float left = torn * 0.7 + lick * 0.3 + 0.42 - max(vAge, along) * 1.1 - across * across * 0.75;
+    float a = smoothstep(0.0, 0.07, left);
+    if (a < 0.01) discard;
+    // White-gold along its spine by the hand, red at the tail; its torn edges (where a tube's Fresnel would be) burn orange.
+    vec3 col = flame(clamp(left * 0.95 + (1.0 - along) * 0.22 - across * 0.2, 0.0, 1.0));
+    col = mix(col, vec3(2.2, 0.72, 0.08), (1.0 - smoothstep(0.02, 0.14, left)) * 0.8 * (1.0 - along * 0.6));
+    gl_FragColor = vec4(col, a);
+  }
   void main() {
     float across = abs(vUv.y);
     float along = vUv.x;
+    if (vLook > 1.5) { drawFlame(across, along); return; }
     float fade = (1.0 - along) * (1.0 - vAge);
     // A hard, wavering edge (stylized water is clipped, not blurred), thinning toward the tail.
     float wob = fbm(vec2(vUv.x * 6.0 - uTime * 3.0, vUv.y * 2.0)) - 0.5;
@@ -81,7 +96,7 @@ const RIBBON_FRAG = /* glsl */ `
     float lines = 1.0 - smoothstep(0.03, 0.09, cells(vec2(vUv.x * 5.0 - uTime * 3.2, vUv.y * 1.6), uTime * 2.0));
     col = mix(col, vec3(0.93, 0.99, 1.0), lines * 0.85);
     float a = 0.92;
-    if (vFoam > 0.0) {
+    if (vLook > 0.5) {
       // A special's ribbon: noise racing along it wears it away into wisps toward its tail, and its
       // rim (it always faces the camera, so its edge is where a tube's Fresnel would be) and the
       // torn edges are seafoam, brighter than white.
@@ -91,7 +106,7 @@ const RIBBON_FRAG = /* glsl */ `
       if (a < 0.01) discard;
       float rim = pow(clamp(across / max(width, 0.05), 0.0, 1.0), 3.0);
       float wisp = 1.0 - smoothstep(0.02, 0.2, left);
-      col = mix(col, vec3(0.56, 1.0, 0.88) * 1.9, clamp(rim * 0.85 + wisp, 0.0, 1.0) * vFoam);
+      col = mix(col, vec3(0.56, 1.0, 0.88) * 1.9, clamp(rim * 0.85 + wisp, 0.0, 1.0));
     }
     gl_FragColor = vec4(col, a);
   }
@@ -260,7 +275,7 @@ function updateRibbons(geoms: THREE.BufferGeometry[], now: number, cam: THREE.Ve
       pos.setXYZ(k + 3, p.x + _side2.x * w2, p.y + _side2.y * w2, p.z + _side2.z * w2);
       for (let q = 0; q < 4; q++) {
         uv.setXY(k + q, u, q % 2 === 0 ? -1 : 1);
-        age.setXY(k + q, a, rb.foam);
+        age.setXY(k + q, a, rb.look);
       }
     }
     pos.needsUpdate = true; uv.needsUpdate = true; age.needsUpdate = true;

@@ -18,7 +18,7 @@ import type { HipsAim } from "../animation/legs";
 import { applyInertia, undoInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
-import { coilOnLimb, dust, emitLimbFlame, pushRibbon, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
+import { RIBBON_LOOK, coilOnLimb, dust, emitLimbFlame, pushRibbon, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import { publishLimbPose } from "../combat/meleeLimbContact";
 import { getTarget } from "../combat/targets";
@@ -72,8 +72,8 @@ const FADE = 0.18; // seconds to cross-fade between clips
 const ATTACK_FADE = 0.12; // attacks blend in quicker than walking, but flow from the last move rather than snap
 const COMBO_FADE = 0.1; // one strike of a combo straight into the next
 const DODGE_FADE = 0.08; // a dash or dodge out of anything: at once
-/** The ribbons a water ultimate trails: off these bones (a foot only when it kicks), this wide (m), until this long after a blow (ms). */
-const TIDE_RIBBON = { bones: ["mixamorigRightHand", "mixamorigLeftHand", "mixamorigRightFoot", "mixamorigLeftFoot"], width: 0.13, striking: 0.18, afterMs: 90 } as const;
+/** The ribbons an ultimate trails: off these bones (a foot only when it kicks), this wide (m), until this long after a blow (ms). */
+const ULTIMATE_RIBBON = { bones: ["mixamorigRightHand", "mixamorigLeftHand", "mixamorigRightFoot", "mixamorigLeftFoot"], width: 0.13, striking: 0.18, afterMs: 90 } as const;
 const RUN_TIMESCALE = 0.95; // run clip speed at walkSpeed
 const SPRINT_TIMESCALE = 1.45; // and at sprintSpeed
 const LAND_MIN_SECONDS = 0.12; // landing time before running off
@@ -1403,16 +1403,17 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
 
-    // A water ultimate (Frozen Tide): ribbons of seafoam stream off both hands, and off
-    // the foot of a kick, from the first of each wind-up until its blow has landed.
-    if (waterLook && combat.specialActive && ability?.kind === "melee" && gameNow() - combat.actionStartedAt < ability.windupMs + ability.activeMs + TIDE_RIBBON.afterMs) {
-      for (const name of TIDE_RIBBON.bones) {
+    // An ultimate: ribbons of seafoam (Frozen Tide) or of flame (Ashen Tempest) stream off both
+    // hands, and off the foot of a kick, from the first of each wind-up until its blow has landed.
+    const ribbon = waterLook ? RIBBON_LOOK.seafoam : kit.element === "fire" ? RIBBON_LOOK.flame : null;
+    if (ribbon !== null && combat.specialActive && ability?.kind === "melee" && gameNow() - combat.actionStartedAt < ability.windupMs + ability.activeMs + ULTIMATE_RIBBON.afterMs) {
+      for (const name of ULTIMATE_RIBBON.bones) {
         const kicking = name === ability.limb?.bone;
         if (name.endsWith("Foot") && !kicking) continue;
         const bone = bones.get(name);
         if (!bone) continue;
         bone.getWorldPosition(_world);
-        pushRibbon(`tide:${fighterId}:${name}`, gameNow(), _world.x, _world.y, _world.z, kicking ? TIDE_RIBBON.striking : TIDE_RIBBON.width, 1);
+        pushRibbon(`ultimate:${fighterId}:${name}`, gameNow(), _world.x, _world.y, _world.z, kicking ? ULTIMATE_RIBBON.striking : ULTIMATE_RIBBON.width, ribbon);
       }
     }
 

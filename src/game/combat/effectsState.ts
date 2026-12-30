@@ -1,6 +1,7 @@
 // Pooled visual effects. Plain mutable data: the combat system fills it,
 // Effects.tsx draws it. Nothing is allocated per shot, hit or frame.
 
+import { clearTempests, spawnTempest } from "./tempest";
 import { clearTides, spawnTide } from "./tide";
 import type { Tide } from "./tide";
 
@@ -60,8 +61,11 @@ export function spawnProjectile(
 
 // --- particles ------------------------------------------------------------
 
-/** 0 = flame puff, 1 = spark, 2 = jet flame (cooler: tops out at yellow, so overlapping jets never blow out to white). */
-export type ParticleKind = 0 | 1 | 2;
+/** 0 = flame puff, 1 = spark, 2 = jet flame (cooler: tops out at yellow, so overlapping jets never blow out to white), 3 = a flake of ash (torn fire only). */
+export type ParticleKind = 0 | 1 | 2 | 3;
+
+/** The look of an ultimate's fire: tongues of flame torn by noise, sparks and ash, in place of puffs (see lookElem). */
+export const TORN_FIRE = 4;
 
 export type Particle = {
   alive: boolean;
@@ -74,7 +78,7 @@ export type Particle = {
   lifeMs: number;
   size: number;
   seed: number;
-  /** 0 fire, 1 water, 2 earth: the look of whoever made it (two fighters can bend different elements). */
+  /** 0 fire, 1 water, 2 earth, 3 air, 4 an ultimate's fire: the look of whoever made it (two fighters can bend different elements). */
   elem: number;
 };
 
@@ -92,7 +96,10 @@ export let earthLook = false;
 /** True while the fighter being updated is an air bender: effects spawn as pale streaks of wind. */
 export let airLook = false;
 
-/** 0 fire, 1 water, 2 earth: the current look as a number (stored on each particle). */
+/** True while the fire being made belongs to an ultimate: it is drawn as torn flames, not puffs. */
+let tornFire = false;
+
+/** 0 fire, 1 water, 2 earth, 3 air: the current look as a number. */
 export function lookElem(): number {
   return waterLook ? 1 : earthLook ? 2 : airLook ? 3 : 0;
 }
@@ -117,9 +124,11 @@ export function restoreLook(was: number): void {
 /**
  * Called when a fighter's frame begins: effects spawned from now on take its
  * element's look, belong to it, and its spout and water ring are the current ones.
+ * (`inUltimate`: a fire bender's burns as torn flames until it is over.)
  */
-export function bindFx(owner: string, element: string, fx: FighterFx): void {
+export function bindFx(owner: string, element: string, fx: FighterFx, inUltimate = false): void {
   fxOwner = owner;
+  tornFire = inUltimate && element === "fire";
   waterLook = element === "water";
   earthLook = element === "earth";
   airLook = element === "air";
@@ -139,6 +148,7 @@ function spawn(
   p.rise = rise; p.bornAt = now; p.lifeMs = lifeMs; p.size = size;
   p.seed = Math.random();
   p.elem = lookElem();
+  if (tornFire && p.elem === 0) p.elem = TORN_FIRE;
 }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -294,18 +304,20 @@ export const RIBBON_COUNT = 40;
 export const RIBBON_POINTS = 48;
 export const RIBBON_LIFE_MS = 560;
 export type RibbonPoint = { x: number; y: number; z: number; t: number };
-/** `foam`: how much seafoam it carries (0 plain water, 1 the ribbons off the hands of a special). */
-export type Ribbon = { key: string; alive: boolean; width: number; foam: number; lastT: number; pts: RibbonPoint[] };
-export const ribbons: Ribbon[] = Array.from({ length: RIBBON_COUNT }, () => ({ key: "", alive: false, width: 0.2, foam: 0, lastT: 0, pts: [] }));
+/** What a ribbon is made of: plain water, or (off the hands and feet in an ultimate) seafoam or flame. */
+export const RIBBON_LOOK = { water: 0, seafoam: 1, flame: 2 } as const;
+export type RibbonLook = (typeof RIBBON_LOOK)[keyof typeof RIBBON_LOOK];
+export type Ribbon = { key: string; alive: boolean; width: number; look: RibbonLook; lastT: number; pts: RibbonPoint[] };
+export const ribbons: Ribbon[] = Array.from({ length: RIBBON_COUNT }, () => ({ key: "", alive: false, width: 0.2, look: RIBBON_LOOK.water, lastT: 0, pts: [] }));
 
 /** Add a point to the ribbon named `key` (it is created on first use and fades once points stop coming). */
-export function pushRibbon(key: string, now: number, x: number, y: number, z: number, width: number, foam = 0): void {
+export function pushRibbon(key: string, now: number, x: number, y: number, z: number, width: number, look: RibbonLook = RIBBON_LOOK.water): void {
   let r = ribbons.find((q) => q.alive && q.key === key);
   if (!r) {
     r = ribbons.find((q) => !q.alive) ?? ribbons.reduce((a, b) => (a.lastT < b.lastT ? a : b));
     r.key = key; r.alive = true; r.pts.length = 0;
   }
-  r.width = width; r.foam = foam; r.lastT = now;
+  r.width = width; r.look = look; r.lastT = now;
   r.pts.push({ x, y, z, t: now });
   if (r.pts.length > RIBBON_POINTS) r.pts.shift();
 }
@@ -354,9 +366,10 @@ export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: 
  * Burning ground: where a stream of fire lands, the ground keeps burning for a
  * while and hurts whoever stands in it (CombatSystem: its owner's frame).
  */
-export type BurningPatch = { alive: boolean; owner: string; x: number; y: number; z: number; until: number; lastHit: number; lastFx: number };
+/** `torn`: lit by an ultimate, so it goes on burning as torn flames once that is over. */
+export type BurningPatch = { alive: boolean; owner: string; x: number; y: number; z: number; until: number; lastHit: number; lastFx: number; torn: boolean };
 export const BURNING_COUNT = 24;
-export const burning: BurningPatch[] = Array.from({ length: BURNING_COUNT }, () => ({ alive: false, owner: "", x: 0, y: 0, z: 0, until: 0, lastHit: 0, lastFx: 0 }));
+export const burning: BurningPatch[] = Array.from({ length: BURNING_COUNT }, () => ({ alive: false, owner: "", x: 0, y: 0, z: 0, until: 0, lastHit: 0, lastFx: 0, torn: false }));
 let nextBurning = 0;
 export function spawnBurning(now: number, owner: string, x: number, y: number, z: number, ms: number): void {
   // (a patch close to one already burning just keeps that one going)
@@ -364,7 +377,15 @@ export function spawnBurning(now: number, owner: string, x: number, y: number, z
     if (b.alive && b.owner === owner && Math.hypot(b.x - x, b.z - z) < 0.9) { b.until = Math.max(b.until, now + ms); return; }
   }
   const b = burning[nextBurning++ % BURNING_COUNT];
-  b.alive = true; b.owner = owner; b.x = x; b.y = y; b.z = z; b.until = now + ms; b.lastHit = 0; b.lastFx = 0;
+  b.alive = true; b.owner = owner; b.x = x; b.y = y; b.z = z; b.until = now + ms; b.lastHit = 0; b.lastFx = 0; b.torn = tornFire;
+}
+/** The flames on a patch of burning ground. */
+export function burningFx(now: number, b: BurningPatch): void {
+  const lick = () => spawnFlame(now, b.x + rand(-0.8, 0.8), b.y + 0.05, b.z + rand(-0.8, 0.8), 0, 1.1, 0, rand(0.3, 0.65), 520, 1.5);
+  for (let k = 0; k < 2; k++) {
+    if (b.torn) asTornFire(lick);
+    else lick();
+  }
 }
 /** The colliders of the ice walls (filled in by IceWalls), to tell a wall from the rest of the world. */
 export const iceWallColliders = new Set<number>();
@@ -556,6 +577,52 @@ export function tideFx(now: number, x: number, y: number, z: number, o: Pick<Tid
   restoreLook(was);
 }
 
+/** Run `make` with whatever fire it makes drawn as torn flames. */
+function asTornFire(make: () => void): void {
+  const was = borrowLook("fire"), torn = tornFire;
+  tornFire = true;
+  make();
+  tornFire = torn;
+  restoreLook(was);
+}
+
+/**
+ * Ashen Tempest let go at (x, y, z) on the ground: the wall of flame, the whirl
+ * and the scorched ground (tempest.ts, drawn by AshenTempestEffects), with
+ * flames, sparks and flakes of ash flung out ahead of them. `radius`: how far
+ * the blast hurts.
+ */
+export function tempestFx(now: number, x: number, y: number, z: number, radius: number): void {
+  spawnTempest(now, x, y, z, radius);
+  asTornFire(() => {
+    const n = Math.round(radius * 6);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rand(-0.1, 0.1);
+      const dx = Math.cos(a), dz = Math.sin(a), out = radius * rand(1.2, 2.2);
+      spawnSpark(now, x + dx * 0.6, y + 0.4, z + dz * 0.6, dx * out, rand(3, 9), dz * out, rand(0.07, 0.15), rand(600, 1100));
+      // (tongues of fire streaking out low along the ground)
+      if (i % 2 === 0) spawnFlame(now, x + dx * 0.6, y + 0.35, z + dz * 0.6, dx * out * 1.1, rand(0.4, 1.6), dz * out * 1.1, rand(0.7, 1.2), rand(320, 520), 0.8);
+      // (ash, thrown up on the heat to drift down after it)
+      if (i % 2 === 1) spawnAsh(now, x + dx * rand(0.4, 1.4), y + rand(0.4, 1.6), z + dz * rand(0.4, 1.4), dx * rand(0.5, 2.2), rand(2.2, 4.6), dz * rand(0.5, 2.2));
+    }
+  });
+}
+
+/** An ember or a flake of ash lifting off ground that is still hot, somewhere within `reach` of (x, y, z). */
+export function embersOff(now: number, x: number, y: number, z: number, reach: number): void {
+  const a = Math.random() * Math.PI * 2, r = reach * Math.sqrt(rand(0.12, 0.95));
+  const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+  asTornFire(() => {
+    if (Math.random() < 0.35) spawnAsh(now, px, y + 0.1, pz, rand(-0.4, 0.4), rand(1, 2), rand(-0.4, 0.4));
+    else spawn(now, 1, px, y + 0.05, pz, rand(-0.6, 0.6), rand(0.8, 2.4), rand(-0.6, 0.6), 0.2, rand(0.05, 0.1), rand(600, 1100));
+  });
+}
+
+/** One flake of ash: carried up, then falling slowly. (Only in torn fire's look.) */
+function spawnAsh(now: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+  spawn(now, 3, x, y, z, vx, vy, vz, -2.2, rand(0.1, 0.22), rand(1300, 2300));
+}
+
 /** A column of flame rising from the ground. */
 export function pillarFx(now: number, x: number, y: number, z: number): void {
   for (let i = 0; i < 26; i++) {
@@ -638,6 +705,7 @@ export function clearEffects(): void {
   for (const x of burning) x.alive = false;
   for (const x of techniques) { x.alive = false; x.victim = null; }
   clearTides();
+  clearTempests();
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */

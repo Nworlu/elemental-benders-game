@@ -11,7 +11,9 @@ import { EarthEffects } from "./EarthEffects";
 import { ShieldEffects } from "./ShieldEffects";
 import { TechniqueEffects } from "./TechniqueEffects";
 import { WaterEffects } from "./WaterEffects";
-import { PARTICLE_COUNT, particles, projectiles } from "./effectsState";
+import { PARTICLE_COUNT, TORN_FIRE, particles, projectiles } from "./effectsState";
+import { FLAME, NOISE } from "./shaderNoise";
+import { TEMPEST_MS, newTempestShape, tempestShape, tempests } from "./tempest";
 
 /*
  * Fire as camera-facing flame puffs, drawn procedurally in a shader.
@@ -23,7 +25,8 @@ import { PARTICLE_COUNT, particles, projectiles } from "./effectsState";
  * Each particle remembers the element of whoever made it, so a fire bender and
  * a water bender can fight side by side: the same particles are drawn in
  * three passes (fire glowing, water and dust solid), each pass
- * keeping only its own element's particles.
+ * keeping only its own element's particles. (An ultimate's fire has a pass of
+ * its own: see TORN_FRAGMENT.)
  */
 
 const VERTEX = /* glsl */ `
@@ -37,6 +40,7 @@ const VERTEX = /* glsl */ `
   uniform float uPass;
   uniform float uWater;
   uniform float uAir;
+  uniform float uTorn;
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
@@ -69,6 +73,23 @@ const VERTEX = /* glsl */ `
         right = across;
         up = axis;
       }
+    }
+    if (uTorn > 0.5 && aKind < 2.5) {
+      // A flame thrown out streaks along its path, its tongue trailing behind it; one left to
+      // burn where it is stands upright. (A spark is a short streak of light.)
+      vec2 d = vec2(dot(aVel, right), dot(aVel, up));
+      float l = length(d);
+      bool spark = aKind > 0.5 && aKind < 1.5;
+      float thrown = spark ? step(0.5, l) : smoothstep(3.0, 6.0, l);
+      if (thrown > 0.0) {
+        vec2 axis2 = mix(vec2(0.0, 1.0), -d / max(l, 1e-3), thrown);
+        axis2 /= max(length(axis2), 1e-3);
+        vec3 r0 = right, u0 = up;
+        right = r0 * axis2.y - u0 * axis2.x;
+        up = r0 * axis2.x + u0 * axis2.y;
+        stretch = 1.0 + min(l * (spark ? 0.22 : 0.07), spark ? 2.6 : 1.2) * thrown;
+      }
+      widthK = spark ? 0.42 : 1.0;
     }
     vStretch = stretch;
     vec3 world = aPos + (right * position.x * widthK + up * position.y * stretch) * aSize;
@@ -194,6 +215,66 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
+/**
+ * An ultimate's fire: tongues of flame, sparks and flakes of ash. None of them
+ * fades: noise racing up a flame tears it apart from its tip, a spark burns down
+ * to nothing, and ash crumbles, the edge of each still glowing as it goes.
+ */
+const TORN_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vLife;
+  varying float vSeed;
+  varying float vKind;
+  varying float vStretch;
+  ${NOISE}
+  ${FLAME}
+  float fbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.0; a *= 0.5; }
+    return v;
+  }
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    if (vKind > 2.5) {
+      // Ash: a ragged flake, turning over as it drifts.
+      float turn = vSeed * 6.28 + uTime * (1.5 + 3.0 * vSeed);
+      vec2 q = vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+      q.x /= 0.45 + 0.5 * abs(sin(turn * 0.7 + vSeed * 9.0));
+      float rag = noise(q * 2.6 + vSeed * 31.0);
+      float left = 0.78 - length(q) * 0.9 + (rag - 0.5) * 0.9 - vLife * vLife * 1.1;
+      if (left < 0.0) discard;
+      vec3 col = mix(vec3(0.05, 0.045, 0.045), vec3(0.26, 0.24, 0.23), rag);
+      float hot = (1.0 - smoothstep(0.0, 0.22, left)) * (1.0 - smoothstep(0.15, 0.75, vLife));
+      gl_FragColor = vec4(mix(col, vec3(2.3, 0.62, 0.07), hot), smoothstep(0.0, 0.08, left));
+      return;
+    }
+    if (vKind > 0.5 && vKind < 1.5) {
+      // A spark: white-gold, reddening as it burns down.
+      float left = 1.0 - length(p) - vLife * vLife * 0.9;
+      if (left < 0.0) discard;
+      gl_FragColor = vec4(flame(1.0 - vLife * 0.75) * 1.25, smoothstep(0.0, 0.25, left));
+      return;
+    }
+    // A tongue of flame: round at the foot, drawn out to a point that whips about.
+    float up = vUv.y;
+    float whip = (noise(vec2(up * 2.2 - uTime * 4.0, vSeed * 17.0)) - 0.5) * 1.1 * up;
+    float halfWidth = 0.66 * pow(max(0.0, 1.0 - up), 0.75) * smoothstep(0.0, 0.26, up);
+    float body = 1.0 - abs(p.x + whip) / max(halfWidth, 0.02);
+    float n = fbm(vec2(p.x * 2.4 + vSeed * 13.0, up * 3.2 - uTime * 3.4 - vSeed * 7.0));
+    float left = min(body, 1.0) * 0.75 + (n - 0.5) * 1.1 - vLife * (0.55 + 0.8 * up);
+    float a = smoothstep(0.0, 0.07, left) * smoothstep(0.0, 0.12, body);
+    // Close to the camera it is worn away too, so it never hides the fight.
+    a *= step(n * 0.5 + 0.25, smoothstep(0.9, 3.2, 1.0 / gl_FragCoord.w) + 0.25);
+    if (a < 0.01) discard;
+    float heat = clamp(left * 1.05 + 0.16 - vLife * 0.55 - up * 0.12, 0.0, 1.0);
+    vec3 col = flame(heat);
+    float edge = 1.0 - smoothstep(0.01, 0.12, left);
+    col = mix(col, vec3(2.0, 0.55, 0.05), edge * 0.7 * (1.0 - vLife));
+    gl_FragColor = vec4(col, a * 0.95);
+  }
+`;
+
 type Attrs = Record<"pos" | "size" | "life" | "seed" | "kind" | "vel" | "elem", THREE.InstancedBufferAttribute>;
 
 /** Write the live particles into the instance buffers (runs every frame). */
@@ -240,6 +321,20 @@ function updateParticles(attrs: Attrs, materials: THREE.ShaderMaterial[], now: n
   attrs.elem.needsUpdate = true;
 }
 
+const _tempest = newTempestShape();
+/** The blast of a tempest lights what stands round it: put `light` at its heart (false: none is burning). */
+function lightTempest(light: THREE.PointLight, now: number): boolean {
+  const t = tempests.find((q) => q.alive && now - q.bornAt < TEMPEST_MS && tempestShape(q, now - q.bornAt, _tempest).light > 0);
+  if (!t) return false;
+  light.position.set(t.x, t.y + 1.5, t.z);
+  light.color.set(SHOT_LIGHT[0]);
+  light.distance = t.radius * 2.4;
+  light.intensity = 90 * tempestShape(t, now - t.bornAt, _tempest).light * (0.9 + 0.2 * Math.sin(now * 0.05));
+  return true;
+}
+
+/** How far a shot's light carries (m). */
+const SHOT_LIGHT_REACH = 8;
 /** Point-light colour for a shot of each element (fire, water, earth). */
 const SHOT_LIGHT = ["#ff8a2a", "#4aa8ff", "#c8a070", "#dff3ff"];
 const SHOT_LIGHT_POWER = [18, 3, 0, 2];
@@ -270,13 +365,19 @@ export function Effects() {
     const pass = (elem: number) => new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: clearOfCamera(FRAGMENT, elem === 0),
-      uniforms: { uTime: { value: 0 }, uPass: { value: elem }, uWater: { value: elem === 1 ? 1 : 0 }, uEarth: { value: elem === 2 ? 1 : 0 }, uAir: { value: elem === 3 ? 1 : 0 } },
+      uniforms: { uTime: { value: 0 }, uPass: { value: elem }, uWater: { value: elem === 1 ? 1 : 0 }, uEarth: { value: elem === 2 ? 1 : 0 }, uAir: { value: elem === 3 ? 1 : 0 }, uTorn: { value: 0 } },
       transparent: true,
       depthWrite: false,
       ...(elem === 0 ? GLOW_BLENDING : { blending: THREE.NormalBlending }),
       side: THREE.DoubleSide,
     });
-    return { geometry: g, materials: [pass(0), pass(1), pass(2), pass(3)], attrs };
+    const torn = new THREE.ShaderMaterial({
+      vertexShader: VERTEX,
+      fragmentShader: TORN_FRAGMENT,
+      uniforms: { uTime: { value: 0 }, uPass: { value: TORN_FIRE }, uWater: { value: 0 }, uEarth: { value: 0 }, uAir: { value: 0 }, uTorn: { value: 1 } },
+      transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide,
+    });
+    return { geometry: g, materials: [pass(0), pass(1), pass(2), pass(3), torn], attrs };
   }, []);
 
   useEffect(() => () => { geometry.dispose(); materials.forEach((m) => m.dispose()); }, [geometry, materials]);
@@ -308,7 +409,10 @@ export function Effects() {
     const light = lightRef.current;
     if (light) {
       const p = projectiles.find((q) => q.alive);
-      if (p) {
+      if (lightTempest(light, now)) {
+        // (a blast outshines any shot in the air)
+      } else if (p) {
+        light.distance = SHOT_LIGHT_REACH;
         light.position.set(p.x, p.y, p.z);
         light.color.set(SHOT_LIGHT[p.elem] ?? SHOT_LIGHT[0]);
         light.intensity = (SHOT_LIGHT_POWER[p.elem] ?? 18) * Math.min(2.6, p.radius / 0.35) * (0.9 + 0.2 * Math.sin(now * 0.04));
@@ -328,7 +432,7 @@ export function Effects() {
       <AirEffects />
       <TechniqueEffects />
       <ShieldEffects />
-      <pointLight ref={lightRef} color="#ff8a2a" intensity={0} distance={8} decay={2} />
+      <pointLight ref={lightRef} color="#ff8a2a" intensity={0} distance={SHOT_LIGHT_REACH} decay={2} />
       <pointLight ref={flightLightRef} color="#ff9a30" intensity={0} distance={11} decay={2} />
     </>
   );

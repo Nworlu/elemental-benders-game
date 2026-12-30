@@ -22,7 +22,7 @@ import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from ".
 import { playerState } from "../player/playerState";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
-import { burning, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
+import { burning, burningFx, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
 import type { Geyser } from "./effectsState";
 import { borrowLook, dragonWeave, restoreLook, spawnTechnique, techniques, TENTACLES, TENTACLE_LASH_MS, tentaclePoint, whipAngle, whipExtent, whipPoint } from "./effectsState";
 import type { Technique } from "./effectsState";
@@ -30,9 +30,10 @@ import type { Technique } from "./effectsState";
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
-import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, tideFx, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
+import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, tempestFx, tideFx, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { meleeUsesLimbContact, resolveMeleeContactMode } from "./meleeContactMode";
 import { limbSampleIsFresh, readLimbPose, resolveMeleeContact } from "./meleeLimbContact";
+import { WORLD_QUERY } from "../physicsGroups";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets, getTarget } from "./targets";
@@ -674,7 +675,12 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     addShake(Math.min(1, 0.6 * k));
   }
 
-  /** The Ashen Tempest finale: a ring of fire thrown outward, a pillar at the centre, and big damage. */
+  /** The height of the ground under a point (its own height, if there is none within 20 m). */
+  function groundUnder(x: number, y: number, z: number): number {
+    const hit = world.castRay(new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 }), 20, true, undefined, WORLD_QUERY);
+    return hit ? y - hit.timeOfImpact : y;
+  }
+
   /** A great blast: the ultimate's finish, or (with `own`) a special's nova, at its own size and damage. */
   function explosion(now: number, x: number, y: number, z: number, dir: { x: number; z: number }, own?: { radius: number; damage: number }) {
     const u = getKit().slots.ultimate;
@@ -719,7 +725,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       }
       tideFx(now, x, feet, z, { reach: radius * 0.78, height: 1.25, frost: radius, freezes: true });
     } else {
-      explosionFx(now, x, y, z, dir.x, dir.z);
+      // Ashen Tempest: he lets it go at the top of his leap, and it bursts from the ground below him.
+      tempestFx(now, x, groundUnder(x, y, z), z, radius);
     }
     addShake(1);
   }
@@ -1488,9 +1495,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       if (now > b.until) { b.alive = false; continue; }
       if (now - b.lastFx > 80) {
         b.lastFx = now;
-        for (let k = 0; k < 2; k++) {
-          spawnFlame(now, b.x + (Math.random() - 0.5) * 1.6, b.y + 0.05, b.z + (Math.random() - 0.5) * 1.6, 0, 1.1, 0, 0.3 + Math.random() * 0.35, 520, 1.5);
-        }
+        burningFx(now, b);
       }
       if (now - b.lastHit < 450) continue;
       for (const t of allTargets()) {

@@ -137,7 +137,7 @@ export function bindFighter(f: Fighter): void {
   bindInput(inputsLocked || f.combat.down ? NO_INPUT : f.input);
   bindKit(f.kit);
   bindPlayerBody(f.body);
-  bindFx(f.id, f.kit.element, f.fx);
+  bindFx(f.id, f.kit.element, f.fx, f.combat.specialActive);
   bindAttacker(f.id);
   bindDamageScale(f.damageMul);
 }

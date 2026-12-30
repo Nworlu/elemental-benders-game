@@ -19,6 +19,7 @@ import { arenaById } from "./world/arenas";
 import { GRAVITY } from "./player/playerConfig";
 import { DamageNumbers } from "./combat/DamageNumbers";
 import { Effects } from "./combat/Effects";
+import { AshenTempestEffects } from "./combat/AshenTempestEffects";
 import { FrozenTideEffects } from "./combat/FrozenTideEffects";
 import { WarmEffects } from "./combat/WarmEffects";
 import { Ground } from "./world/Ground";
@@ -134,6 +135,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
       <WarmEffects>
         <Effects />
         <FrozenTideEffects terrace={def.terrace} />
+        <AshenTempestEffects terrace={def.terrace} />
       </WarmEffects>
       <DamageNumbers />
       {process.env.NODE_ENV !== "production" && <JabContactViz />}
