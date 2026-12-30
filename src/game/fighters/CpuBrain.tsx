@@ -155,8 +155,8 @@ function think(me: Fighter, p: CpuProfile, b: Brain, now: number, dt: number): v
   // Aim the element at them: level when they stand, up when they are in the air.
   input.pitch = cpuPitch(fp.y - mp.y);
 
-  // Up close (and not closing in), it squares up to its opponent: a style with
-  // footwork (Aera's ginga) then circles and steps facing them.
+  // Up close (and not closing in), it squares up and steps facing them.
+  // A style with footwork clips uses those; every other style keeps its stance.
   input.lockTarget = d < 5 && b.plan !== "approach" && b.plan !== "refill" ? `fighter:${foe.id}` : null;
 
   // --- dodging -------------------------------------------------------------

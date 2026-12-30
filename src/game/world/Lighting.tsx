@@ -1,7 +1,7 @@
 "use client";
 
 import { Environment, Lightformer } from "@react-three/drei";
-import { Bloom, EffectComposer, HueSaturation, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { Bloom, EffectComposer, HueSaturation, N8AO, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import type { ArenaDef } from "./arenas";
 import { useQuality } from "../graphics";
@@ -39,13 +39,13 @@ export function PostEffects() {
   if (quality === "low") return null;
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>
-      <N8AO halfRes aoRadius={1.4} intensity={2.2} distanceFalloff={1.2} />
+      {/* Full resolution. Half resolution upsamples a second copy of the frame, and on a jump or a sprint that copy separates from the real one. */}
+      <N8AO halfRes={false} aoRadius={1.4} intensity={2.2} distanceFalloff={1.2} />
       {/* (few levels: a glow close round the fire, not a pale veil over the whole picture) */}
       <Bloom mipmapBlur levels={5} radius={0.7} luminanceThreshold={1.0} luminanceSmoothing={0.2} intensity={0.6} />
       <ToneMapping mode={ToneMappingMode.AGX} />
       {/* (AgX holds bright light gracefully but greys colour a little: give some back) */}
       <HueSaturation saturation={0.16} />
-      <SMAA />
       <Vignette offset={0.32} darkness={0.42} />
     </EffectComposer>
   );

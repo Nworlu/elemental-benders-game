@@ -48,7 +48,11 @@ export function moveRows(kit: Kit): { title: string; rows: Row[] }[] {
   if (t.levitate) movement.push({ input: "Flip, then hold Space", label: "Flight", moves: ["Levitate on the wind", "Double-tap Space to let go"] });
   else if (t.flight) movement.push({ input: "Flip, then hold Space", label: "Flight", moves: ["Rocket off on fire jets", "Double-tap a direction to boost"] });
   if (t.glide || kit.element === "fire") movement.push({ input: "Hold Space while falling", label: "Slow fall", moves: [kit.element === "fire" ? "Fire blasted down from the hands" : "Air blown down from the hands"] });
-  if (kit.footwork) movement.push({ input: "Locked on (F)", label: "Footwork", moves: ["Steps and circles facing the target"] });
+  movement.push({
+    input: "Locked on (F)",
+    label: "Footwork",
+    moves: [kit.footwork ? "Steps and circles facing the target" : "Walks while facing the target"],
+  });
   if (kit.element === "water") movement.push({ input: "Near a pool", label: "Water", moves: ["Draws water for every move; refills fast by a pool"] });
 
   return [

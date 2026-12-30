@@ -113,6 +113,9 @@ export type ComboNames = Partial<Record<ChainId | "slam", string>>;
 
 export type Footwork = { readonly forward: string; readonly back: string; readonly side: string; readonly speed: number };
 
+/** A character's own left and right combat steps, used only while locked on and strafing. */
+export type SideSteps = { readonly left: string; readonly right: string };
+
 /** A clip under /public, where to start it (seconds) and how fast to play it. */
 export type ClipOverride = { readonly file: string; readonly start?: number; readonly speed?: number };
 /** Body clips a style can replace: the falling pose, the landing, and getting up off the floor. */
@@ -140,6 +143,8 @@ export type CharacterDef = {
   traits?: Traits;
   /** The character's own names for its combos, over the style's. */
   comboNames?: ComboNames;
+  /** Left and right combat steps on this character's skeleton (not the style's shared footwork). */
+  sideSteps?: SideSteps;
 };
 
 export type Kit = {
@@ -158,6 +163,8 @@ export type Kit = {
   feel: Required<Feel>;
   /** Footwork while locked on to an opponent, if the style has its own. */
   footwork?: Footwork;
+  /** This character's left and right combat steps, if any. */
+  sideSteps?: SideSteps;
   /** The style's own body clips, if any. */
   clips?: StyleClips;
   /** The names of its combos (the style's, with the character's own over them). */
@@ -300,6 +307,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     stanceCut: style.stanceCut,
     feel,
     footwork: style.footwork,
+    sideSteps: character.sideSteps,
     clips: style.clips,
     comboNames: { ...style.comboNames, ...character.comboNames },
     abilities,
