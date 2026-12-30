@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { gameNow } from "../clock";
+import { gameNow, playNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
@@ -13,7 +13,7 @@ import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, pingPong, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
 import { formPlayback, formTimeScale } from "../animation/form";
-import { applyInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
+import { applyInertia, undoInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
 import { coilOnLimb, dust, emitLimbFlame, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
@@ -469,7 +469,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     }
     if (combat.down) {
       // Knocked out: falls back (or collapses) and stays down.
-      play(knockoutClip(combat.downAt).name, 1, 0, 0.1, Math.floor(combat.downAt));
+      const ko = knockoutClip(combat.downAt);
+      play(ko.name, ko.speed, 0, 0.1, Math.floor(combat.downAt));
     } else if (tNow < combat.knockedDownAt + KNOCKDOWN_MS) {
       // Knocked down by a long combo: onto the floor, then back up.
       const t = tNow - combat.knockedDownAt;
@@ -620,17 +621,18 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     }
 
     if (hands) resetHands(hands);
-    // Hit pause: the pose holds (both fighters, for a moment, when a blow lands).
-    const step = tNow < combat.hitstopUntil ? 0 : delta;
+    // Hit pause: the pose holds (both fighters, for a moment, when a blow lands; not in a knockout's fall).
+    const step = tNow < combat.hitstopUntil && !combat.down ? 0 : delta;
+    if (inertia.current) undoInertia(inertia.current);
     m.update(step);
     // The change of animation melts in (paused with the hit pause, like the clip).
     if (inertia.current) applyInertia(inertia.current, step);
-    // Hit flash: whoever is hit flashes white for an instant.
+    // Hit flash: whoever is hit flashes white for an instant (in real time: slow motion must not hold it).
     if (combat.hitSeq !== flashSeq.current) {
       flashSeq.current = combat.hitSeq;
-      flashAt.current = tNow;
+      flashAt.current = playNow();
     }
-    const flash = Math.max(0, 1 - (tNow - flashAt.current) / HIT_FLASH_MS);
+    const flash = Math.max(0, 1 - (playNow() - flashAt.current) / HIT_FLASH_MS);
     if (flash > 0 || flashOn.current) {
       for (const mat of flashMats) mat.emissive.setScalar(flash * 0.55);
       flashOn.current = flash > 0;

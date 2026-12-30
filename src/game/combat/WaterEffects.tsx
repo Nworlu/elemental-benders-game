@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { clearOfCamera } from "./nearFade";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
@@ -593,19 +594,19 @@ export function WaterEffects() {
       return g;
     });
     const base = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending } as const;
-    const ribbonMat = new THREE.ShaderMaterial({ vertexShader: RIBBON_VERT, fragmentShader: RIBBON_FRAG, uniforms: { uTime: { value: 0 } }, ...base });
+    const ribbonMat = new THREE.ShaderMaterial({ vertexShader: RIBBON_VERT, fragmentShader: clearOfCamera(RIBBON_FRAG), uniforms: { uTime: { value: 0 } }, ...base });
     const orbMat = new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: { uTime: { value: 0 }, uWobble: { value: 0.35 }, uAlpha: { value: 1 }, uFoamTop: { value: 0 }, uBase: { value: 0 } }, ...base,
     });
     const splashMats = Array.from({ length: SPLASH_COUNT }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: { uTime: { value: 0 }, uWobble: { value: 0.12 }, uAlpha: { value: 1 }, uFoamTop: { value: 1 }, uBase: { value: 0 } }, ...base,
     }));
     const iceMats = Array.from({ length: ICE_SHELL_COUNT }, () => new THREE.ShaderMaterial({
-      vertexShader: ICE_VERT, fragmentShader: ICE_FRAG, uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uFreeze: { value: 1 } }, ...base,
+      vertexShader: ICE_VERT, fragmentShader: clearOfCamera(ICE_FRAG), uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uFreeze: { value: 1 } }, ...base,
     }));
-    const tileMat = new THREE.ShaderMaterial({ vertexShader: ICE_VERT, fragmentShader: ICE_FRAG, uniforms: { uTime: { value: 0 }, uAlpha: { value: 0.85 }, uFreeze: { value: 1 } }, ...base });
+    const tileMat = new THREE.ShaderMaterial({ vertexShader: ICE_VERT, fragmentShader: clearOfCamera(ICE_FRAG), uniforms: { uTime: { value: 0 }, uAlpha: { value: 0.85 }, uFreeze: { value: 1 } }, ...base });
     const iceGeom = new THREE.IcosahedronGeometry(1, 0);
     const tileGeom = new THREE.CircleGeometry(0.7, 6);
     tileGeom.rotateX(-Math.PI / 2);
@@ -619,7 +620,7 @@ export function WaterEffects() {
     const spearGeom = new THREE.OctahedronGeometry(1, 0);
     spearGeom.scale(0.28, 1.4, 0.28);
     const waveMats = Array.from({ length: WAVE_COUNT }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: { uTime: { value: 0 }, uWobble: { value: 0.08 }, uAlpha: { value: 1 }, uFoamTop: { value: 1 }, uBase: { value: 0.5 } }, ...base,
     }));
     // A wall of water, 1 wide and 1 tall, whose top curls forward (+z) into a crest.
@@ -636,7 +637,7 @@ export function WaterEffects() {
       waveGeom.computeVertexNormals();
     }
     const vortexMats = Array.from({ length: FIGHTER_SLOTS }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       // A solid column (no ragged rim: that is for splashes), denser toward its base.
       uniforms: {
         uTime: { value: 0 }, uWobble: { value: 0.14 }, uAlpha: { value: 1 }, uFoamTop: { value: 0 }, uBase: { value: 0.5 },
@@ -656,21 +657,21 @@ export function WaterEffects() {
       vortexGeom.computeVertexNormals();
     }
     const geyserMats = Array.from({ length: GEYSER_COUNT }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: {
         uTime: { value: 0 }, uWobble: { value: 0.16 }, uAlpha: { value: 1 }, uFoamTop: { value: 0 }, uBase: { value: 0.5 },
         uSwirl: { value: 1 }, uRipple: { value: 0.05 },
       }, ...base,
     }));
     const gatherMats = Array.from({ length: FIGHTER_SLOTS }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: {
         uTime: { value: 0 }, uWobble: { value: 0.12 }, uAlpha: { value: 1 }, uFoamTop: { value: 1 }, uBase: { value: 0.25 },
         uSwirl: { value: 1 }, uRipple: { value: 0 },
       }, ...base,
     }));
     const ringMats = Array.from({ length: FIGHTER_SLOTS }, () => new THREE.ShaderMaterial({
-      vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
+      vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
       uniforms: {
         uTime: { value: 0 }, uWobble: { value: 0.25 }, uAlpha: { value: 1 }, uFoamTop: { value: 0 }, uBase: { value: 0.45 },
         uSwirl: { value: 1 }, uRipple: { value: 0.02 },

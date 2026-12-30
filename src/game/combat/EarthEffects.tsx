@@ -6,6 +6,7 @@ import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
+import { clearStone } from "./nearFade";
 import { PROJECTILE_COUNT, STONE_COUNT, STONE_RISE_MS, STONE_SINK_MS, projectiles, spawnSpark, stones } from "./effectsState";
 
 /*
@@ -95,11 +96,11 @@ export function EarthEffects() {
 
   const { geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat } = useMemo(() => {
     const geoms = makeStoneGeometries();
-    const stoneMats = STONE_TONES.map((c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.95, metalness: 0 }));
+    const stoneMats = STONE_TONES.map((c) => clearStone(new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.95, metalness: 0 })));
     const rockGeom = new THREE.DodecahedronGeometry(1, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: "#76654f", flatShading: true, roughness: 0.95 });
-    const iceMat = new THREE.MeshStandardMaterial({ color: "#bfe9ff", emissive: "#2a6f9a", emissiveIntensity: 0.35, flatShading: true, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
-    const moltenMat = new THREE.MeshStandardMaterial({ color: "#2b1a14", emissive: "#ff4a10", emissiveIntensity: 1.1, flatShading: true, roughness: 0.8 });
+    const rockMat = clearStone(new THREE.MeshStandardMaterial({ color: "#76654f", flatShading: true, roughness: 0.95 }));
+    const iceMat = clearStone(new THREE.MeshStandardMaterial({ color: "#bfe9ff", emissive: "#2a6f9a", emissiveIntensity: 0.35, flatShading: true, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 }));
+    const moltenMat = clearStone(new THREE.MeshStandardMaterial({ color: "#2b1a14", emissive: "#ff4a10", emissiveIntensity: 1.1, flatShading: true, roughness: 0.8 }));
     return { geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat };
   }, []);
 

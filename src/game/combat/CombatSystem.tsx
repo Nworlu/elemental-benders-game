@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useThree } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
+import { aimView } from "../camera/aimView";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { COMBO_WINDOW_MS, totalMs } from "../core/abilities";
@@ -82,7 +83,6 @@ const LAVA_TICK_MS = 450;
 
 /** One fighter's combat: its presses become moves, and its moves hit things. */
 export function CombatSystem({ fighterId }: { fighterId: string }) {
-  const camera = useThree((s) => s.camera);
   const getThree = useThree((s) => s.get);
   const { world, rapier } = useRapier();
 
@@ -195,8 +195,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       else out.set(playerPos.x + combat.aimDirX * 20, playerPos.y, playerPos.z + combat.aimDirZ * 20);
       return;
     }
-    camera.getWorldDirection(_dir);
-    _origin.copy(camera.position);
+    _dir.copy(aimView.dir);
+    _origin.copy(aimView.from);
     const rb = playerBody.current;
     const hit = world.castRay(
       new rapier.Ray({ x: _origin.x, y: _origin.y, z: _origin.z }, { x: _dir.x, y: _dir.y, z: _dir.z }),

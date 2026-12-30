@@ -68,6 +68,11 @@ body {
 .letterbox-in { animation: letterbox-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .letterbox-in:first-child { transform-origin: top; }
 .letterbox-in:nth-child(2) { transform-origin: bottom; }
+/* An ultimate: the bars close quickly, and its name sweeps in from its fighter's side. */
+.bar-in { animation: letterbox-in 0.14s ease-out both; }
+@keyframes name-in { from { transform: translateX(var(--from)); opacity: 0; } to { transform: none; opacity: 1; } }
+.name-in-left { --from: -5rem; animation: name-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.name-in-right { --from: 5rem; animation: name-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes drift {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(2%, -2%, 0) scale(1.06); }
@@ -122,10 +127,11 @@ body {
 
 /* Titles and banners: a classical serif already on the player's system (no download). */
 .font-display { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif; }
+/* A move's name, under the player's health: it rises a little, holds, and fades. */
 @keyframes move-callout {
-  0% { transform: translate(-50%, 6px) scale(0.92); opacity: 0; }
-  15% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+  0% { transform: translateX(-14px); opacity: 0; }
+  15% { transform: none; opacity: 1; }
   75% { opacity: 1; }
-  100% { transform: translate(-50%, -6px); opacity: 0; }
+  100% { transform: none; opacity: 0; }
 }
 .move-callout { animation: move-callout 1s ease-out forwards; }

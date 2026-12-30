@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { CapsuleCollider, interactionGroups, RigidBody, useRapier } from "@react-three/rapier";
+import { CapsuleCollider, RigidBody, useRapier } from "@react-three/rapier";
 import type { RapierCollider, RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { gameNow } from "../clock";
+import { FIGHTER_PASSING, FIGHTER_SOLID, WORLD_QUERY } from "../physicsGroups";
 import { useGameFrame } from "../useGameFrame";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
@@ -20,14 +21,6 @@ import { BOOST, FLIGHT, GRAVITY, JUMP_SPEED, MAX_HEIGHT, PLAYER, ROLL } from "./
 import { knockoutClip } from "../animation/clips";
 import { GUARD } from "../combat/combatState";
 import { boostFx, dust, gustFx, spawnShockwave, spawnSplash } from "../combat/effectsState";
-
-// Collision groups: fighters are in group 1. A fighter collides with the world and with
-// other fighters; while passing (an evade, a dash, an ultimate's rush) it ignores other
-// fighters; and the ground check looks only at the world (another fighter is never ground).
-const ALL_BUT_FIGHTERS = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-const FIGHTER_SOLID = interactionGroups(1);
-const FIGHTER_PASSING = interactionGroups(1, ALL_BUT_FIGHTERS);
-const GROUND_QUERY = interactionGroups([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], ALL_BUT_FIGHTERS);
 
 const TURN_RATE = 14; // how quickly the model turns toward its movement
 // An upward Ember Jet must not carry its full climb speed out of the dash,
@@ -116,7 +109,7 @@ export function Player({ fighterId }: { fighterId: string }) {
       reach,
       true,
       undefined,
-      GROUND_QUERY,
+      WORLD_QUERY,
       undefined,
       rb,
     );

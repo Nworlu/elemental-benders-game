@@ -90,7 +90,7 @@ export const WINS_NEEDED = 2;
 const MAX_ROUNDS = 5;
 const INTRO_MS = 1500; // "Round 1" before "Fight!"
 const FIGHT_BANNER_MS = 800;
-const KO_MS = 2800;
+const KO_MS = 3200;
 
 let state: MatchState = {
   screen: "title",

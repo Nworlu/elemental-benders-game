@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { allFighters } from "../fighters/fighter";
+import { GLOW_BLENDING, clearOfCamera } from "./nearFade";
 import { AirEffects } from "./AirEffects";
 import { EarthEffects } from "./EarthEffects";
 import { ShieldEffects } from "./ShieldEffects";
@@ -21,7 +22,7 @@ import { PARTICLE_COUNT, particles, projectiles } from "./effectsState";
  * cools from white-hot at birth to red at the tip before it fades.
  * Each particle remembers the element of whoever made it, so a fire bender and
  * a water bender can fight side by side: the same particles are drawn in
- * three passes (fire glowing additively, water and dust solid), each pass
+ * three passes (fire glowing, water and dust solid), each pass
  * keeping only its own element's particles.
  */
 
@@ -162,13 +163,14 @@ const FRAGMENT = /* glsl */ `
     // Flame puff: a teardrop, narrower toward the top, wider and rounder low.
     vec2 q = vec2(p.x, p.y + 0.18);
     float taper = 1.0 + 0.95 * clamp(q.y, -0.4, 1.0);
-    vec2 w = vec2(q.x * taper, q.y * 0.78);
+    vec2 w = vec2(q.x * taper, q.y * (q.y < 0.0 ? 1.1 : 0.78));
     // Noise scrolls upward, so the edge licks and flickers.
     float n = fbm(vec2(q.x * 2.3 + vSeed * 13.0, q.y * 2.1 - vLife * 2.6 - vSeed * 7.0 + uTime * 0.6));
     float shape = 1.0 - length(w) - 0.6 * n * (0.35 + 0.65 * vLife);
+    shape -= 0.6 * smoothstep(0.7, 1.0, max(abs(p.x), abs(p.y))); // (rounded off before the edge of its square)
 
     // Heat: hottest in the middle of a young puff, cooling with age.
-    float heat = clamp(shape * 1.9 + 0.6 * (1.0 - vLife), 0.0, 1.0);
+    float heat = clamp(shape * (1.8 - 0.9 * vLife) + 0.42 * (1.0 - vLife), 0.0, 1.0);
     // Jet flames (kind 2) never reach the white-hot band, and are softer, so a
     // dense stream of them stays orange and yellow instead of blowing out.
     float jet = step(1.5, vKind);
@@ -177,7 +179,7 @@ const FRAGMENT = /* glsl */ `
     col = mix(col, vec3(1.0, 0.27, 0.02), step(0.20, heat));   // red-orange
     col = mix(col, vec3(1.0, 0.60, 0.07), step(0.42, heat));   // orange
     col = mix(col, vec3(1.0, 0.87, 0.28), step(0.64, heat));   // yellow
-    col = mix(col, vec3(1.0, 0.99, 0.86), step(0.84, heat));   // white-hot
+    col = mix(col, vec3(1.0, 0.95, 0.66), step(0.94, heat));   // white-hot
     // Water: the same shape, coloured as deep blue, blue, cyan, pale and foam.
     vec3 wc = vec3(0.04, 0.20, 0.55);
     wc = mix(wc, vec3(0.10, 0.45, 0.92), step(0.20, heat));
@@ -264,14 +266,14 @@ export function Effects() {
     g.setAttribute("aElem", attrs.elem);
     g.instanceCount = PARTICLE_COUNT;
 
-    // One pass per element: fire glows (additive); water and dust read as solid against the bright sky.
+    // One pass per element: fire glows; water and dust read as solid against the bright sky.
     const pass = (elem: number) => new THREE.ShaderMaterial({
       vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
+      fragmentShader: clearOfCamera(FRAGMENT, elem === 0),
       uniforms: { uTime: { value: 0 }, uPass: { value: elem }, uWater: { value: elem === 1 ? 1 : 0 }, uEarth: { value: elem === 2 ? 1 : 0 }, uAir: { value: elem === 3 ? 1 : 0 } },
       transparent: true,
       depthWrite: false,
-      blending: elem === 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
+      ...(elem === 0 ? GLOW_BLENDING : { blending: THREE.NormalBlending }),
       side: THREE.DoubleSide,
     });
     return { geometry: g, materials: [pass(0), pass(1), pass(2), pass(3)], attrs };

@@ -159,7 +159,7 @@ export function attachInput(): () => void {
   };
   const onMouseMove = (e: MouseEvent) => {
     if (!isActive()) return;
-    if (Math.abs(e.movementX) > 1) humanInput.lastLookAt = gameNow();
+    if (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1) humanInput.lastLookAt = gameNow();
     look(-e.movementX * MOUSE_SENSITIVITY, e.movementY * MOUSE_SENSITIVITY);
   };
 

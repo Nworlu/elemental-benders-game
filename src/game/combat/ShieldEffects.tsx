@@ -13,6 +13,7 @@ import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import { PLAYER } from "../player/playerConfig";
+import { clearOfCamera } from "./nearFade";
 import { dust, spawnFlame, spawnSpark } from "./effectsState";
 
 const SLOTS = 2;
@@ -82,7 +83,7 @@ export function ShieldEffects() {
     }
     const rockMat = new THREE.MeshStandardMaterial({ color: "#7b6a55", roughness: 0.95, flatShading: true });
     const mats = Array.from({ length: SLOTS }, () => new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: VERT, fragmentShader: clearOfCamera(FRAG), transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: { uTime: { value: 0 }, uWater: { value: 0 }, uAlpha: { value: 1 }, uFlash: { value: 0 } },
     }));
     return { sheetGeom, rockGeom, rockMat, mats };

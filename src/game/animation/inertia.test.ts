@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { applyInertia, beginInertia, createInertia, inertiaWeight } from "./inertia";
+import { applyInertia, beginInertia, createInertia, inertiaWeight, undoInertia } from "./inertia";
 
 function rig() {
   const hips = new THREE.Bone(); hips.name = "mixamorigHips";
@@ -46,5 +46,24 @@ describe("inertial blending", () => {
     arm.quaternion.copy(turn(60)); applyInertia(i, 0.016);
     arm.quaternion.copy(turn(60)); applyInertia(i, 0);
     expect(arm.quaternion.angleTo(turn(0))).toBeLessThan(1e-6);
+  });
+
+  it("does not add up when the animation stands still and the mixer leaves the bones alone", () => {
+    const { hips, arm } = rig();
+    const i = createInertia(hips);
+    hips.position.set(0, 1, 0);
+    beginInertia(i, 0.2);
+    // The new pose is written once; after that nothing in the clip moves.
+    arm.quaternion.copy(turn(40)); hips.position.set(0, 0.8, 0);
+    for (let frame = 0; frame < 50; frame++) {
+      undoInertia(i);
+      applyInertia(i, 0.0005); // slow motion: hardly any time passes
+      expect(hips.position.y).toBeGreaterThan(0.79);
+      expect(hips.position.y).toBeLessThan(1.01);
+      expect((arm.quaternion.angleTo(turn(0)) * 180) / Math.PI).toBeLessThan(41);
+    }
+    undoInertia(i); applyInertia(i, 0.3); // the blend is over: exactly the new pose
+    expect(hips.position.y).toBeCloseTo(0.8);
+    expect(arm.quaternion.angleTo(turn(40))).toBeLessThan(1e-6);
   });
 });

@@ -9,6 +9,7 @@ import * as THREE from "three";
 import {
   PROJECTILE_COUNT, SHOCKWAVE_COUNT, TORNADO_COUNT, TORNADO_MS, projectiles, shockwaves, spawnFlame, tornadoes,
 } from "./effectsState";
+import { clearOfCamera } from "./nearFade";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { bindFighter, getFighter } from "../fighters/fighter";
@@ -45,7 +46,7 @@ const FRAG = /* glsl */ `
 
 export function windMaterial(spin: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: VERT, fragmentShader: clearOfCamera(FRAG), transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uSpin: { value: spin } },
   });
 }

@@ -110,7 +110,7 @@ export function attachGamepad(): () => void {
     const [yaw, pitch] = lookCurve(rx, ry);
     if (yaw || pitch) {
       look(-yaw * TURN * dt, pitch * TILT * dt);
-      if (Math.abs(yaw) > 0.02) humanInput.lastLookAt = gameNow();
+      if (Math.abs(yaw) > 0.02 || Math.abs(pitch) > 0.02) humanInput.lastLookAt = gameNow();
     }
   };
 

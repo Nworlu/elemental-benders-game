@@ -382,7 +382,7 @@ export function resetFighter(f: Fighter): void {
   if (f.human) {
     // Look the way the fighter faces: the camera sits behind, aiming at the opponent.
     humanInput.yaw = f.spawnYaw + Math.PI;
-    humanInput.pitch = 0.3;
+    humanInput.pitch = 0.18;
   }
   changed();
 }

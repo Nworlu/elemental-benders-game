@@ -9,8 +9,8 @@
 // the new motion, with no pop and no lag.
 //
 // Use: begin() when the animation changes (it remembers the pose just shown),
-// then apply() every frame right after the mixer has posed the skeleton. Finger
-// bones are left out (the hands are curled separately, see hands.ts).
+// then every frame undo() before the mixer poses the skeleton and apply() right
+// after it. Finger bones are left out (the hands are curled separately, see hands.ts).
 
 import * as THREE from "three";
 
@@ -25,6 +25,10 @@ export type Inertia = {
   off: THREE.Quaternion[];
   hipsFrom: THREE.Vector3;
   hipsOff: THREE.Vector3;
+  /** The animation's own pose under the offset, while one is on the skeleton (see undoInertia). */
+  own: THREE.Quaternion[];
+  hipsOwn: THREE.Vector3;
+  applied: boolean;
   t: number;
   dur: number;
   state: "idle" | "captured" | "active";
@@ -43,6 +47,7 @@ export function createInertia(root: THREE.Object3D): Inertia {
     from: bones.map(() => new THREE.Quaternion()),
     off: bones.map(() => new THREE.Quaternion()),
     hipsFrom: new THREE.Vector3(), hipsOff: new THREE.Vector3(),
+    own: bones.map(() => new THREE.Quaternion()), hipsOwn: new THREE.Vector3(), applied: false,
     t: 0, dur: 0.2, state: "idle",
   };
 }
@@ -66,6 +71,19 @@ const _q = new THREE.Quaternion();
 const _inv = new THREE.Quaternion();
 const IDENTITY = new THREE.Quaternion();
 
+/**
+ * Take the last frame's offset off again, before the mixer poses the skeleton.
+ * The mixer leaves alone a bone whose animation has not moved (a hit pause, slow
+ * motion, a still part of a clip), so an offset left on would be added to itself
+ * frame after frame, and the body would sink or twist away.
+ */
+export function undoInertia(i: Inertia): void {
+  if (!i.applied) return;
+  i.applied = false;
+  for (let k = 0; k < i.bones.length; k++) i.bones[k].quaternion.copy(i.own[k]);
+  if (i.hips) i.hips.position.copy(i.hipsOwn);
+}
+
 /** Call right after the mixer has posed the skeleton (dt: the time the mixer moved on, 0 in a hit pause). */
 export function applyInertia(i: Inertia, dt: number): void {
   if (i.state === "idle") return;
@@ -87,7 +105,10 @@ export function applyInertia(i: Inertia, dt: number): void {
     i.state = "idle";
     return;
   }
+  i.applied = true;
+  if (i.hips) i.hipsOwn.copy(i.hips.position);
   for (let k = 0; k < i.bones.length; k++) {
+    i.own[k].copy(i.bones[k].quaternion);
     _q.copy(IDENTITY).slerp(i.off[k], w);
     i.bones[k].quaternion.premultiply(_q);
   }

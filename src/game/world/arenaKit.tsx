@@ -8,6 +8,7 @@
 import { useEffect, useMemo } from "react";
 import { CuboidCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { clearStone } from "../combat/nearFade";
 import { useGameFrame } from "../useGameFrame";
 
 /** Noise and cell helpers for pattern functions. */
@@ -215,6 +216,7 @@ export type Placement = { x: number; y: number; z: number; sx: number; sy: numbe
 
 /** One instanced mesh for many copies of a geometry. */
 export function instanced(geometry: THREE.BufferGeometry, material: THREE.Material, items: readonly Placement[], shadows = true): THREE.InstancedMesh {
+  if (material instanceof THREE.MeshStandardMaterial && !material.userData.uniforms) clearStone(material); // (never in front of the fight)
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();

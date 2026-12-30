@@ -15,6 +15,7 @@ import { iceWalls, particles, projectiles, spawnIceWall, spawnTechnique, techniq
 import { CombatHud } from "@/components/ui/CombatHud";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { MatchHud } from "@/components/ui/MatchHud";
+import { MomentOverlay } from "@/components/ui/MomentOverlay";
 import { PauseOverlay } from "@/components/ui/PauseOverlay";
 import { TitleScreen } from "@/components/ui/TitleScreen";
 import { AccountScreen } from "@/components/ui/AccountScreen";
@@ -106,6 +107,7 @@ export default function GameCanvas() {
           <CombatHud showName={match.screen === "training" && !match.tutorial} />
           {match.screen === "training" && match.tutorial && <TutorialPanel />}
           {match.screen === "versus" && <MatchHud />}
+          {match.locked && <MomentOverlay />}
           <PauseOverlay />
         </>
       ))}

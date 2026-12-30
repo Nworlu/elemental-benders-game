@@ -15,7 +15,8 @@ export const MAX_HEIGHT = 24;
 export const JUMP_SPEED = Math.sqrt(2 * -GRAVITY * PLAYER.jumpHeight);
 
 export const CAMERA = {
-  distance: 4.8,
+  distance: 5,
+  shoulder: 0.65, // how far to the player's right the camera stands
   targetHeight: 1.35, // look-at point above the capsule centre
   smoothing: 14, // higher = snappier
   wallPadding: 0.3,

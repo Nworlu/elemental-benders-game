@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clockHeld, gameNow, holdClock } from "./clock";
+import { clockHeld, gameNow, holdClock, playNow, setClockRate } from "./clock";
 import { isPaused } from "./match/matchStore";
 
 describe("the fight's clock", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["performance"] }));
   afterEach(() => {
     holdClock(false);
+    setClockRate(1);
     vi.useRealTimers();
   });
 
@@ -34,6 +35,32 @@ describe("the fight's clock", () => {
       vi.advanceTimersByTime(10);
     }
     expect(gameNow() - start).toBeCloseTo(30);
+  });
+
+  it("goes slower in slow motion without a jump, while the camera's time runs on", () => {
+    const start = gameNow(), played = playNow();
+    vi.advanceTimersByTime(100);
+    setClockRate(0.2);
+    expect(gameNow() - start).toBeCloseTo(100);
+    vi.advanceTimersByTime(500);
+    expect(gameNow() - start).toBeCloseTo(200);
+    expect(playNow() - played).toBeCloseTo(600);
+    setClockRate(1);
+    vi.advanceTimersByTime(50);
+    expect(gameNow() - start).toBeCloseTo(250);
+  });
+
+  it("can be paused in the middle of slow motion", () => {
+    const start = gameNow(), played = playNow();
+    setClockRate(0.5);
+    vi.advanceTimersByTime(100);
+    holdClock(true);
+    vi.advanceTimersByTime(9000);
+    expect(gameNow() - start).toBeCloseTo(50);
+    expect(playNow() - played).toBeCloseTo(100);
+    holdClock(false);
+    vi.advanceTimersByTime(100);
+    expect(gameNow() - start).toBeCloseTo(100);
   });
 });
 

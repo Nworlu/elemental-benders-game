@@ -6,6 +6,7 @@ import { remainingMs } from "@/game/core/cooldowns";
 import { humanFighter } from "@/game/fighters/fighter";
 import { MoveList } from "./MoveList";
 import { useMatch } from "@/game/match/matchStore";
+import { useMoment } from "@/game/camera/moments";
 import { ELEMENT_COLOUR } from "@/game/match/roster";
 import { useDevice } from "@/game/input/device";
 import { humanInput } from "@/game/input/input";
@@ -124,6 +125,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     const s = slot(key);
     return s && <Gem key={key} slot={s} x={x} y={y} side={side} />;
   };
+  const moment = useMoment();
   if (!locked) return null; // (the pause menu is up)
   const flies = kit.traits.flight;
   const wind = kit.element === "air";
@@ -135,7 +137,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
     : "Double-tap Space to flip, hold it to fly. Double-tap a direction to boost.";
 
   return (
-    <div className="pointer-events-none absolute inset-0 font-ui text-white select-none" style={{ "--accent": ELEMENT_COLOUR[kit.element] } as React.CSSProperties}>
+    <div className={`pointer-events-none absolute inset-0 font-ui text-white transition-opacity duration-200 select-none ${moment ? "opacity-0" : ""}`} style={{ "--accent": ELEMENT_COLOUR[kit.element] } as React.CSSProperties}>
       {showName && (
         <div className="absolute top-5 left-6 drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
           <p className="font-display text-3xl leading-none font-bold">{kit.name}</p>
@@ -161,9 +163,9 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
         )}
       </div>
 
-      {/* The move being performed, by name. */}
+      {/* The move being performed, by name: under the player's health, clear of the fighters. */}
       {callout && (
-        <div key={callout.seq} className={`move-callout absolute left-1/2 font-display text-3xl font-bold whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)] ${pad ? "bottom-[8rem]" : "bottom-[10.5rem]"}`}>
+        <div key={callout.seq} className={`move-callout absolute left-[2.5vw] ${tutorial ? "top-[13.5rem]" : "top-[8.4rem]"} font-display text-3xl font-bold whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]`}>
           {callout.name}
           {callout.hit > 1 && <span className="ml-2.5 font-ui text-2xl text-[#f6d98a]">×{callout.hit}</span>}
         </div>

@@ -12,6 +12,7 @@ import {
 } from "./effectsState";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
+import { clearOfCamera } from "./nearFade";
 import type { Technique } from "./effectsState";
 import { windMaterial } from "./AirEffects";
 
@@ -126,13 +127,13 @@ const WATER_FRAG = /* glsl */ `
 
 function glowMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    vertexShader: TUBE_VERT, fragmentShader: GLOW_FRAG, transparent: true, depthWrite: false, toneMapped: false,
+    vertexShader: TUBE_VERT, fragmentShader: clearOfCamera(GLOW_FRAG), transparent: true, depthWrite: false, toneMapped: false,
     uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uCore: { value: new THREE.Color("#fff3c4") }, uEdge: { value: new THREE.Color("#ff5a12") } },
   });
 }
 function waterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    vertexShader: TUBE_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false,
+    vertexShader: TUBE_VERT, fragmentShader: clearOfCamera(WATER_FRAG), transparent: true, depthWrite: false,
     uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 } },
   });
 }

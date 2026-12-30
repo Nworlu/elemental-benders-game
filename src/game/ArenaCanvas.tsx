@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
+import { PhysicsClock } from "./PhysicsClock";
 import { useGameFrame } from "./useGameFrame";
 import { LockOnMarker, ThirdPersonCamera } from "./camera/ThirdPersonCamera";
 import { FighterRig } from "./fighters/FighterRig";
@@ -120,6 +121,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
             )}
           </>
         )}
+        <PhysicsClock />
         <ThirdPersonCamera />
         <LockOnMarker />
         <MatchDirector />

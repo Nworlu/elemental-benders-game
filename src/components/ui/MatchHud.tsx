@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { allFighters } from "@/game/fighters/fighter";
 import { DIFFICULTIES } from "@/game/match/difficulty";
+import { useMoment } from "@/game/camera/moments";
 import { WINS_NEEDED, matchActions, useMatch } from "@/game/match/matchStore";
 import { useNet } from "@/game/net/net";
 import { ELEMENT_COLOUR, rosterEntry } from "@/game/match/roster";
@@ -19,6 +20,7 @@ export function MatchHud() {
   const match = useMatch();
   const { setup, wins, timeLeft, round, banner, phase, result, online, story, locked } = match;
   const paused = !locked && phase !== "over"; // the pause menu is up
+  const casting = useMoment()?.kind === "ultimate"; // (an ultimate has the screen)
   const net = useNet();
   // Online: how the two are linked (straight to each other, or relayed) and the round trip.
   const foeTag = online
@@ -66,7 +68,7 @@ export function MatchHud() {
   return (
     <div className="pointer-events-none absolute inset-0 select-none text-white">
       {/* Top bar: you on the left, the CPU on the right, the clock between, on a shade that keeps it readable against any sky. */}
-      <div className={locked ? "contents" : "hidden"}>
+      <div className={`transition-opacity duration-200 ${locked ? (casting ? "opacity-0" : "") : "hidden"}`}>
       <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[#05070c]/80 to-transparent" />
       <div className="absolute inset-x-0 top-0 flex items-start justify-center gap-2 px-[2.5vw] pt-4">
         <SideBar name={p1?.name ?? "You"} title={myTitle} badge={myBadge} tag="You" portrait={p1?.portrait} colour={p1 ? ELEMENT_COLOUR[p1.element] : "#888"} health={bars.p1} meter={bars.p1Meter} wins={wins.p1} />
@@ -91,9 +93,9 @@ export function MatchHud() {
         </div>
       )}
 
-      {/* Round banners. */}
-      {banner && phase !== "over" && !paused && (
-        <div key={banner.text + round} className="absolute inset-x-0 top-[34%] text-center">
+      {/* Round banners. (A knockout's stands low, clear of the fall and the winner above it.) */}
+      {banner && phase !== "over" && !paused && !casting && (
+        <div key={banner.text + round} className={`absolute ${phase === "ko" ? "bottom-[9vh] left-[6vw]" : "inset-x-0 top-[24%] text-center"}`}>
           <div className="banner-in font-display text-8xl font-bold tracking-[0.08em] drop-shadow-[0_4px_18px_rgba(0,0,0,0.75)] max-md:text-5xl" style={{ color: toneColour }}>
             {banner.text}
           </div>

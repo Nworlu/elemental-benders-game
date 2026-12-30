@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Html } from "@react-three/drei";
+import { useMoment } from "../camera/moments";
 import { onHit } from "./events";
 
 type Item = { id: number; x: number; y: number; z: number; damage: number; heavy: boolean; label?: string };
@@ -23,6 +24,7 @@ export function DamageNumbers() {
     return () => { off(); timers.forEach(clearTimeout); };
   }, []);
 
+  if (useMoment()) return null; // (a knockout or an ultimate has the screen)
   return (
     <>
       {items.map((i) => (
