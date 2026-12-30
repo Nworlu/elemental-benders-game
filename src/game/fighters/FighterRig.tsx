@@ -1,8 +1,8 @@
 "use client";
 
 import { Suspense, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 import { CombatSystem } from "../combat/CombatSystem";
 import type { Difficulty } from "../match/difficulty";
 import { Player } from "../player/Player";
@@ -32,7 +32,7 @@ export function FighterRig({ fighterId, difficulty, marker }: { fighterId: strin
 function GroundMarker({ fighterId, color }: { fighterId: string; color: string }) {
   const ref = useRef<THREE.Mesh>(null);
   const material = useMemo(() => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false }), [color]);
-  useFrame(() => {
+  useGameFrame(() => {
     const m = ref.current;
     const rb = getFighter(fighterId)?.body.current;
     if (!m || !rb) return;

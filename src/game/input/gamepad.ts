@@ -5,6 +5,7 @@
 // Only controllers the browser knows the layout of ("standard" mapping: Xbox,
 // PlayStation, Switch Pro and most others) are used.
 
+import { gameNow } from "../clock";
 import { getMatch, matchActions } from "../match/matchStore";
 import { isChoice } from "../story/chapters";
 import { tutorialDone } from "../tutorial/tutorial";
@@ -73,7 +74,7 @@ export function attachGamepad(): () => void {
     menuDir = null;
   };
 
-  const fight = (gp: Gamepad, down: Set<number>, pressed: (b: number) => boolean, dt: number, now: number) => {
+  const fight = (gp: Gamepad, down: Set<number>, pressed: (b: number) => boolean, dt: number) => {
     if (pressed(BTN.MENU)) {
       release();
       matchActions.pause();
@@ -109,7 +110,7 @@ export function attachGamepad(): () => void {
     const [yaw, pitch] = lookCurve(rx, ry);
     if (yaw || pitch) {
       look(-yaw * TURN * dt, pitch * TILT * dt);
-      if (Math.abs(yaw) > 0.02) humanInput.lastLookAt = now;
+      if (Math.abs(yaw) > 0.02) humanInput.lastLookAt = gameNow();
     }
   };
 
@@ -178,7 +179,7 @@ export function attachGamepad(): () => void {
     for (const b of stale) if (!down.has(b)) stale.delete(b);
     const pressed = (b: number) => down.has(b) && !wasDown.has(b);
     const live = new Set([...down].filter((b) => !stale.has(b)));
-    if (mode === "fight") fight(gp, live, pressed, dt, now);
+    if (mode === "fight") fight(gp, live, pressed, dt);
     else if (mode === "menu") menu(gp, live, pressed, dt, now);
     else if (pressed(BTN.A)) key("Enter"); // a scene: finish the line, then the next
     else if (pressed(BTN.MENU)) key("Escape"); // skip it

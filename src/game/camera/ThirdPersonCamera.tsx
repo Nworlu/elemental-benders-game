@@ -1,9 +1,10 @@
 "use client";
 
 import { useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { punch, shake } from "../combat/events";
 import { setListener } from "../audio/audio";
 import { getMatch } from "../match/matchStore";
@@ -219,7 +220,7 @@ function blockers(scene: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3)
 export function ThirdPersonCamera() {
   const { world, rapier } = useRapier();
 
-  useFrame(({ camera, scene }, delta) => {
+  useGameFrame(({ camera, scene }, delta) => {
     const me = humanFighter();
     const rb = me?.body.current;
     if (!me || !rb) return;
@@ -241,7 +242,7 @@ export function ThirdPersonCamera() {
       const q = foe.translation();
       const dx = q.x - p.x, dz = q.z - p.z;
       apart = Math.hypot(dx, dz);
-      if (!input.lockTarget && performance.now() - input.lastLookAt > FRAME.idleMs && apart > 1.5 && apart < 40) {
+      if (!input.lockTarget && gameNow() - input.lastLookAt > FRAME.idleMs && apart > 1.5 && apart < 40) {
         const want = Math.atan2(-dx, -dz); // the yaw that looks straight at them
         const diff = Math.atan2(Math.sin(want - input.yaw), Math.cos(want - input.yaw));
         if (Math.abs(diff) > FRAME.angle) input.yaw += (diff - Math.sign(diff) * FRAME.angle) * Math.min(1, FRAME.turn * delta);
@@ -320,14 +321,14 @@ export function ThirdPersonCamera() {
 /** A marker floating over the locked-on target: a slowly turning diamond. */
 export function LockOnMarker() {
   const ref = useRef<THREE.Mesh>(null);
-  useFrame(({ clock }) => {
+  useGameFrame((_, __, time) => {
     const m = ref.current;
     if (!m) return;
     const c = input.lockTarget ? getTarget(input.lockTarget)?.center() : undefined;
     m.visible = !!c;
     if (!c) return;
-    m.position.set(c.x, c.y + 1.45 + Math.sin(clock.elapsedTime * 4) * 0.06, c.z);
-    m.rotation.y = clock.elapsedTime * 2.5;
+    m.position.set(c.x, c.y + 1.45 + Math.sin(time * 4) * 0.06, c.z);
+    m.rotation.y = time * 2.5;
   });
   return (
     <mesh ref={ref} visible={false} renderOrder={20}>

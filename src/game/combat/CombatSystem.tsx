@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import { useRapier } from "@react-three/rapier";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { COMBO_WINDOW_MS, totalMs } from "../core/abilities";
 import type { Ability, MeleeAbility } from "../core/abilities";
 import { CHAIN_IDS } from "../core/kit";
@@ -92,7 +94,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       w.__combat = f.combat;
       w.__input = f.input;
       w.__player = f.body;
-      w.__receiveHit = () => receiveHit(f.combat, performance.now());
+      w.__receiveHit = () => receiveHit(f.combat, gameNow());
       // A frame as a JPEG data URL, for looking at the real render from a test script.
       (w as unknown as { __snap?: () => string }).__snap = () => {
         const { gl, scene, camera: cam } = getThree();
@@ -1698,13 +1700,13 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
   }
 
-  useFrame((_, rawDelta) => {
+  useGameFrame((_, rawDelta) => {
     const f = getFighter(fighterId);
     if (!f) return;
     bindFighter(f);
     const rb = playerBody.current;
     if (!rb) return;
-    const now = performance.now();
+    const now = gameNow();
     const dt = Math.min(rawDelta, 0.05);
 
     // Aim direction follows the camera yaw; the character faces it while attacking.

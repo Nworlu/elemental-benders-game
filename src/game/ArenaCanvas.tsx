@@ -6,11 +6,12 @@
 // renderer's effects; the loading screen fetches it with the fighters' files.
 
 import { useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
+import { useGameFrame } from "./useGameFrame";
 import { LockOnMarker, ThirdPersonCamera } from "./camera/ThirdPersonCamera";
 import { FighterRig } from "./fighters/FighterRig";
-import { tickMatch } from "./match/matchStore";
+import { isPaused, tickMatch } from "./match/matchStore";
 import type { MatchState } from "./match/matchStore";
 import type { ArenaId } from "./world/arenas";
 import { arenaById } from "./world/arenas";
@@ -58,10 +59,9 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
   const [dpr] = useState(initialDpr);
   const def = arenaById(match.setup.arena);
   const Scene = ARENA_SCENES[def.id];
-  // Paused while the pointer is free (Esc) and the match is not over: the picture holds still
-  // ("demand" draws a frame only when the scene changes, such as a model finishing loading).
-  // Online never pauses: the other player is still playing.
-  const paused = !match.online && !match.locked && !(match.screen === "versus" && match.phase === "over");
+  // Paused, the picture holds still ("demand" draws a frame only when something in it changes, as when the
+  // window is resized). The physics must stop with it: it asks for another frame as long as anyone is awake.
+  const paused = isPaused(match);
   const quality = useQuality();
   const versus = match.screen === "versus";
   return (
@@ -90,7 +90,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
         shadow-bias={-0.0004}
         shadow-normalBias={0.02}
       />
-      <Physics gravity={[0, GRAVITY, 0]}>
+      <Physics gravity={[0, GRAVITY, 0]} paused={paused}>
         <Ground visible={def.id === "ring"} />
         <Pools sources={def.water} />
         <IceWalls />
@@ -135,6 +135,6 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
 
 /** Advances rounds, the timer and knockouts, on the game's clock. */
 function MatchDirector() {
-  useFrame((_, delta) => tickMatch(delta));
+  useGameFrame((_, delta) => tickMatch(delta));
   return null;
 }

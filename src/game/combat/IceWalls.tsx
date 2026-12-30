@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CuboidCollider, RigidBody } from "@react-three/rapier";
 import type { RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { ICE_WALL, ICE_WALL_COUNT, iceWallColliders, iceWalls } from "./effectsState";
 
 const _q = new THREE.Quaternion();
@@ -27,8 +28,8 @@ export function IceWalls() {
       for (const h of handles) iceWallColliders.delete(h);
     };
   }, []);
-  useFrame(() => {
-    const now = performance.now();
+  useGameFrame(() => {
+    const now = gameNow();
     iceWalls.forEach((w, i) => {
       const b = bodies.current[i];
       if (!b) return;

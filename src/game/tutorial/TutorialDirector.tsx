@@ -5,7 +5,8 @@
 // guard and parry steps makes the dummy strike at them.
 
 import { useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { burst, spawnSpark } from "../combat/effectsState";
 import { onHit } from "../combat/events";
 import { getTarget } from "../combat/targets";
@@ -31,7 +32,7 @@ export function TutorialDirector() {
   useEffect(
     () =>
       onHit((e) => {
-        const now = performance.now();
+        const now = gameNow();
         const r = t.current;
         if (e.label === "Blocked" || e.label === "Guard break!") { progress("guard"); return; }
         if (e.label === "Parry!") { progress("parry"); return; }
@@ -46,12 +47,12 @@ export function TutorialDirector() {
     [],
   );
 
-  useFrame(() => {
+  useGameFrame(() => {
     const me = humanFighter();
     const rb = me?.body.current;
     const step = currentStep();
     if (!me || !rb || !step) return;
-    const now = performance.now();
+    const now = gameNow();
     const r = t.current;
     const c = me.combat;
     const p = rb.translation();

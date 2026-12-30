@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { allFighters } from "../fighters/fighter";
 import { AirEffects } from "./AirEffects";
 import { EarthEffects } from "./EarthEffects";
@@ -278,9 +279,9 @@ export function Effects() {
 
   useEffect(() => () => { geometry.dispose(); materials.forEach((m) => m.dispose()); }, [geometry, materials]);
 
-  useFrame(({ clock }) => {
-    const now = performance.now();
-    updateParticles(attrs, materials, now, clock.elapsedTime);
+  useGameFrame((_, __, time) => {
+    const now = gameNow();
+    updateParticles(attrs, materials, now, time);
 
     // A warm light rides the first live fireball so it lights the ground and
     // the dummies. The light always exists (intensity 0 when idle) so the

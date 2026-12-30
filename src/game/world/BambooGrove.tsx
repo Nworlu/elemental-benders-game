@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 import { arenaById } from "./arenas";
 import { BoundaryWall, DriftParticles, SkyDome, instanced, patternMaterial, seeded, tickPatterns, useDisposeAll } from "./arenaKit";
 import type { Placement } from "./arenaKit";
@@ -105,7 +105,7 @@ export function BambooGrove() {
     return { floorGeom, floorMat, groundGeom, groundMat, streamGeom, streamMat, clumps, meshes, disposables };
   }, []);
   useDisposeAll(scene.disposables);
-  useFrame(({ clock }) => tickPatterns([scene.floorMat, scene.groundMat, scene.streamMat], clock.elapsedTime));
+  useGameFrame((_, __, time) => tickPatterns([scene.floorMat, scene.groundMat, scene.streamMat], time));
 
   return (
     <>

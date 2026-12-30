@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { gameNow } from "@/game/clock";
 import { remainingMs } from "@/game/core/cooldowns";
 import { humanFighter } from "@/game/fighters/fighter";
 import { MoveList } from "./MoveList";
@@ -84,7 +85,7 @@ export function CombatHud({ showName = true }: { showName?: boolean }) {
       raf = requestAnimationFrame(tick);
       if (t - last < 66) return;
       last = t;
-      const now = performance.now();
+      const now = gameNow();
       const combat = humanFighter()?.combat;
       if (!combat) return;
       const next = slots.map((s) => {

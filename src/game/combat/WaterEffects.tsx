@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import {
@@ -697,9 +698,8 @@ export function WaterEffects() {
     [ribbonGeoms, ribbonMat, orbMat, splashMats, orbGeom, splashGeom, iceMats, tileMat, iceGeom, tileGeom, tiles, spearGeom, waveMats, waveGeom, vortexMats, vortexGeom, gatherMats, ringMats, ringGeom, capGeom, geyserMats],
   );
 
-  useFrame(({ camera, clock }, delta) => {
-    const now = performance.now();
-    const time = clock.elapsedTime;
+  useGameFrame(({ camera }, delta, time) => {
+    const now = gameNow();
     const dt = Math.min(delta, 0.05);
     const fighters = allFighters();
     for (let i = 0; i < FIGHTER_SLOTS; i++) {
@@ -729,7 +729,7 @@ export function WaterEffects() {
           sp.position.set(pr.x, pr.y, pr.z);
           const v = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
           sp.quaternion.setFromUnitVectors(_axisY, _p.set(pr.vx / v, pr.vy / v, pr.vz / v));
-          const grow = Math.min(1, (performance.now() - pr.bornAt) / 120);
+          const grow = Math.min(1, (gameNow() - pr.bornAt) / 120);
           sp.scale.setScalar(Math.max(0.4, pr.radius * 1.6) * (0.3 + 0.7 * grow));
         } else {
           sp.visible = false;
@@ -738,7 +738,7 @@ export function WaterEffects() {
       if (pr && pr.alive && pr.elem === 1 && !pr.ice) {
         m.visible = true;
         m.position.set(pr.x, pr.y, pr.z);
-        const grow = Math.min(1, (performance.now() - pr.bornAt) / 160);
+        const grow = Math.min(1, (gameNow() - pr.bornAt) / 160);
         m.scale.setScalar(Math.max(0.12, pr.radius * (pr.snake ? 0.6 : 1.15)) * (0.25 + 0.75 * grow));
       } else {
         m.visible = false;

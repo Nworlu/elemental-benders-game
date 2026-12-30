@@ -13,7 +13,7 @@ export function createPlayerState() {
     soaring: false,
     /** Falling and holding Space: blasting the element down from the hands to slow the fall. */
     braking: false,
-    /** When the last jump off the air (the double jump) went up (performance.now() ms): she flips. */
+    /** When the last jump off the air (the double jump) went up (gameNow() ms): she flips. */
     airJumpAt: -1e9,
     /** Footwork toward a locked-on opponent: which way she steps, or null. */
     footwork: null as "forward" | "back" | "side" | null,

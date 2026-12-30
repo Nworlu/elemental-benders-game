@@ -22,7 +22,7 @@ export function createCombat(kit: Kit) {
   actionId: null as string | null,
   /** Increments for every action started, so a repeated ability restarts its clip. */
   actionSeq: 0,
-  actionStartedAt: 0, // performance.now() ms
+  actionStartedAt: 0, // gameNow() ms
   phase: "idle" as Phase,
 
   cooldowns: noCooldowns as Cooldowns,

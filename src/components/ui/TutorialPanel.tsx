@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { gameNow } from "@/game/clock";
 import { matchActions, useMatch } from "@/game/match/matchStore";
 import { useDevice } from "@/game/input/device";
 import { Glyph, Prompt } from "./Glyph";
@@ -28,10 +29,10 @@ export function TutorialPanel() {
   const pad = useDevice() !== "keys";
   const step = STEPS[t.step];
   // (the countdown to the dummy's next strike ticks on its own)
-  const [now, setNow] = useState(() => performance.now());
+  const [now, setNow] = useState(gameNow);
   useEffect(() => {
     if (!t.strikeAt) return;
-    const id = setInterval(() => setNow(performance.now()), 100);
+    const id = setInterval(() => setNow(gameNow()), 100);
     return () => clearInterval(id);
   }, [t.strikeAt]);
   // All done: let go of the mouse so the buttons can be clicked.

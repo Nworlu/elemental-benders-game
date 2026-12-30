@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import { PROJECTILE_COUNT, STONE_COUNT, STONE_RISE_MS, STONE_SINK_MS, projectiles, spawnSpark, stones } from "./effectsState";
@@ -114,8 +115,8 @@ export function EarthEffects() {
     [geoms, stoneMats, rockGeom, rockMat, iceMat, moltenMat],
   );
 
-  useFrame((_, delta) => {
-    const now = performance.now();
+  useGameFrame((_, delta) => {
+    const now = gameNow();
     updateStones(stoneRefs.current, geoms, now, { stone: stoneMats, ice: iceMat, molten: moltenMat });
     updateRocks(rockRefs.current, now, Math.min(delta, 0.05));
     const fighters = allFighters();

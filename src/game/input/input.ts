@@ -5,12 +5,14 @@
 // or a controller (humanInput; see gamepad.ts), a CPU's by its brain (fighters/cpuBrain.ts). "input" is the
 // one of the fighter being updated right now (see fighters/fighter.ts).
 
+import { gameNow } from "../clock";
+
 export function createInput() {
   return {
   keys: new Set<string>(),
   yaw: 0, // radians around Y; 0 looks down -Z
   pitch: 0.35, // radians; positive looks down at the player
-  /** When the mouse last turned the camera (performance.now() ms): the camera frames the fight only when it has not. */
+  /** When the mouse last turned the camera (gameNow() ms): the camera frames the fight only when it has not. */
   lastLookAt: 0,
   jumpQueued: false,
   // Combat presses. "Queued" is set once per press and cleared by the combat
@@ -157,7 +159,7 @@ export function attachInput(): () => void {
   };
   const onMouseMove = (e: MouseEvent) => {
     if (!isActive()) return;
-    if (Math.abs(e.movementX) > 1) humanInput.lastLookAt = performance.now();
+    if (Math.abs(e.movementX) > 1) humanInput.lastLookAt = gameNow();
     look(-e.movementX * MOUSE_SENSITIVITY, e.movementY * MOUSE_SENSITIVITY);
   };
 

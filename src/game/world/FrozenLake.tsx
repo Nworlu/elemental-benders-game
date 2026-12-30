@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 import { arenaById } from "./arenas";
 import { BoundaryWall, DriftParticles, SkyDome, instanced, patternMaterial, seeded, tickPatterns, useDisposeAll } from "./arenaKit";
 import type { Placement } from "./arenaKit";
@@ -129,7 +129,7 @@ export function FrozenLake() {
     return { lakeGeom, lakeMat, snowGeom, snowMat, rimGeom, rimMat, spireSpots, meshes, disposables };
   }, []);
   useDisposeAll(scene.disposables);
-  useFrame(({ clock }) => tickPatterns([scene.lakeMat, scene.snowMat], clock.elapsedTime));
+  useGameFrame((_, __, time) => tickPatterns([scene.lakeMat, scene.snowMat], time));
 
   return (
     <>

@@ -7,8 +7,9 @@
 // A blocked hit makes the shield flash.
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { allFighters, bindFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import { PLAYER } from "../player/playerConfig";
@@ -98,10 +99,10 @@ export function ShieldEffects() {
     [sheetGeom, rockGeom, rockMat, mats],
   );
 
-  useFrame(({ clock }, delta) => {
+  useGameFrame((_, delta, time) => {
     const fighters = allFighters();
     for (let i = 0; i < SLOTS; i++) {
-      updateShield(state.current[i], sheets.current[i], rocks.current[i], mats[i], fighters[i], clock.elapsedTime, Math.min(delta, 0.05));
+      updateShield(state.current[i], sheets.current[i], rocks.current[i], mats[i], fighters[i], time, Math.min(delta, 0.05));
     }
   });
 
@@ -131,7 +132,7 @@ function updateShield(s: SlotState, sheet: THREE.Mesh | null, rock: THREE.Mesh |
   const yaw = f.combat.bodyYaw;
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
   const feet = p.y - FEET;
-  const now = performance.now();
+  const now = gameNow();
   const flash = Math.max(0, 1 - (now - f.combat.blockedAt) / 160);
   bindFighter(f); // the sparks and dust it throws take this fighter's look
 

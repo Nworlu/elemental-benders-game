@@ -14,7 +14,8 @@
 // (keep its distance, circle, and fire volleys of shots and its special).
 
 import { useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { isReady } from "../core/cooldowns";
 import { projectiles } from "../combat/effectsState";
 import { nearestSource } from "../combat/waterSources";
@@ -91,10 +92,10 @@ function freshBrain(): Brain {
 
 export function CpuBrain({ fighterId, difficulty }: { fighterId: string; difficulty: Difficulty }) {
   const brain = useRef<Brain>(freshBrain());
-  useFrame((_, delta) => {
+  useGameFrame((_, delta) => {
     const me = getFighter(fighterId);
     if (!me) return;
-    think(me, DIFFICULTIES[difficulty], brain.current, performance.now(), Math.min(delta, 0.05));
+    think(me, DIFFICULTIES[difficulty], brain.current, gameNow(), Math.min(delta, 0.05));
   });
   return null;
 }

@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
 import type { ClipName } from "../animation/clips";
@@ -336,7 +337,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const current = useRef<ActionKey | null>(null);
   const currentSeq = useRef(-1);
   const landedAt = useRef(0);
-  /** When the last move's clip ends (performance.now() ms), so it can finish after the move. */
+  /** When the last move's clip ends (gameNow() ms), so it can finish after the move. */
   const clipTail = useRef(0);
   /** Cartwheel ice blocks: which action they belong to, which hands have planted, and each hand's last height. */
   const cartwheel = useRef({
@@ -436,13 +437,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     lower.timeScale = lowerScale;
   }
 
-  useFrame(({ clock }, delta) => {
+  useGameFrame((_, delta, time) => {
     const m = mixer.current;
     const fighter = getFighter(fighterId);
     if (!m || !fighter) return;
     bindFighter(fighter);
     const s = playerState;
-    const now = clock.elapsedTime;
+    const now = time;
 
     const justLanded = s.grounded && !wasGrounded.current;
     wasGrounded.current = s.grounded;
@@ -450,7 +451,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
 
-    const tNow = performance.now();
+    const tNow = gameNow();
     // In a story scene, the line may give this fighter something to do (the hero is the human, the foe the CPU).
     let sceneEmote: ActionKey | null = null;
     let sceneEmoteSeq = -1;
@@ -489,13 +490,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     } else if (actions.current.victory && !combat.actionId && wonJustNow(fighter.human)) {
       // Won the round or the match: the victory pose, once, held at its end.
       play("victory", 1, 0, 0.25, getMatch().round);
-    } else if (performance.now() < combat.parryEndsAt || combat.guardMode === "guard" || combat.guardMode === "element") {
+    } else if (gameNow() < combat.parryEndsAt || combat.guardMode === "guard" || combat.guardMode === "element") {
       // The guard: snapped up fast (the clip raises it over 0.4 s; this takes 0.15),
       // and held up while blocking (the clip holds its guard from 0.45 s to 1.2 s).
       play("parry", 2.6, 0.05, 0.05, combat.parrySeq);
       const g = actions.current.parry;
       if (g && (combat.guardMode === "guard" || combat.guardMode === "element") && g.time > 0.8) g.time = 0.8;
-    } else if (performance.now() < combat.rollUntil) {
+    } else if (gameNow() < combat.rollUntil) {
       // Landing roll: the Falling To Roll clip (Player.tsx carries him along the ground).
       play("roll", 1, ROLL.startAt, 0.08, Math.floor(combat.rollStartedAt));
     } else if (ability?.kind === "dash") {
@@ -504,8 +505,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         const span = ability.anim.end - ability.anim.start;
         const secs = Math.max(0.1, (ability.activeMs + ability.recoveryMs) / 1000);
         // A held slide holds its low, leaning pose until it is let go.
-        const sinceStart = performance.now() - combat.actionStartedAt;
-        const holding = combat.actionExtraMs > 0 && performance.now() < combat.dashUntil && sinceStart > ability.activeMs * 0.5;
+        const sinceStart = gameNow() - combat.actionStartedAt;
+        const holding = combat.actionExtraMs > 0 && gameNow() < combat.dashUntil && sinceStart > ability.activeMs * 0.5;
         play(ability.id, holding ? 0 : span / secs, 0, ATTACK_FADE, combat.actionSeq);
       } else {
         play("fall", 1, 0, ATTACK_FADE, combat.actionSeq); // no pose of its own: a falling pose
@@ -534,7 +535,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       // does; the follow-through (strike to the end of the cut) is stretched over
       // the rest of the move, so the clip ends as the move ends and flows into the
       // next one, instead of finishing early and freezing on its last pose.
-      const sinceStart = performance.now() - combat.actionStartedAt;
+      const sinceStart = gameNow() - combat.actionStartedAt;
       const windupTs = cutTimeScale(ability);
       const restSec = Math.max(0.05, (ability.activeMs + ability.recoveryMs + combat.actionExtraMs) / 1000);
       const followTs = Math.min(windupTs * 1.8, Math.max(0.35, (ability.anim.end - ability.anim.peak) / restSec));
@@ -580,7 +581,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       const up = actions.current.brakeUpper;
       if (up && up.time > BRAKE_PUSH.hold) up.time = BRAKE_PUSH.hold - 0.05 * (0.5 + 0.5 * Math.sin(now * 7));
     } else if (!s.grounded) {
-      const sinceAirJump = performance.now() - s.airJumpAt;
+      const sinceAirJump = gameNow() - s.airJumpAt;
       if (s.airJumpAt > 0) {
         // The double jump: a front flip off the burst of wind, then the falling pose.
         if (sinceAirJump < ((AIR_FLIP.to - AIR_FLIP.from) / AIR_FLIP.speed) * 1000) {
@@ -603,7 +604,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       now - landedAt.current < (s.moving ? LAND_MIN_SECONDS : LAND_MAX_SECONDS)
     ) {
       // Landing still playing: hold it a moment, shorter if the player runs off.
-    } else if (performance.now() < clipTail.current && (!s.moving || s.speed < 0.5)) {
+    } else if (gameNow() < clipTail.current && (!s.moving || s.speed < 0.5)) {
       // The move is over but its clip is not (a cartwheel, a spinning kick):
       // let it finish rather than snapping back to the stance mid-motion.
       // Moving or attacking again cuts it short, so combos stay quick.
@@ -657,7 +658,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // Stone armour: grown in while worn, the plates crumbling off as it wears, and bursting when it shatters.
     const armour = armourRef.current;
     if (armour) {
-      const tNow2 = performance.now();
+      const tNow2 = gameNow();
       const on = combat.guardMode === "armor";
       armourGrow.current += ((on ? 1 : 0) - armourGrow.current) * Math.min(1, (on ? 12 : 20) * delta);
       const burst = combat.armorBrokenAt !== armourBroken.current;
@@ -707,8 +708,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     }
 
     // Ember Jet: fire streams backward from his hands and feet.
-    if (ability?.kind === "dash" && performance.now() < combat.dashUntil) {
-      const t = performance.now();
+    if (ability?.kind === "dash" && gameNow() < combat.dashUntil) {
+      const t = gameNow();
       for (const [name, size, rate] of [["mixamorigLeftFoot", 0.55, 1], ["mixamorigRightFoot", 0.55, 1], ["mixamorigLeftHand", 0.4, 0.6], ["mixamorigRightHand", 0.4, 0.6]] as const) {
         const bone = bones.get(name);
         if (!bone) continue;
@@ -734,7 +735,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // points them back along the burst.
     if (combat.flightOn && kit.traits.levitate) {
       // Levitation: no jets. Wind spirals round her body, and streams off her when she flies fast.
-      const t = performance.now();
+      const t = gameNow();
       const hips = bones.get("mixamorigHips");
       if (hips) {
         hips.getWorldPosition(_world);
@@ -745,8 +746,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
           spawnJet(t, _world.x + Math.cos(a) * r, _world.y - 0.7 + Math.random() * 0.5, _world.z + Math.sin(a) * r, -Math.sin(a) * 1.6, 0.3, Math.cos(a) * 1.6, 0.18, 260);
         }
       }
-    } else if (combat.flightOn || performance.now() < combat.boostUntil) {
-      const t = performance.now();
+    } else if (combat.flightOn || gameNow() < combat.boostUntil) {
+      const t = gameNow();
       const boosting = t < combat.boostUntil;
       const pitch = combat.bodyPitch;
       const fx = Math.sin(combat.bodyYaw);
@@ -782,7 +783,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // Slowing a fall: the element blasts straight down from both hands (fire for
     // a fire bender, wind for an air bender: the look follows the fighter).
     if (s.braking) {
-      const t = performance.now();
+      const t = gameNow();
       const air = kit.element === "air";
       for (const name of ["mixamorigLeftHand", "mixamorigRightHand"]) {
         const b = bones.get(name);
@@ -811,7 +812,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     if (waterLook && ability?.anim && ability.id.includes("cartwheel")) {
       const cw = cartwheel.current;
       if (cw.seq !== combat.actionSeq) { cw.seq = combat.actionSeq; cw.planted.clear(); cw.lastY.clear(); cw.under.clear(); }
-      const t = ability.anim.start + ((performance.now() - combat.actionStartedAt) / 1000) * cutTimeScale(ability);
+      const t = ability.anim.start + ((gameNow() - combat.actionStartedAt) / 1000) * cutTimeScale(ability);
       const root = object.parent?.parent;
       if (root && t > 0.95 && t < 1.85) {
         root.getWorldPosition(_hand2);
@@ -823,7 +824,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
           // A planted hand keeps its block under it (she is still travelling) until it lifts off.
           const held = cw.under.get(name);
           if (held) {
-            if (performance.now() - held.at < 320 && _world.y - ground < held.h + 0.2) {
+            if (gameNow() - held.at < 320 && _world.y - ground < held.h + 0.2) {
               held.shell.x = _world.x;
               held.shell.z = _world.z;
             } else {
@@ -837,20 +838,20 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
           // The hand has just passed its lowest point, near the ground: plant it on ice.
           if (prev !== undefined && _world.y > prev && h > 0.05 && h < 1.0) {
             cw.planted.add(name);
-            const shell = spawnIceShell(performance.now(), _world.x, ground + h / 2 + 0.15, _world.z, Math.max(0.12, h / 2.5), 900);
-            cw.under.set(name, { shell, at: performance.now(), h });
+            const shell = spawnIceShell(gameNow(), _world.x, ground + h / 2 + 0.15, _world.z, Math.max(0.12, h / 2.5), 900);
+            cw.under.set(name, { shell, at: gameNow(), h });
           }
         }
       }
     }
 
     // Imbued (a bend): the element burns (or runs) on both hands and both feet while it lasts.
-    if (performance.now() < combat.imbueUntil) {
+    if (gameNow() < combat.imbueUntil) {
       for (const name of ["mixamorigRightHand", "mixamorigLeftHand", "mixamorigRightFoot", "mixamorigLeftFoot"]) {
         const bone = bones.get(name);
         if (!bone) continue;
         bone.getWorldPosition(_world);
-        emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, 0.32);
+        emitLimbFlame(gameNow(), _world.x, _world.y, _world.z, 0.32);
       }
     }
 
@@ -858,7 +859,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // then trailing off it as the strike lands (the burst thrown off along the
     // aim is made where the strike fires: see CombatSystem's fire).
     if (ability?.limb && ability.kind !== "dash") {
-      const elapsed = performance.now() - combat.actionStartedAt;
+      const elapsed = gameNow() - combat.actionStartedAt;
       const gatherUntil = ability.windupMs * formPlayback(kit.feel?.weight ?? 1).gatherTime;
       const to = ability.windupMs + ability.activeMs + 160;
       const limb = ability.limb;
@@ -869,13 +870,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
           if (!bone) continue;
           bone.getWorldPosition(_world);
           if (gathering) {
-            if (Math.random() < 0.65) coilOnLimb(performance.now(), _world.x, _world.y, _world.z, combat.aimDirX, combat.aimDirY, combat.aimDirZ, limb.size);
+            if (Math.random() < 0.65) coilOnLimb(gameNow(), _world.x, _world.y, _world.z, combat.aimDirX, combat.aimDirY, combat.aimDirZ, limb.size);
           } else if (waterLook) {
             // Water: the held stream does the lashing (WaterEffects); the limb only sheds spray.
-            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.7);
+            emitLimbFlame(gameNow(), _world.x, _world.y, _world.z, limb.size * 0.7);
           } else {
-            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size);
-            emitLimbFlame(performance.now(), _world.x, _world.y, _world.z, limb.size * 0.8);
+            emitLimbFlame(gameNow(), _world.x, _world.y, _world.z, limb.size);
+            emitLimbFlame(gameNow(), _world.x, _world.y, _world.z, limb.size * 0.8);
           }
         }
       }

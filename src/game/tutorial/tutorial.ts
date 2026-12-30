@@ -37,7 +37,7 @@ export type TutorialState = {
   step: number;
   /** How far the current step has come (toward its goal). */
   count: number;
-  /** The dummy's next strike (performance.now() ms), while a step needs it; 0 otherwise. */
+  /** The dummy's next strike (gameNow() ms), while a step needs it; 0 otherwise. */
   strikeAt: number;
 };
 

@@ -5,11 +5,12 @@
 // All share one shader: pale, streaked wind swirling around the shape.
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   PROJECTILE_COUNT, SHOCKWAVE_COUNT, TORNADO_COUNT, TORNADO_MS, projectiles, shockwaves, spawnFlame, tornadoes,
 } from "./effectsState";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { bindFighter, getFighter } from "../fighters/fighter";
 
 const VERT = /* glsl */ `
@@ -87,9 +88,8 @@ export function AirEffects() {
     [orbGeom, tornadoGeom, ringGeom, orbMat, tornadoMats, shockMats],
   );
 
-  useFrame(({ clock }, delta) => {
-    const now = performance.now();
-    const time = clock.elapsedTime;
+  useGameFrame((_, delta, time) => {
+    const now = gameNow();
     updateOrbs(orbRefs.current, orbMat, now, time);
     updateTornadoes(tornadoRefs.current, tornadoMats, now, time, Math.min(delta, 0.05));
     updateShockwaves(shockRefs.current, shockMats, now, time);

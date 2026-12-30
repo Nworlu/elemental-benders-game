@@ -4,6 +4,7 @@
 // and advances it from inside the canvas (MatchDirector calls tickMatch).
 
 import { useSyncExternalStore } from "react";
+import { gameNow, holdClock } from "../clock";
 import { clearEffects } from "../combat/effectsState";
 import { setWaterSources } from "../combat/waterSources";
 import { resolveCharacter, setKit } from "../data/kitStore";
@@ -56,6 +57,8 @@ export type MatchState = {
   result: "win" | "lose" | "draw" | null;
   /** The game is being played (not paused). The pointer is usually locked too. */
   locked: boolean;
+  /** This arena has been played in since it opened (before that, the fighters stand ready behind the menu). */
+  begun: boolean;
   /** What the select screen is choosing for. */
   intent: "versus" | "training";
   /** An online match: which side this player is. The host runs the rounds; "cpu" is the other player. */
@@ -101,6 +104,7 @@ let state: MatchState = {
   banner: null,
   result: null,
   locked: false,
+  begun: false,
   intent: "versus",
   online: null,
   error: null,
@@ -117,9 +121,24 @@ let state: MatchState = {
 
 const listeners = new Set<() => void>();
 function set(patch: Partial<MatchState>): void {
-  state = { ...state, ...patch };
+  const next = { ...state, ...patch };
+  next.begun = next.locked || (state.begun && next.matchKey === state.matchKey);
+  state = next;
+  holdClock(isPaused(state)); // (before anyone is told: nothing in the fight moves on after this)
   for (const l of listeners) l();
 }
+
+/**
+ * The fight is paused: it is left for the menu (the pointer free) part-way
+ * through. Never online (the other player is still playing), in a story scene
+ * (it plays with the pointer free), or once the match is over.
+ */
+export function isPaused(m: Pick<MatchState, "screen" | "online" | "locked" | "begun" | "phase">): boolean {
+  if (m.locked || !m.begun || m.online) return false;
+  if (m.screen === "training") return true;
+  return m.screen === "versus" && m.phase !== "over" && m.phase !== "scene";
+}
+
 function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => {
@@ -133,8 +152,7 @@ export function useMatch(): MatchState {
   return useSyncExternalStore(subscribe, getMatch, getMatch);
 }
 
-// Timing inside a match runs on the game's own clock (frames), so a pause
-// (the pointer unlocked: nothing renders) stops it.
+// Timing inside a match counts the frames played, so a pause stops it.
 let phaseMs = 0;
 let fightMs = 0;
 let unlockAll: (() => void)[] = [];
@@ -172,7 +190,7 @@ function stageScene(): void {
   resetFighter(p1);
   resetFighter(cpu);
   // (whoever was knocked out gets up off the floor for the scene: the knockdown's get-up)
-  for (const f of wasDown) f.combat.knockedDownAt = performance.now() - 1100;
+  for (const f of wasDown) f.combat.knockedDownAt = gameNow() - 1100;
   const a = p1.spawn, b = cpu.spawn;
   const dx = b[0] - a[0], dz = b[2] - a[2];
   const d = Math.hypot(dx, dz) || 1;

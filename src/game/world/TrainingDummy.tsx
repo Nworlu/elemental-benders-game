@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import { CapsuleCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
 import { registerTarget } from "../combat/targets";
@@ -46,7 +47,7 @@ export function TrainingDummy({ id, position }: Props) {
         l.wobble = 1; l.flash = 1;
         const len = Math.hypot(from.x, from.z) || 1;
         l.dirX = from.x / len; l.dirZ = from.z / len;
-        if (isDefeated(l.health) && l.defeatedAt === 0) l.defeatedAt = performance.now();
+        if (isDefeated(l.health) && l.defeatedAt === 0) l.defeatedAt = gameNow();
         setHealth(l.health);
         setBarVisible(true);
         if (barTimer.current) clearTimeout(barTimer.current);
@@ -59,11 +60,11 @@ export function TrainingDummy({ id, position }: Props) {
     };
   }, [id, position]);
 
-  useFrame((state, delta) => {
+  useGameFrame((_, delta, time) => {
     const l = live.current;
     const g = root.current;
     if (!g) return;
-    const now = performance.now();
+    const now = gameNow();
     l.wobble = Math.max(0, l.wobble - delta * 2.2);
     l.flash = Math.max(0, l.flash - delta * 5);
 
@@ -74,7 +75,7 @@ export function TrainingDummy({ id, position }: Props) {
     l.fall += (targetFall - l.fall) * Math.min(1, delta * (targetFall ? 7 : 4));
 
     // Wobble away from the hit, topple along the hit direction.
-    const wob = Math.sin(state.clock.elapsedTime * 28) * l.wobble * 0.16;
+    const wob = Math.sin(time * 28) * l.wobble * 0.16;
     const tilt = wob + l.fall * (Math.PI / 2 - 0.05);
     g.rotation.set(l.dirZ * tilt, 0, -l.dirX * tilt);
 

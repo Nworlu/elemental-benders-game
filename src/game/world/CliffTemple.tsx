@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CuboidCollider, CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 import { arenaById } from "./arenas";
 import { DriftParticles, SkyDome, instanced, patternMaterial, seeded, tickPatterns, useDisposeAll } from "./arenaKit";
 import type { Placement } from "./arenaKit";
@@ -182,8 +182,7 @@ export function CliffTemple() {
   useDisposeAll(scene.disposables);
 
   const _m = useMemo(() => new THREE.Matrix4(), []);
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime;
+  useGameFrame((_, __, t) => {
     tickPatterns([scene.terraceMat, scene.cloudMat], t);
     waveFlags(scene.flagMeshes, _m, t);
   });

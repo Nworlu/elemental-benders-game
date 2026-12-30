@@ -9,6 +9,7 @@
 // fighters never share anything.
 
 import type { RapierRigidBody } from "@react-three/rapier";
+import { gameNow } from "../clock";
 import type { Kit } from "../core/kit";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
@@ -185,7 +186,7 @@ function hitKind(by: Fighter, info: HitInfo): HitKind {
 
 export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo = {}): boolean {
   if (f.combat.down || isDefeated(f.health)) return false;
-  const now = performance.now();
+  const now = gameNow();
   // A special that connects holds its victim until it is over: once caught, no
   // parry and no guard (see heldBy in combatState).
   const by = current && current !== f ? current : null;
@@ -326,7 +327,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
  */
 function redirect(f: Fighter, attacker: Fighter | null, damage: number, info: HitInfo, p: { x: number; y: number; z: number } | null): void {
   const target = attacker?.body.current?.translation();
-  const now = performance.now();
+  const now = gameNow();
   if (info.shot) {
     const s = info.shot;
     const speed = Math.max(18, Math.hypot(s.vx, s.vy, s.vz) * 1.1);

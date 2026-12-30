@@ -6,9 +6,9 @@
 // particles (snow, embers, petals), and instancing helpers.
 
 import { useEffect, useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CuboidCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 
 /** Noise and cell helpers for pattern functions. */
 export const GLSL_LIB = /* glsl */ `
@@ -203,7 +203,7 @@ export function DriftParticles({
     return { geometry: g, material: m };
   }, [count, area, center, velocity, sway, size, color, additive, opacity]);
   useEffect(() => () => { geometry.dispose(); material.dispose(); }, [geometry, material]);
-  useFrame(({ clock }) => tickDrift(material, clock.elapsedTime));
+  useGameFrame((_, __, time) => tickDrift(material, time));
   return <points geometry={geometry} material={material} frustumCulled={false} renderOrder={5} />;
 }
 

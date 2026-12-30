@@ -6,11 +6,12 @@
 // draws them, from the same curves (effectsState) the hits are judged by.
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   PROJECTILE_COUNT, TECH_COUNT, TENTACLES, dragonWeave, projectiles, techniques, tentaclePoint, whipPoint,
 } from "./effectsState";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import type { Technique } from "./effectsState";
 import { windMaterial } from "./AirEffects";
 
@@ -212,7 +213,7 @@ function shapeBolt(t: Technique, shape: BoltShape) {
       p.z = from.z + (sz / sl) * flen * s + (Math.random() - 0.5) * j;
     }
   }
-  shape.at = performance.now();
+  shape.at = gameNow();
 }
 
 // --- dragons of fire: a body that follows the head's weaving path -------------
@@ -407,8 +408,8 @@ export function TechniqueEffects() {
 
   const pts = useMemo(() => newPts(SEG), []);
 
-  useFrame(({ clock }) => {
-    drawFrame(res, { tubes: tubeRefs.current, lavas: lavaRefs.current, spheres: sphereRefs.current, blades: bladeRefs.current }, pts, performance.now(), clock.elapsedTime);
+  useGameFrame((_, __, time) => {
+    drawFrame(res, { tubes: tubeRefs.current, lavas: lavaRefs.current, spheres: sphereRefs.current, blades: bladeRefs.current }, pts, gameNow(), time);
   });
 
   return (

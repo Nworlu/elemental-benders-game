@@ -10,7 +10,8 @@
 // sent along. The host's game runs the rounds, and sends them to the guest.
 
 import { useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { allFighters, humanFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
 import { humanInput, setPressListener } from "../input/input";
@@ -52,7 +53,7 @@ export function NetSync() {
   // Messages from the other player.
   useEffect(() => {
     const off = onNetMessage((m) => {
-      if (m.t === "state") latest.current = { s: m.s, at: performance.now() };
+      if (m.t === "state") latest.current = { s: m.s, at: gameNow() };
       else if (m.t === "press") {
         const f = remoteFighter();
         if (f) applyPress(f, m.k);
@@ -91,8 +92,8 @@ export function NetSync() {
     };
   }, []);
 
-  useFrame((_, delta) => {
-    const now = performance.now();
+  useGameFrame((_, delta) => {
+    const now = gameNow();
     const me = humanFighter();
     const them = remoteFighter();
 

@@ -6,7 +6,7 @@
 // so the other fighter's sounds come from where they are.
 
 import { useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useGameFrame } from "../useGameFrame";
 import { onHit } from "../combat/events";
 import { techniques } from "../combat/effectsState";
 import { allFighters } from "../fighters/fighter";
@@ -32,7 +32,7 @@ export function AudioDirector() {
     [],
   );
 
-  useFrame(() => {
+  useGameFrame(() => {
     // A technique let loose: its own sound, where it starts.
     for (let i = 0; i < techniques.length; i++) {
       const t = techniques[i];

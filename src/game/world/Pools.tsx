@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { useGameFrame } from "../useGameFrame";
 import type { WaterSource } from "../combat/waterSources";
 
 /*
@@ -63,7 +63,7 @@ export function Pools({ sources }: { sources: readonly WaterSource[] }) {
 
   useEffect(() => () => items.forEach((i) => { i.geom.dispose(); i.mat.dispose(); }), [items]);
 
-  useFrame(({ clock }) => tick(items, clock.elapsedTime));
+  useGameFrame((_, __, time) => tick(items, time));
 
   return (
     <>

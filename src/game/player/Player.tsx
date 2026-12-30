@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
 import { CapsuleCollider, interactionGroups, RigidBody, useRapier } from "@react-three/rapier";
 import type { RapierCollider, RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { gameNow } from "../clock";
+import { useGameFrame } from "../useGameFrame";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
 import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex, WAVE_RISE_MS } from "../combat/effectsState";
@@ -71,7 +72,7 @@ export function Player({ fighterId }: { fighterId: string }) {
     });
   }, [fighterId]);
 
-  useFrame((_, delta) => {
+  useGameFrame((_, delta) => {
     const rb = body.current;
     const f = getFighter(fighterId);
     if (!rb || !f) return;
@@ -123,7 +124,7 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     // An evade, a dash or an ultimate's rush passes through the other fighter
     // instead of stopping dead against them (it hits them on the way).
-    const passing = performance.now() < combat.dashUntil || combat.specialActive;
+    const passing = gameNow() < combat.dashUntil || combat.specialActive;
     if (passing !== m.passing) {
       m.passing = passing;
       collider.current?.setCollisionGroups(passing ? FIGHTER_PASSING : FIGHTER_SOLID);
@@ -152,10 +153,10 @@ export function Player({ fighterId }: { fighterId: string }) {
     } else if (input.jumpQueued && !grounded && !m.airJumped && !combat.down) {
       // Double-tapping Space: every fighter flips again off a burst of their element under the feet.
       m.airJumped = true;
-      m.airJumpAt = performance.now();
+      m.airJumpAt = gameNow();
       playerState.airJumpAt = m.airJumpAt;
       vy = JUMP_SPEED * (kit.traits.doubleJump ? 1.15 : 1.0); // (an air bender goes higher)
-      const now = performance.now();
+      const now = gameNow();
       const p0 = rb.translation();
       const feet = p0.y - (PLAYER.halfHeight + PLAYER.radius);
       if (kit.element === "air") {
@@ -176,7 +177,7 @@ export function Player({ fighterId }: { fighterId: string }) {
     // Holding Space on from the flip carries a flier straight into flight: an air bender
     // rises on the wind, a fire bender lights the jets and rockets off.
     if (!grounded && kit.traits.flight && m.airJumped && !combat.flightOn && k.has("Space") && !combat.heldBy &&
-        performance.now() - m.airJumpAt > 260 && combat.fuel > FLIGHT.minFuelToStart && !combat.down) {
+        gameNow() - m.airJumpAt > 260 && combat.fuel > FLIGHT.minFuelToStart && !combat.down) {
       combat.flightOn = true;
     }
     // Slowing a fall: holding Space while falling (and not flying), an air bender
@@ -198,11 +199,11 @@ export function Player({ fighterId }: { fighterId: string }) {
     input.jumpQueued = false;
     if (kit.traits.levitate) {
       // Levitation stays up without holding Space; it ends when the wind runs out or she sets down.
-      if (combat.flightOn && !m.wasFlying) m.flightStartAt = performance.now();
-      if (combat.fuel <= 0 || (grounded && performance.now() - m.flightStartAt > 500)) combat.flightOn = false;
+      if (combat.flightOn && !m.wasFlying) m.flightStartAt = gameNow();
+      if (combat.fuel <= 0 || (grounded && gameNow() - m.flightStartAt > 500)) combat.flightOn = false;
       m.wasFlying = combat.flightOn;
     } else if (grounded || !k.has("Space") || combat.fuel <= 0) combat.flightOn = false;
-    const tapNow = performance.now();
+    const tapNow = gameNow();
     if (combat.flightOn) combat.lastFlightAt = tapNow;
 
     // Double-tap in flight: a super boost. A direction key bursts that way; Space bursts straight up.
@@ -242,11 +243,11 @@ export function Player({ fighterId }: { fighterId: string }) {
     // A move with a leap (a flying kick, a rising kick): physics lifts him and carries him forward.
     const startedAction = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     // (a leap can wait for the clip's take-off, so a crouch does not float)
-    if (startedAction?.leap && combat.leapSeq !== combat.actionSeq && performance.now() >= combat.actionStartedAt + (startedAction.leap.delayMs ?? 0)) {
+    if (startedAction?.leap && combat.leapSeq !== combat.actionSeq && gameNow() >= combat.actionStartedAt + (startedAction.leap.delayMs ?? 0)) {
       combat.leapSeq = combat.actionSeq;
       vy = startedAction.leap.up;
       if (startedAction.leap.ms > 0) {
-        combat.leapUntil = performance.now() + startedAction.leap.ms;
+        combat.leapUntil = gameNow() + startedAction.leap.ms;
         combat.leapSpeed = startedAction.leap.forward;
         combat.leapDirX = combat.aimDirX;
         combat.leapDirZ = combat.aimDirZ;
@@ -255,7 +256,7 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     let vx = _dir.x * speed;
     let vz = _dir.z * speed;
-    const nowMs = performance.now();
+    const nowMs = gameNow();
     const dashing = nowMs < combat.dashUntil;
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
     const locked = nowMs < combat.lockUntil && grounded && !combat.flightOn;
@@ -327,7 +328,7 @@ export function Player({ fighterId }: { fighterId: string }) {
       const along = forward > 0 ? Math.cos(e) : 1;
       vx = _dir.x * fly * along;
       vz = _dir.z * fly * along;
-      const hover = Math.sin(performance.now() * 0.002) * 0.3;
+      const hover = Math.sin(gameNow() * 0.002) * 0.3;
       const wantVy = (k.has("Space") ? 5 : 0) + climb + (moving || k.has("Space") ? 0 : hover);
       // (her own vertical speed, eased toward what she wants; gravity's pull over this frame is cancelled, so she truly hangs)
       if (!m.wasLevitating) m.levVy = vy;
