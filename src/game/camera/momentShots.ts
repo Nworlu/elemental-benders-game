@@ -6,7 +6,7 @@ import * as THREE from "three";
 import type { RapierContext } from "@react-three/rapier";
 import { getFighter } from "../fighters/fighter";
 import type { Fighter } from "../fighters/fighter";
-import { WORLD_QUERY } from "../physicsGroups";
+import { CAMERA_QUERY, WORLD_QUERY } from "../physicsGroups";
 import { KO, ULTIMATE, shotIn } from "./moments";
 import type { Moment } from "./moments";
 import { blockers } from "./blockers";
@@ -130,6 +130,6 @@ function wallAt({ world, rapier }: View): number {
   _way.copy(_stand).sub(_look);
   const far = _way.length();
   _way.divideScalar(far || 1);
-  const hit = world.castRay(new rapier.Ray({ x: _look.x, y: _look.y, z: _look.z }, { x: _way.x, y: _way.y, z: _way.z }), far + WALL_CLEARANCE, true, undefined, WORLD_QUERY);
+  const hit = world.castRay(new rapier.Ray({ x: _look.x, y: _look.y, z: _look.z }, { x: _way.x, y: _way.y, z: _way.z }), far + WALL_CLEARANCE, true, undefined, CAMERA_QUERY);
   return hit ? Math.max(0.25, (hit.timeOfImpact - WALL_CLEARANCE) / far) : 1;
 }

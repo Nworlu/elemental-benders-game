@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { CuboidCollider, CylinderCollider, RigidBody } from "@react-three/rapier";
+import { OPEN_EDGE } from "../physicsGroups";
 import * as THREE from "three";
 import { useGameFrame } from "../useGameFrame";
 import { arenaById } from "./arenas";
@@ -19,6 +20,8 @@ import type { Placement } from "./arenaKit";
 const HALF_X = 20; // the terrace is 40 m wide
 const HALF_Z = 24; // and 48 m deep
 const TEMPLE_Z = -HALF_Z + 4.5;
+/** How solid the railing looks from outside it, with the camera out over the drop. */
+const RAIL_SEEN_THROUGH = 0.18;
 
 const TERRACE = /* glsl */ `
   vec3 patternColor(vec2 p) {
@@ -53,6 +56,15 @@ const CLOUDS = /* glsl */ `
   }
   vec3 patternGlow(vec2 p) { return patternColor(p) * 0.55; }
 `;
+
+type Railing = { beyond: (p: THREE.Vector3) => boolean; mat: THREE.Material };
+/** The side of the railing the camera stands outside of fades, so it never crosses in front of the fighters. */
+function seeThrough(railings: readonly Railing[], camera: THREE.Vector3, dt: number): void {
+  for (const { beyond, mat } of railings) {
+    mat.opacity += ((beyond(camera) ? RAIL_SEEN_THROUGH : 1) - mat.opacity) * Math.min(1, 10 * dt);
+    mat.depthWrite = mat.opacity > 0.95;
+  }
+}
 
 export function CliffTemple() {
   const def = arenaById("cliff-temple");
@@ -98,16 +110,26 @@ export function CliffTemple() {
     // The balustrade: posts and rails along the edge (fronts and sides; the temple closes the far end).
     const postGeom = new THREE.BoxGeometry(0.45, 1.1, 0.45);
     const stoneMat = new THREE.MeshStandardMaterial({ color: "#b3a690", roughness: 0.9 });
-    const posts: Placement[] = [];
-    const rails: Placement[] = [];
-    for (let x = -HALF_X; x <= HALF_X + 0.01; x += 4) posts.push({ x, y: 0.55, z: HALF_Z, sx: 1, sy: 1, sz: 1, ry: 0 });
+    // One of each per side (the near end, left, right): a side the camera stands outside of turns see-through.
+    const railGeom = new THREE.BoxGeometry(1, 0.2, 1);
+    const sides = [
+      { beyond: (p: THREE.Vector3) => p.z > HALF_Z, posts: [] as Placement[], rail: { x: 0, z: HALF_Z, sx: HALF_X * 2, sz: 0.27 } },
+      { beyond: (p: THREE.Vector3) => p.x < -HALF_X, posts: [] as Placement[], rail: { x: -HALF_X, z: 4, sx: 0.6, sz: HALF_Z * 2 - 8 } },
+      { beyond: (p: THREE.Vector3) => p.x > HALF_X, posts: [] as Placement[], rail: { x: HALF_X, z: 4, sx: 0.6, sz: HALF_Z * 2 - 8 } },
+    ];
+    for (let x = -HALF_X + 4; x <= HALF_X - 3.99; x += 4) sides[0].posts.push({ x, y: 0.55, z: HALF_Z, sx: 1, sy: 1, sz: 1, ry: 0 });
     for (let z = -HALF_Z + 8; z <= HALF_Z + 0.01; z += 4) {
-      posts.push({ x: -HALF_X, y: 0.55, z, sx: 1, sy: 1, sz: 1, ry: 0 });
-      posts.push({ x: HALF_X, y: 0.55, z, sx: 1, sy: 1, sz: 1, ry: 0 });
+      sides[1].posts.push({ x: -HALF_X, y: 0.55, z, sx: 1, sy: 1, sz: 1, ry: 0 });
+      sides[2].posts.push({ x: HALF_X, y: 0.55, z, sx: 1, sy: 1, sz: 1, ry: 0 });
     }
-    rails.push({ x: 0, y: 1.0, z: HALF_Z, sx: HALF_X * 2 / 0.45, sy: 0.18, sz: 0.6, ry: 0 });
-    rails.push({ x: -HALF_X, y: 1.0, z: 4, sx: 0.6 / 0.45, sy: 0.18, sz: (HALF_Z * 2 - 8) / 0.45, ry: 0 });
-    rails.push({ x: HALF_X, y: 1.0, z: 4, sx: 0.6 / 0.45, sy: 0.18, sz: (HALF_Z * 2 - 8) / 0.45, ry: 0 });
+    const railings = sides.map((side) => {
+      // (always in the see-through pass: switching it over in a fight would build a new shader)
+      const mat = new THREE.MeshStandardMaterial({ color: "#b3a690", roughness: 0.9, transparent: true });
+      return {
+        beyond: side.beyond, mat,
+        meshes: [instanced(postGeom, mat, side.posts), instanced(railGeom, mat, [{ ...side.rail, y: 1, sy: 1, ry: 0 }])],
+      };
+    });
 
     // The temple: a stepped base, red columns, two sweeping roofs.
     const columnGeom = new THREE.CylinderGeometry(0.34, 0.38, 4.4, 12);
@@ -168,21 +190,20 @@ export function CliffTemple() {
       rocks: instanced(rockGeom, cliffMat, rocks, false),
       peaks: instanced(peakGeom, peakMat, peaks, false),
       tops: instanced(grassGeom, grassMat, tops, false),
-      posts: instanced(postGeom, stoneMat, posts),
-      rails: instanced(postGeom, stoneMat, rails),
       columns: instanced(columnGeom, redMat, columns),
     };
     const disposables = [
-      terraceGeom, terraceMat, cliffMat, cloudGeom, cloudMat, rockGeom, peakGeom, peakMat, grassGeom, grassMat, postGeom, stoneMat,
+      terraceGeom, terraceMat, cliffMat, cloudGeom, cloudMat, rockGeom, peakGeom, peakMat, grassGeom, grassMat, postGeom, railGeom, stoneMat, ...railings.flatMap((r) => [r.mat, ...r.meshes]),
       columnGeom, redMat, roofGeom, roofMat, goldMat, wallMat, doorMat, flagGeom, ...flagMats, ...lineGeoms, lineMat, poleGeom, woodMat, basinGeom,
       ...Object.values(meshes), ...flagMeshes.map((f) => f.mesh),
     ];
-    return { terraceGeom, terraceMat, cliffMat, cloudGeom, cloudMat, roofGeom, roofMat, goldMat, wallMat, doorMat, stoneMat, redMat, flagMeshes, lineObjs, poleGeom, woodMat, basinGeom, meshes, disposables };
+    return { terraceGeom, terraceMat, cliffMat, cloudGeom, cloudMat, roofGeom, roofMat, goldMat, wallMat, doorMat, stoneMat, redMat, flagMeshes, lineObjs, poleGeom, woodMat, basinGeom, meshes, railings, disposables };
   }, []);
   useDisposeAll(scene.disposables);
 
   const _m = useMemo(() => new THREE.Matrix4(), []);
-  useGameFrame((_, __, t) => {
+  useGameFrame(({ camera }, dt, t) => {
+    seeThrough(scene.railings, camera.position, dt);
     tickPatterns([scene.terraceMat, scene.cloudMat], t);
     waveFlags(scene.flagMeshes, _m, t);
   });
@@ -202,13 +223,12 @@ export function CliffTemple() {
       <primitive object={scene.meshes.tops} />
 
       {/* Balustrade, and the invisible walls above the edge. */}
-      <primitive object={scene.meshes.posts} />
-      <primitive object={scene.meshes.rails} />
+      {scene.railings.flatMap((r) => r.meshes).map((m) => <primitive key={m.uuid} object={m} />)}
       <RigidBody type="fixed" colliders={false}>
-        <CuboidCollider args={[HALF_X, 20, 0.5]} position={[0, 20, HALF_Z + 0.4]} />
-        <CuboidCollider args={[0.5, 20, HALF_Z]} position={[-HALF_X - 0.4, 20, 0]} />
-        <CuboidCollider args={[0.5, 20, HALF_Z]} position={[HALF_X + 0.4, 20, 0]} />
-        <CuboidCollider args={[HALF_X, 20, 0.5]} position={[0, 20, -HALF_Z - 0.4]} />
+        <CuboidCollider args={[HALF_X, 20, 0.5]} position={[0, 20, HALF_Z + 0.4]} collisionGroups={OPEN_EDGE} />
+        <CuboidCollider args={[0.5, 20, HALF_Z]} position={[-HALF_X - 0.4, 20, 0]} collisionGroups={OPEN_EDGE} />
+        <CuboidCollider args={[0.5, 20, HALF_Z]} position={[HALF_X + 0.4, 20, 0]} collisionGroups={OPEN_EDGE} />
+        <CuboidCollider args={[HALF_X, 20, 0.5]} position={[0, 20, -HALF_Z - 0.4]} collisionGroups={OPEN_EDGE} />
       </RigidBody>
 
       {/* The temple. */}

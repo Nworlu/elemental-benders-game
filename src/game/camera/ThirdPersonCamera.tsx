@@ -12,7 +12,7 @@ import { allFighters } from "../fighters/fighter";
 import { humanInput as input } from "../input/input";
 import { humanFighter } from "../fighters/fighter";
 import { getTarget, targetsFor } from "../combat/targets";
-import { WORLD_QUERY } from "../physicsGroups";
+import { CAMERA_QUERY } from "../physicsGroups";
 import { CAMERA } from "../player/playerConfig";
 import { aimView } from "./aimView";
 import { blockers } from "./blockers";
@@ -302,7 +302,7 @@ export function ThirdPersonCamera() {
     const room = (swing: number) => {
       const cp = Math.cos(input.pitch), yaw = input.yaw + swing;
       const way = { x: Math.sin(yaw) * cp, y: Math.max(0, Math.sin(input.pitch)), z: Math.cos(yaw) * cp };
-      return world.castRay(new rapier.Ray({ x: p.x, y: _target.y, z: p.z }, way), FRAME.room, true, undefined, WORLD_QUERY)?.timeOfImpact ?? FRAME.room;
+      return world.castRay(new rapier.Ray({ x: p.x, y: _target.y, z: p.z }, way), FRAME.room, true, undefined, CAMERA_QUERY)?.timeOfImpact ?? FRAME.room;
     };
     if (foe && !looking && room(wantOpen) < FRAME.room) {
       let most = -Infinity, best = wantOpen;
@@ -337,9 +337,7 @@ export function ThirdPersonCamera() {
       reachOut + CAMERA.wallPadding,
       true,
       undefined,
-      undefined,
-      undefined,
-      rb,
+      CAMERA_QUERY,
     );
     const dist = hit
       ? Math.max(0.6, hit.timeOfImpact - CAMERA.wallPadding)
