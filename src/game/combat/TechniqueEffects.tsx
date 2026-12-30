@@ -117,7 +117,7 @@ const WATER_FRAG = /* glsl */ `
   varying vec2 vUv; varying vec3 vN;
   ${NOISE}
   void main() {
-    float rim = pow(1.0 - abs(vN.z), 1.5);
+    float rim = pow(max(0.0, 1.0 - abs(vN.z)), 1.5);
     float streak = smoothstep(0.62, 0.9, n(vec2(vUv.x * 10.0 - uTime * 5.0, vUv.y * 6.0)));
     vec3 col = mix(vec3(0.07, 0.36, 0.66), vec3(0.72, 0.93, 1.0), clamp(rim * 0.8 + streak * 0.6, 0.0, 1.0));
     float a = uAlpha * (0.6 + 0.35 * rim + 0.2 * streak);

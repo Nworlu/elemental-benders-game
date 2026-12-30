@@ -119,7 +119,7 @@ const SURFACE_FRAG = /* glsl */ `
     if (uFoamTop > 0.5 && vObj.y > rim) discard;
     vec3 n = normalize(vNormal);
     vec3 v = normalize(vView);
-    float fres = pow(1.0 - abs(dot(n, v)), 2.0);
+    float fres = pow(max(0.0, 1.0 - abs(dot(n, v))), 2.0);
     float flow = fbm(vec2(vObj.x * 2.0 + vObj.z * 1.3 - uTime * 1.8, vObj.y * 2.6 + uTime * 0.6));
     float streak = smoothstep(0.55, 0.85, fbm(vec2(vObj.y * 7.0 - uTime * 3.0, vObj.x * 2.0 + vObj.z * 2.0)));
     vec3 col = mix(vec3(0.07, 0.30, 0.46), vec3(0.22, 0.58, 0.74), flow);
@@ -172,9 +172,13 @@ const ICE_FRAG = /* glsl */ `
   varying vec3 vObj;
   ${NOISE}
   void main() {
-    vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));
+    // (never more than 1, and never a direction of nothing: one pixel that is not a
+    // number spreads through the glow into a black square on the screen)
     vec3 v = normalize(vView);
-    float facing = abs(dot(n, v));
+    vec3 n = cross(dFdx(vView), dFdy(vView));
+    float len = length(n);
+    n = len > 0.0 ? n / len : v;
+    float facing = min(1.0, abs(dot(n, v)));
     float fres = pow(1.0 - facing, 1.5);
     vec3 col = mix(vec3(0.62, 0.86, 0.96), vec3(0.88, 0.97, 1.0), step(0.55, facing));
     col = mix(col, vec3(0.38, 0.66, 0.86), step(0.82, facing) * 0.5);
