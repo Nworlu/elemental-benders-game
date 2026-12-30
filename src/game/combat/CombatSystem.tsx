@@ -34,12 +34,15 @@ import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets, getTarget } from "./targets";
 import { bufferScale } from "../inputBuffer";
+import { nextPress } from "../core/presses";
 import type { Target } from "./targets";
 
 // (every buffer below is scaled by the player's input buffer setting: Short, Normal or Long, see inputBuffer.ts)
 const BUFFER_MS = 280; // a press made slightly early is remembered this long
 /** How much of a combo step's recovery plays before the next press can cut in. */
 const CANCEL_SHARE = 0.2;
+/** The same for a press that starts another string (light into heavy, or another direction): from its first strike, a little later. */
+const SWITCH_SHARE = 0.35;
 /** A held Ice Slide lasts up to as long as a full tank of flight (FLIGHT.seconds). */
 const SLIDE_MAX_MS = FLIGHT.seconds * 1000;
 const SLIDE_CRUISE = 13; // m/s once the opening burst is spent
@@ -1453,6 +1456,24 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
   }
 
+  /**
+   * The combo button to act on (see core/presses.ts). When both wait, the other is
+   * remembered through the strike the first one starts (see spendPress), so light,
+   * heavy tapped quickly plays light, then heavy.
+   */
+  function waiting(now: number): "light" | "heavy" | null {
+    return nextPress(
+      { pressedAt: s.attackPressedAt, waits: queued(s.attackPressedAt, now), held: input.attackHeld },
+      // (a hold that charged a strike belongs to that strike)
+      { pressedAt: s.heavyPressedAt, waits: queued(s.heavyPressedAt, now), held: input.heavyHeld && !s.charging },
+    );
+  }
+  /** `used` has just started a strike: its press is spent, and the other one, if it was waiting, still is. */
+  function spendPress(used: "light" | "heavy", bothWaited: boolean, now: number): void {
+    s.attackPressedAt = used === "heavy" && bothWaited ? now : -1e9;
+    s.heavyPressedAt = used === "light" && bothWaited ? now : -1e9;
+  }
+
   /** Start the next step of a combo chain. Returns false while the last step is still recovering. */
   function tryChain(chain: ChainId, now: number): boolean {
     const steps: readonly Ability[] | undefined = getKit().slots[chain];
@@ -1739,9 +1760,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
 
     // --- input ---------------------------------------------------------
     if (input.attackQueued) { s.attackPressedAt = now; input.attackQueued = false; }
-    if (input.attackHeld) s.attackPressedAt = now;
     if (input.heavyQueued) { s.heavyPressedAt = now; input.heavyQueued = false; }
-    if (input.heavyHeld) s.heavyPressedAt = now;
     if (input.specialQueued) { s.specialPressedAt = now; input.specialQueued = false; }
     if (input.boltQueued) { s.boltPressedAt = now; input.boltQueued = false; }
 
@@ -1816,6 +1835,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         combat.dashSpeed = evade.distance / (evade.activeMs / 1000);
         combat.dashDamage = evade.damage;
         startAction(evade, now);
+        combat.hitstopUntil = Math.min(combat.hitstopUntil, now); // (at once, also out of the pause of a blow just landed)
         combat.dashUntil = now + evade.activeMs;
         combat.invulnerableUntil = now + evade.activeMs * evade.invulnerableShare;
         combat.jetStrikeUntil = followup && evade.followupWindowMs ? now + evade.followupWindowMs : 0;
@@ -1952,7 +1972,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     };
     if (
       finisher && !playerState.grounded && !combat.slamming && !combat.down &&
-      queued(s.heavyPressedAt, now) && now >= combat.hitUntil && (!combat.actionId || combat.actionId.startsWith("air") || airChain!.some((a) => a.id === combat.actionId))
+      (queued(s.heavyPressedAt, now) || (input.heavyHeld && !s.charging)) && now >= combat.hitUntil && (!combat.actionId || combat.actionId.startsWith("air") || airChain!.some((a) => a.id === combat.actionId))
     ) {
       if (heightAboveGround() > 0.6) {
         s.heavyPressedAt = -1e9;
@@ -1985,15 +2005,21 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
       if (cur && cur.kind === "melee" && combat.phase === "recovery" && !combat.specialActive && !combat.slamming) {
         const into = now - combat.actionStartedAt - cur.windupMs - cur.activeMs;
-        if (into >= cur.recoveryMs * CANCEL_SHARE) {
-          const chain: ChainId | null = queued(s.heavyPressedAt, now) ? heavyChain() : queued(s.attackPressedAt, now) ? lightChain() : null;
-          const steps = chain ? kit.slots[chain] : undefined;
-          const state = chain ? combat.chains[chain] : undefined;
-          if (chain && steps && state && state.step >= 0 && steps[state.step]?.id === cur.id) {
+        const press = waiting(now);
+        const pressedAt = press === "heavy" ? s.heavyPressedAt : s.attackPressedAt;
+        const timed = pressedAt >= combat.actionStartedAt + (cur.windupMs + cur.activeMs) / 2;
+        const chain: ChainId | null = press === "heavy" ? heavyChain() : press === "light" ? lightChain() : null;
+        const steps = chain ? kit.slots[chain] : undefined;
+        const state = chain ? combat.chains[chain] : undefined;
+        if (chain && steps && state && state.step >= 0 && steps[state.step]?.id === cur.id) {
+          if (timed || into >= cur.recoveryMs * CANCEL_SHARE) {
             combat.actionId = null;
             combat.phase = "idle";
             combat.chains[chain] = { step: state.step, endsAtMs: now }; // the next step is due now
           }
+        } else if (chain && combat.comboActionSeq === combat.actionSeq && into >= cur.recoveryMs * SWITCH_SHARE) {
+          combat.actionId = null; // (this strike was a combo's too: into the first strike of the other one)
+          combat.phase = "idle";
         }
       }
     }
@@ -2026,10 +2052,12 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         if (drawWater(kit.slots.special, now)) startAction(kit.slots.special, now);
       } else if (specialQueued(s.boltPressedAt, now) && tryChain("shot", now)) {
         s.boltPressedAt = input.keys.has("KeyQ") ? now : -1e9; // hold Q to keep firing
-      } else if (queued(s.heavyPressedAt, now) && tryChain(heavyChain(), now)) {
-        s.heavyPressedAt = input.heavyHeld ? now : -1e9;
-      } else if (queued(s.attackPressedAt, now) && tryChain(lightChain(), now)) {
-        s.attackPressedAt = input.attackHeld ? now : -1e9;
+      } else {
+        const press = waiting(now);
+        const both = queued(s.heavyPressedAt, now) && queued(s.attackPressedAt, now);
+        const other = press === "heavy" ? "light" : "heavy";
+        if (press && tryChain(press === "heavy" ? heavyChain() : lightChain(), now)) spendPress(press, both, now);
+        else if (both && tryChain(other === "heavy" ? heavyChain() : lightChain(), now)) spendPress(other, false, now);
       }
     }
 
