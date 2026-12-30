@@ -19,6 +19,8 @@ export type ArenaDef = {
   ambient: number;
   sun: { color: string; intensity: number; position: Vec3 };
   water: readonly WaterSource[];
+  /** Where the ground ends at an open drop (half its width and depth, m). The other arenas are ringed by scenery. */
+  terrace?: { readonly x: number; readonly z: number };
   /** Where each side starts. Training puts the player at p1. */
   spawn: { p1: Vec3; cpu: Vec3 };
   /** Colours for its card on the select screen. */
@@ -63,6 +65,7 @@ export const ARENAS: readonly ArenaDef[] = [
     ambient: 0.55,
     sun: { color: "#ffd2a0", intensity: 1.9, position: [30, 18, -20] },
     water: [{ x: -11, z: 6, r: 1.5 }],
+    terrace: { x: 20, z: 24 },
     spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
     swatch: ["#f2c79a", "#9e2b25", "#e3b85c"],
   },

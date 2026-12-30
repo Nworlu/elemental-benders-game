@@ -1,6 +1,9 @@
 // Pooled visual effects. Plain mutable data: the combat system fills it,
 // Effects.tsx draws it. Nothing is allocated per shot, hit or frame.
 
+import { clearTides, spawnTide } from "./tide";
+import type { Tide } from "./tide";
+
 export type ProjectileFx = {
   alive: boolean;
   x: number; y: number; z: number;
@@ -291,17 +294,18 @@ export const RIBBON_COUNT = 40;
 export const RIBBON_POINTS = 48;
 export const RIBBON_LIFE_MS = 560;
 export type RibbonPoint = { x: number; y: number; z: number; t: number };
-export type Ribbon = { key: string; alive: boolean; width: number; lastT: number; pts: RibbonPoint[] };
-export const ribbons: Ribbon[] = Array.from({ length: RIBBON_COUNT }, () => ({ key: "", alive: false, width: 0.2, lastT: 0, pts: [] }));
+/** `foam`: how much seafoam it carries (0 plain water, 1 the ribbons off the hands of a special). */
+export type Ribbon = { key: string; alive: boolean; width: number; foam: number; lastT: number; pts: RibbonPoint[] };
+export const ribbons: Ribbon[] = Array.from({ length: RIBBON_COUNT }, () => ({ key: "", alive: false, width: 0.2, foam: 0, lastT: 0, pts: [] }));
 
 /** Add a point to the ribbon named `key` (it is created on first use and fades once points stop coming). */
-export function pushRibbon(key: string, now: number, x: number, y: number, z: number, width: number): void {
+export function pushRibbon(key: string, now: number, x: number, y: number, z: number, width: number, foam = 0): void {
   let r = ribbons.find((q) => q.alive && q.key === key);
   if (!r) {
     r = ribbons.find((q) => !q.alive) ?? ribbons.reduce((a, b) => (a.lastT < b.lastT ? a : b));
     r.key = key; r.alive = true; r.pts.length = 0;
   }
-  r.width = width; r.lastT = now;
+  r.width = width; r.foam = foam; r.lastT = now;
   r.pts.push({ x, y, z, t: now });
   if (r.pts.length > RIBBON_POINTS) r.pts.shift();
 }
@@ -533,6 +537,25 @@ export function shatter(now: number, x: number, y: number, z: number, big: boole
   }
 }
 
+/**
+ * Frozen Tide let go at (x, y, z) on the ground: the wave and the ring of frost
+ * under it (tide.ts, drawn by FrozenTideEffects), with spray flung out ahead of
+ * them.
+ */
+export function tideFx(now: number, x: number, y: number, z: number, o: Pick<Tide, "reach" | "height" | "frost" | "freezes">): void {
+  spawnTide(now, x, y, z, o);
+  const was = borrowLook("water");
+  const n = o.freezes ? 34 : 20;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rand(-0.1, 0.1);
+    const dx = Math.cos(a), dz = Math.sin(a), out = o.reach * rand(1.1, 2);
+    spawnSpark(now, x + dx * 0.7, y + 0.3, z + dz * 0.7, dx * out, rand(2, 5.5), dz * out, rand(0.08, 0.15), rand(450, 800));
+    // (and a sheet of water streaking out low along the ground)
+    if (i % 2 === 0) spawnFlame(now, x + dx * 0.6, y + 0.25, z + dz * 0.6, dx * out * 1.2, rand(0.6, 1.8), dz * out * 1.2, rand(0.5, 0.85), rand(320, 480), 0.6);
+  }
+  restoreLook(was);
+}
+
 /** A column of flame rising from the ground. */
 export function pillarFx(now: number, x: number, y: number, z: number): void {
   for (let i = 0; i < 26; i++) {
@@ -614,6 +637,7 @@ export function clearEffects(): void {
   for (const x of iceWalls) x.alive = false;
   for (const x of burning) x.alive = false;
   for (const x of techniques) { x.alive = false; x.victim = null; }
+  clearTides();
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */

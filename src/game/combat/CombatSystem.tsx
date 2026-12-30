@@ -29,7 +29,7 @@ import type { Technique } from "./effectsState";
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
-import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
+import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, tideFx, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { FLIGHT, PLAYER } from "../player/playerConfig";
 import { REFILL_FLASK, REFILL_NEAR_POOL, nearestSource, waterCost } from "./waterSources";
 import { allTargets, getTarget } from "./targets";
@@ -665,11 +665,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const r = 3.0 + (i % 2) * 1.2;
         spawnIceShell(now, x + Math.cos(a) * r, feet + 0.55 + (i % 2) * 0.2, z + Math.sin(a) * r, 0.32 + (i % 2) * 0.1, 2600);
       }
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + 0.4;
-        spawnSplash(now, x + Math.cos(a) * 2.2, feet + 0.1, z + Math.sin(a) * 2.2, 1.4);
-      }
-      spawnWave(now, x - dir.x * 3.5, feet, z - dir.z * 3.5, dir.x, dir.z, 7, 3.2, 0);
+      tideFx(now, x, feet, z, { reach: radius * 0.78, height: 1.25, frost: radius, freezes: true });
     } else {
       explosionFx(now, x, y, z, dir.x, dir.z);
     }
@@ -1155,7 +1151,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     } else if (a.fx === "tentacles") {
       spawnTechnique(now, "tentacles", { ms: 1800, x: p.x, y: feet, z: p.z, reach: 5.4, damage: a.damage, sweep: 1 });
       combat.parryUntil = Math.max(combat.parryUntil, now + 1500); // the arms turn blows aside while they lash
-      spawnSplash(now, p.x, feet + 0.1, p.z, 2);
+      // The water surges up round her and out, and frost runs across the ground under it.
+      tideFx(now, p.x, feet, p.z, { reach: 3.3, height: 0.85, frost: 3.8, freezes: false });
       addShake(0.5);
     } else if (a.fx === "lava") {
       // Under the one in front, wherever they stand (a pace ahead if nobody is).
@@ -1327,11 +1324,8 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       if (Math.hypot(c.x - t.x, c.z - t.z) > t.reach + target.radius + 0.5) continue;
       if (techHit(target, t.damage, t, { heavy: true, special: true, freezeMs: 1500 }, "water", "Octopus Form!")) spawnIceShell(now, c.x, c.y, c.z, target.radius, 1500);
     }
-    for (let k = 0; k < 14; k++) {
-      const ang = (k / 14) * Math.PI * 2;
-      spawnIceTile(now, t.x + Math.cos(ang) * 2.4, t.y + 0.03, t.z + Math.sin(ang) * 2.4);
-    }
-    spawnSplash(now, t.x, t.y + 0.1, t.z, 2.6);
+    // Frozen Tide: the wave breaks outward and freezes where it stands, the frost reaching everyone it caught.
+    tideFx(now, t.x, t.y, t.z, { reach: t.reach * 0.78, height: 1.25, frost: t.reach + 0.5, freezes: true });
     addShake(0.8);
   }
 

@@ -19,6 +19,8 @@ import { arenaById } from "./world/arenas";
 import { GRAVITY } from "./player/playerConfig";
 import { DamageNumbers } from "./combat/DamageNumbers";
 import { Effects } from "./combat/Effects";
+import { FrozenTideEffects } from "./combat/FrozenTideEffects";
+import { WarmEffects } from "./combat/WarmEffects";
 import { Ground } from "./world/Ground";
 import { Pools } from "./world/Pools";
 import { IceWalls } from "./combat/IceWalls";
@@ -128,7 +130,10 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
         <AudioDirector />
         {match.online && <NetSync />}
       </Physics>
-      <Effects />
+      <WarmEffects>
+        <Effects />
+        <FrozenTideEffects terrace={def.terrace} />
+      </WarmEffects>
       <DamageNumbers />
       <PostEffects />
     </Canvas>

@@ -119,9 +119,18 @@ const WATER_FRAG = /* glsl */ `
   void main() {
     float rim = pow(max(0.0, 1.0 - abs(vN.z)), 1.5);
     float streak = smoothstep(0.62, 0.9, n(vec2(vUv.x * 10.0 - uTime * 5.0, vUv.y * 6.0)));
-    vec3 col = mix(vec3(0.07, 0.36, 0.66), vec3(0.72, 0.93, 1.0), clamp(rim * 0.8 + streak * 0.6, 0.0, 1.0));
-    float a = uAlpha * (0.6 + 0.35 * rim + 0.2 * streak);
-    gl_FragColor = vec4(col, min(a, 0.95));
+    // It comes and goes by being worn away (uAlpha is how much of it is there), never by fading; its tip is always torn.
+    float torn = n(vec2(vUv.x * 9.0 - uTime * 4.0, vUv.y * 4.0)) * 0.6 + n(vec2(vUv.x * 21.0 - uTime * 7.0, vUv.y * 8.0)) * 0.4;
+    float left = torn + 0.1 - (1.0 - clamp(uAlpha, 0.0, 1.0)) * 1.15 - smoothstep(0.78, 1.0, vUv.x) * 0.45;
+    float a = smoothstep(0.0, 0.07, left);
+    if (a < 0.01) discard;
+    float wisp = 1.0 - smoothstep(0.02, 0.16, left);
+    vec3 col = mix(vec3(0.05, 0.30, 0.56), vec3(0.72, 0.93, 1.0), clamp(rim * 0.5 + streak * 0.6, 0.0, 1.0));
+    // Seafoam on its rim (Fresnel) and its torn edges, bright enough to glow.
+    vec3 foam = vec3(0.56, 1.0, 0.88);
+    col += foam * pow(rim, 2.2) * 1.5;
+    col = mix(col, foam * 1.9, wisp * 0.85);
+    gl_FragColor = vec4(col, a * clamp(0.66 + 0.35 * rim + 0.2 * streak + wisp, 0.0, 0.96));
   }
 `;
 

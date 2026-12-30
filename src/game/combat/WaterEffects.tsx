@@ -48,12 +48,14 @@ const NOISE = /* glsl */ `
 `;
 
 const RIBBON_VERT = /* glsl */ `
-  attribute float aAge;
+  attribute vec2 aAge; // how old this point is (0..1), and how much seafoam the ribbon carries
   varying vec2 vUv;
   varying float vAge;
+  varying float vFoam;
   void main() {
     vUv = uv;
-    vAge = aAge;
+    vAge = aAge.x;
+    vFoam = aAge.y;
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -62,6 +64,7 @@ const RIBBON_FRAG = /* glsl */ `
   uniform float uTime;
   varying vec2 vUv;
   varying float vAge;
+  varying float vFoam;
   ${NOISE}
   void main() {
     float across = abs(vUv.y);
@@ -77,7 +80,20 @@ const RIBBON_FRAG = /* glsl */ `
     col = mix(col, vec3(0.55, 0.86, 0.96), step(0.86, 1.0 - depth));
     float lines = 1.0 - smoothstep(0.03, 0.09, cells(vec2(vUv.x * 5.0 - uTime * 3.2, vUv.y * 1.6), uTime * 2.0));
     col = mix(col, vec3(0.93, 0.99, 1.0), lines * 0.85);
-    gl_FragColor = vec4(col, 0.92);
+    float a = 0.92;
+    if (vFoam > 0.0) {
+      // A special's ribbon: noise racing along it wears it away into wisps toward its tail, and its
+      // rim (it always faces the camera, so its edge is where a tube's Fresnel would be) and the
+      // torn edges are seafoam, brighter than white.
+      float torn = smoothstep(0.15, 0.75, fbm(vec2(vUv.x * 8.0 - uTime * 4.5, vUv.y * 1.8 + 3.0)));
+      float left = torn + 0.16 - max(vAge, along * along) * 1.2;
+      a = smoothstep(0.0, 0.08, left);
+      if (a < 0.01) discard;
+      float rim = pow(clamp(across / max(width, 0.05), 0.0, 1.0), 3.0);
+      float wisp = 1.0 - smoothstep(0.02, 0.2, left);
+      col = mix(col, vec3(0.56, 1.0, 0.88) * 1.9, clamp(rim * 0.85 + wisp, 0.0, 1.0) * vFoam);
+    }
+    gl_FragColor = vec4(col, a);
   }
 `;
 
@@ -244,7 +260,7 @@ function updateRibbons(geoms: THREE.BufferGeometry[], now: number, cam: THREE.Ve
       pos.setXYZ(k + 3, p.x + _side2.x * w2, p.y + _side2.y * w2, p.z + _side2.z * w2);
       for (let q = 0; q < 4; q++) {
         uv.setXY(k + q, u, q % 2 === 0 ? -1 : 1);
-        age.setX(k + q, a);
+        age.setXY(k + q, a, rb.foam);
       }
     }
     pos.needsUpdate = true; uv.needsUpdate = true; age.needsUpdate = true;
@@ -585,7 +601,7 @@ export function WaterEffects() {
       // (one camera-facing strip vanishes when the stream flies straight away).
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RIBBON_POINTS * 4 * 3), 3));
       g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(RIBBON_POINTS * 4 * 2), 2));
-      g.setAttribute("aAge", new THREE.BufferAttribute(new Float32Array(RIBBON_POINTS * 4), 1));
+      g.setAttribute("aAge", new THREE.BufferAttribute(new Float32Array(RIBBON_POINTS * 4 * 2), 2));
       const idx: number[] = [];
       for (const o of [0, 2]) {
         for (let j = 0; j < RIBBON_POINTS - 1; j++) {
