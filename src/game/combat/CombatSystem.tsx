@@ -39,7 +39,10 @@ import type { Target } from "./targets";
 
 // (every buffer below is scaled by the player's input buffer setting: Short, Normal or Long, see inputBuffer.ts)
 const BUFFER_MS = 280; // a press made slightly early is remembered this long
-/** How much of a combo step's recovery plays before the next press can cut in. */
+/**
+ * How much of a combo step's recovery plays before the next press can cut in. A
+ * press timed to the second half of the strike cuts in as soon as it has landed.
+ */
 const CANCEL_SHARE = 0.2;
 /** The same for a press that starts another string (light into heavy, or another direction): from its first strike, a little later. */
 const SWITCH_SHARE = 0.35;
@@ -1783,9 +1786,11 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       }
     }
 
-    // Combat lock: while attacking, and for the combo window after, direction
-    // keys only choose the combo; they never walk him.
-    if (combat.actionId || input.attackHeld || input.heavyHeld) combat.lockUntil = now + COMBO_WINDOW_MS;
+    // Combat lock: during a planted strike, and for the combo window after, direction
+    // keys only choose the combo; they never walk him. Bending done on the run
+    // (see core/pace.ts) lets go of him, and he runs straight on out of it.
+    if (combat.actionId && kit.onTheMove.has(combat.actionId)) combat.lockUntil = Math.min(combat.lockUntil, now);
+    else if (combat.actionId || input.heavyHeld) combat.lockUntil = now + COMBO_WINDOW_MS;
 
     const ult = kit.slots.ultimate;
     const evade = kit.slots.evade;
@@ -1894,7 +1899,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const add = Math.min(over, current.channel.maxMs - combat.channelMs);
         combat.actionStartedAt += add;
         combat.channelMs += add;
-        combat.hitstopUntil = Math.max(combat.hitstopUntil, now + 30);
+        combat.bendHeldUntil = now + 30;
         workBend(current, now);
       }
     }
@@ -1992,9 +1997,14 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const p = rb.translation();
       combat.slamming = false;
       combat.slamLandedAt = now;
-      // The rest of the move (the impact and the landing) plays out from here, however long the fall took.
+      // The blow lands now, however long the fall took: the rest of the move plays out from
+      // here. (After a short hop, the wind-up not used goes into getting up again, so a dive
+      // from low down leaves a fighter open for as long as ever.)
       const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
-      if (cur) combat.actionExtraMs = Math.max(0, now - combat.actionStartedAt - cur.windupMs);
+      if (cur) {
+        combat.actionExtraMs = Math.max(0, combat.actionStartedAt + cur.windupMs - now);
+        combat.actionStartedAt = now - cur.windupMs;
+      }
       slamImpact(now, p.x, p.y, p.z, Math.max(0, combat.slamFromY - p.y));
     }
 

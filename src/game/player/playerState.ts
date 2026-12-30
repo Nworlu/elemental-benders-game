@@ -17,6 +17,9 @@ export function createPlayerState() {
     airJumpAt: -1e9,
     /** Footwork toward a locked-on opponent: which way she steps, or null. */
     footwork: null as "forward" | "back" | "side" | null,
+    /** Striking on the run: the way the legs carry them over the ground (m/s; 0, 0 when they stand to strike). */
+    strideX: 0,
+    strideZ: 0,
   };
 }
 

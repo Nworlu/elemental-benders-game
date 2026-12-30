@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { gameNow } from "../clock";
 import { FIGHTER_PASSING, FIGHTER_SOLID, WORLD_QUERY } from "../physicsGroups";
 import { useGameFrame } from "../useGameFrame";
+import { STRIDE, strideVelocity } from "../core/stride";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
 import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex, WAVE_RISE_MS } from "../combat/effectsState";
@@ -27,8 +28,28 @@ const TURN_RATE = 14; // how quickly the model turns toward its movement
 // or one jet would launch him far above the arena.
 const POST_JET_MAX_RISE = 9; // m/s
 const _dir = new THREE.Vector3();
+/**
+ * The lunge of a strike: a push forward (m/s) as it snaps out, dying away over
+ * `ms`. It starts a little before the hit lands, so the body arrives with it.
+ */
+const LUNGE = { speed: 3.4, ms: 150, before: 70 };
+/** A strike thrown standing, out of a run: this share of the run carries on into it, dying away over `ms`. */
+const CARRY = { share: 0.5, ms: 220 };
 /** How close fighters come: an attack step stops at `reach` (centre to centre, m); closer than `overlap` they ease apart. */
 const SPACING = { reach: 1.1, overlap: 0.85, easeSpeed: 4 };
+
+/** How far away the nearest opponent he is facing stands (m). */
+function opponentAhead(id: string, rb: RapierRigidBody, aimX: number, aimZ: number): number | null {
+  const p = rb.translation();
+  let best: number | null = null;
+  for (const o of allFighters()) {
+    const q = o.id === id || o.combat.down ? undefined : o.body.current?.translation();
+    if (!q) continue;
+    const d = Math.hypot(q.x - p.x, q.z - p.z);
+    if ((q.x - p.x) * aimX + (q.z - p.z) * aimZ > d * 0.6 && (best === null || d < best)) best = d;
+  }
+  return best;
+}
 
 /** A fighter: its physics capsule, its movement, and its animated model. */
 /** Below this height a fighter has gone through the floor (the arenas' floors are at 0). */
@@ -41,7 +62,7 @@ export function Player({ fighterId }: { fighterId: string }) {
   const { world, rapier } = useRapier();
   const fighter = getFighter(fighterId);
   // Movement memory of this fighter (landings, rolls, the end of a jet).
-  const mem = useRef({ passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false, wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0 });
+  const mem = useRef({ passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false, wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0, strikeSeq: -1, carryX: 0, carryZ: 0 });
 
   // Yaw is applied last, so the model can pitch forward in its own frame.
   useEffect(() => {
@@ -249,6 +270,9 @@ export function Player({ fighterId }: { fighterId: string }) {
 
     let vx = _dir.x * speed;
     let vz = _dir.z * speed;
+    let strideX = 0, strideZ = 0;
+    /** Bending on the run, this frame. */
+    let onTheMove = false;
     const nowMs = gameNow();
     const dashing = nowMs < combat.dashUntil;
     const ability = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
@@ -335,16 +359,54 @@ export function Player({ fighterId }: { fighterId: string }) {
       vz *= FLIGHT.horizontalFactor;
       combat.fuel = Math.max(0, combat.fuel - dt / (kit.traits.flightSeconds ?? FLIGHT.seconds));
     } else if (ability) {
-      // Attacking. On the ground his feet are planted: movement keys only choose
+      // Attacking. Bending with the hands is done on the run: the keys go on moving
+      // him, slower the heavier it is, and his legs run under it (see PlayerModel).
+      // For anything else on the ground his feet are planted: the keys only choose
       // which combo plays, they never walk him (that looked like being dragged).
       // In the air he can still drift while he hangs there.
       const airborne = !grounded;
+      const share = grounded && moving && !combat.specialActive ? (kit.onTheMove.get(ability.id) ?? 0) : 0;
+      onTheMove = share > 0;
+      const level = Math.hypot(combat.aimDirX, combat.aimDirZ) || 1;
+      const aimX = combat.aimDirX / level, aimZ = combat.aimDirZ / level;
+      const along = _dir.x * aimX + _dir.z * aimZ; // 1: toward what he strikes at, -1: away from it
       const keep = airborne ? 0.5 : 0;
       vx *= keep;
       vz *= keep;
+      if (onTheMove) {
+        const go = strideVelocity({
+          dirX: _dir.x, dirZ: _dir.z, speed: speed * share, aimX, aimZ, distance: opponentAhead(fighterId, rb, aimX, aimZ),
+          // (what is thrown, or worked from afar, keeps its distance)
+          from: ability.kind === "melee" && !ability.fx && !ability.channel ? Math.max(SPACING.reach + 0.2, ability.range * 0.75) : null,
+        });
+        strideX = vx = go.vx;
+        strideZ = vz = go.vz;
+      }
+      if (m.strikeSeq !== combat.actionSeq) {
+        // Out of a run into a planted strike: the run is not cut dead, it carries into the blow.
+        m.strikeSeq = combat.actionSeq;
+        const into = vel.x * combat.aimDirX + vel.z * combat.aimDirZ > 2 && !ability.leap;
+        m.carryX = into ? vel.x * CARRY.share : 0;
+        m.carryZ = into ? vel.z * CARRY.share : 0;
+      }
+      const since = nowMs - combat.actionStartedAt;
+      if (grounded && !onTheMove && since < CARRY.ms) {
+        vx += m.carryX * (1 - since / CARRY.ms);
+        vz += m.carryZ * (1 - since / CARRY.ms);
+      }
+      // The lunge: a short push into the strike as it snaps out, on the ground or in the
+      // air, in a combo or an ultimate. (Not for a move with its own leap or dive, one
+      // that backs away, or one that calls something up from where he stands.)
+      const snapped = since - (ability.windupMs - LUNGE.before);
+      const lunges = ability.kind === "melee" && !ability.leap && !ability.channel && ability.anim?.hips !== "clamp" && (ability.fx ? ability.stepSpeed > 0 : ability.stepSpeed >= 0);
+      if (lunges && (!onTheMove || along > STRIDE.away) && snapped >= 0 && snapped < LUNGE.ms) {
+        const push = LUNGE.speed * (1 - snapped / LUNGE.ms);
+        vx += combat.aimDirX * push;
+        vz += combat.aimDirZ * push;
+      }
       // A scripted step (a lunge, a retreat, a slip) happens only in the wind-up,
       // when the legs are stepping too (see PlayerModel).
-      if (ability.kind === "melee" && (combat.phase === "windup" || ability.stepAll)) {
+      if (ability.kind === "melee" && !onTheMove && (combat.phase === "windup" || ability.stepAll)) {
         vx += combat.aimDirX * ability.stepSpeed;
         vz += combat.aimDirZ * ability.stepSpeed;
         if (ability.stepSide) {
@@ -402,8 +464,8 @@ export function Player({ fighterId }: { fighterId: string }) {
       vy = 4.5;
     }
     if (!combat.down) m.thrown = false;
-    if (nowMs < combat.hitstopUntil && !combat.down) {
-      // Hit pause: held still (the knockback comes after it).
+    if ((nowMs < combat.hitstopUntil || (nowMs < combat.bendHeldUntil && !onTheMove)) && !combat.down) {
+      // Hit pause: held still (the knockback comes after it). So is a bend worked standing.
       vx = 0;
       vz = 0;
     } else if (nowMs < combat.knockUntil && !(combat.suspend && nowMs < combat.suspend.until)) {
@@ -472,6 +534,8 @@ export function Player({ fighterId }: { fighterId: string }) {
     playerState.speed = Math.hypot(vel.x, vel.z);
     playerState.vy = vy;
     playerState.footwork = footwork;
+    playerState.strideX = strideX;
+    playerState.strideZ = strideZ;
     playerState.braking = braking;
     playerState.soaring = combat.flightOn && !!kit.traits.levitate && Math.hypot(vx, vz) > 4.5;
     m.wasLevitating = combat.flightOn && !!kit.traits.levitate;

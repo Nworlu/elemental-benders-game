@@ -10,6 +10,7 @@
 
 import type { Ability, DashAbility, Element, MeleeAbility, ProjectileAbility } from "./abilities";
 import type { Look } from "../custom/customCharacter";
+import { paced, strikesOnTheMove } from "./pace";
 
 export type Chain = readonly MeleeAbility[];
 export type ShotChain = readonly ProjectileAbility[];
@@ -167,6 +168,8 @@ export type Kit = {
   traits: Traits;
   /** Every move in the kit, by id. */
   abilities: ReadonlyMap<string, Ability>;
+  /** The bending done while running and strafing: ids, and how much of the run each one keeps (see core/pace.ts). */
+  onTheMove: ReadonlyMap<string, number>;
 };
 
 // --- helpers -----------------------------------------------------------------
@@ -233,6 +236,10 @@ function lookupSlot(ref: string, styles: Readonly<Record<string, StyleDef>>): Sl
   return styles[styleId]?.slots[slot as SlotId];
 }
 
+/** The moves that can be thrown while running, lightest first (see strikesOnTheMove). An ultimate is not among them: it holds on to who it caught. */
+const LIGHT_SLOTS = ["light", "forward", "back", "side", "sideLeft", "shot"] as const;
+const HEAVY_SLOTS = ["heavy", "heavyForward", "heavyBack", "heavySide", "heavySideLeft", "special", "followup", "bend"] as const;
+
 // --- resolving ------------------------------------------------------------------
 
 /**
@@ -261,7 +268,8 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
   // The style's pace quickens (or slows) every move, on top of the character's own speed.
   const feel: Required<Feel> = { pace: 1, weight: 1, move: 1, jump: 1, ...style.feel };
   const tweaks = feel.pace !== 1 ? { ...character.tweaks, speed: (character.tweaks?.speed ?? 1) * feel.pace } : character.tweaks;
-  slots = mapSlots(slots, (a) => tweak(patches[a.id] ? ({ ...a, ...patches[a.id] } as Ability) : a, tweaks));
+  // (and every strike is brought to the pace of core/pace.ts)
+  slots = mapSlots(slots, (a) => paced(tweak(patches[a.id] ? ({ ...a, ...patches[a.id] } as Ability) : a, tweaks), feel.weight));
   if (slots.ultimate && character.tweaks) {
     const t = character.tweaks;
     slots = { ...slots, ultimate: { ...slots.ultimate!, explosionDamage: slots.ultimate!.explosionDamage * (t.damage ?? 1) } };
@@ -269,6 +277,15 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
 
   const abilities = new Map<string, Ability>();
   for (const a of slotAbilities(slots)) abilities.set(a.id, a);
+  const onTheMove = new Map<string, number>();
+  for (const [weight, ids] of [["light", LIGHT_SLOTS], ["heavy", HEAVY_SLOTS]] as const) {
+    for (const slot of ids) {
+      for (const a of [slots[slot] ?? []].flat() as Ability[]) {
+        const share = strikesOnTheMove(a, weight);
+        if (share && !onTheMove.has(a.id)) onTheMove.set(a.id, share);
+      }
+    }
+  }
 
   return {
     characterId: character.id,
@@ -286,6 +303,7 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
     clips: style.clips,
     comboNames: { ...style.comboNames, ...character.comboNames },
     abilities,
+    onTheMove,
   };
 }
 

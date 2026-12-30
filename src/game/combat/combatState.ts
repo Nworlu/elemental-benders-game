@@ -88,6 +88,8 @@ export function createCombat(kit: Kit) {
   hitUntil: 0,
   /** Hit pause: the fighter's animation and movement hold still until then (a landed blow, on both fighters). */
   hitstopUntil: 0,
+  /** A bend held with X: the arms hold their pose until then, while the legs may still carry the fighter (see Kit.onTheMove). */
+  bendHeldUntil: 0,
   hitSeq: 0,
 
   /** Landing roll after a high fall. */

@@ -12,7 +12,9 @@ import type { ClipName } from "../animation/clips";
 import { CLIP_NAMES, kitFiles, useFbx, useFbxs } from "../animation/assets";
 import { createWindowRetargeter, pingPong, skeletonHeight } from "../animation/retarget";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "../animation/hands";
-import { formPlayback, formTimeScale } from "../animation/form";
+import { dashTimeScale, followThrough, formTimeScale, ownTimingMs, strikeStartsAt } from "../animation/form";
+import { applyTwist, createTwist, hipsAimOf, legsFor, undoTwist } from "../animation/legs";
+import type { HipsAim } from "../animation/legs";
 import { applyInertia, undoInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
 import { toRealisticMaterials } from "../animation/materials";
 import { combat } from "../combat/combatState";
@@ -36,6 +38,8 @@ const CAPSULE_HEIGHT = 2 * (PLAYER.halfHeight + PLAYER.radius);
 
 const FADE = 0.18; // seconds to cross-fade between clips
 const ATTACK_FADE = 0.12; // attacks blend in quicker than walking, but flow from the last move rather than snap
+const COMBO_FADE = 0.1; // one strike of a combo straight into the next
+const DODGE_FADE = 0.08; // a dash or dodge out of anything: at once
 const RUN_TIMESCALE = 0.95; // run clip speed at walkSpeed
 const SPRINT_TIMESCALE = 1.45; // and at sprintSpeed
 const LAND_MIN_SECONDS = 0.12; // landing time before running off
@@ -57,6 +61,7 @@ function cutTimeScale(a: Ability): number {
 }
 
 const _world = new THREE.Vector3();
+const _aim = new THREE.Quaternion();
 /** Characters whose model's hands need wrapped fists, and the wraps' colour. */
 const FIST_WRAPS: Readonly<Record<string, string>> = { zhara: "#7e2b22" };
 /** A wrapped fist's size, in metres (across the knuckles, along the hand, palm to back). */
@@ -209,7 +214,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     // Upper-body versions of the hand strikes, played over separate legs.
     for (const m of moves) {
-      if (isHandStrike(m)) clips[`${m.id}:upper`] = splitClip(clips[m.id], (b) => !LOWER_BONE.test(b), `${m.id}:upper`);
+      if (isHandStrike(m) || kit.onTheMove.has(m.id)) clips[`${m.id}:upper`] = splitClip(clips[m.id], (b) => !LOWER_BONE.test(b), `${m.id}:upper`);
     }
     clips.idleLower = splitClip(clips.idle, (b) => LOWER_BONE.test(b), "idleLower");
     // In the air the legs hang loose (the falling pose), not planted as if on the ground.
@@ -242,7 +247,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const height = box.max.y - box.min.y;
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips };
-  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, pose, poseFbx, emoteFbx]);
+  }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.stance, kit.stanceCut, kit.onTheMove, pose, poseFbx, emoteFbx]);
 
   // Bones that carry fire, looked up once.
   /**
@@ -362,7 +367,18 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const flightBlend = useRef(0);
   /** When the last ring of wind went out under an air bender braking her fall. */
   const brakeRing = useRef(0);
-  const extra = useRef<THREE.AnimationAction | null>(null); // the lower-body layer of an air strike
+  const extra = useRef<THREE.AnimationAction | null>(null); // the lower-body layer of a strike in the air or on the run
+  /** Striking on the run (animation/legs.ts): the waist's twist, how the legs run now, and where each strike turns its hips. */
+  const twist = useRef<ReturnType<typeof createTwist>>(null);
+  const stride = useRef({ on: false, turn: 0, back: false });
+  const hipsAims = useMemo(() => {
+    const out = new Map<string, HipsAim>();
+    for (const id of kit.onTheMove.keys()) {
+      const aim = clips[id] && hipsAimOf(clips[id]);
+      if (aim) out.set(id, aim);
+    }
+    return out;
+  }, [kit, clips]);
   /** The dive whose landing has been played (its action seq), so the jump to the impact happens once. */
   const diveLanded = useRef(-1);
 
@@ -384,12 +400,18 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     actions.current = a;
     current.current = null;
     inertia.current = createInertia(object);
+    twist.current = createTwist(object);
+    stride.current.on = false;
     return () => {
       m.stopAllAction();
       m.uncacheRoot(object);
       mixer.current = null;
     };
   }, [object, clips, moveIds]);
+
+  /** Where in its step the run is (seconds): running into a strike and out of it again, the feet keep their rhythm. */
+  const runTime = useRef(0);
+  const runAt = (a: THREE.AnimationAction) => runTime.current % a.getClip().duration;
 
   /** `seq` makes a repeated attack restart even though its clip name is unchanged. */
   function play(name: ActionKey, timeScale = 1, startAt = 0, fade = FADE, seq = -1) {
@@ -402,9 +424,11 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     extra.current?.stop();
     extra.current = null;
     const prev = current.current ? actions.current[current.current] : null;
+    // (the same strike, that was being thrown on the run: it goes on from where it is)
+    const from = prev && currentSeq.current === seq && current.current === `${name}:upper` ? prev.time : name === "run" ? runAt(next) : startAt;
     if (prev && prev !== next) prev.stop();
     next.reset().setEffectiveWeight(1).play();
-    next.time = startAt;
+    next.time = from;
     current.current = name;
     currentSeq.current = seq;
   }
@@ -414,24 +438,27 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
    * the air, stepping legs when the move lunges, planted legs otherwise. The
    * upper layer only restarts for a new move; the lower layer can change at once.
    */
-  function playLayered(key: ActionKey, timeScale: number, seq: number, lowerKey: LowerKey, lowerScale: number, startAt = 0) {
+  function playLayered(key: ActionKey, timeScale: number, seq: number, lowerKey: LowerKey, lowerScale: number, startAt = 0, fade = ATTACK_FADE) {
     const upper = actions.current[key];
     const lower = actions.current[lowerKey];
     if (!upper || !lower) return;
     upper.timeScale = timeScale;
     const changing = current.current !== key || currentSeq.current !== seq || extra.current !== lower;
-    if (changing && inertia.current) beginInertia(inertia.current, inertiaSeconds(ATTACK_FADE));
+    if (changing && inertia.current) beginInertia(inertia.current, inertiaSeconds(fade));
     if (current.current !== key || currentSeq.current !== seq) {
       const prev = current.current ? actions.current[current.current] : null;
+      const from = prev && currentSeq.current === seq && key === `${current.current}:upper` ? prev.time : startAt; // (see play)
       if (prev && prev !== upper) prev.stop();
       upper.reset().setEffectiveWeight(1).play();
-      upper.time = startAt;
+      upper.time = from;
       current.current = key;
       currentSeq.current = seq;
     }
     if (extra.current !== lower) {
+      const at = lowerKey === "runLower" ? runAt(lower) : 0;
       extra.current?.stop();
       lower.reset().setEffectiveWeight(1).play();
+      lower.time = at;
       extra.current = lower;
     }
     lower.timeScale = lowerScale;
@@ -445,6 +472,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const s = playerState;
     const now = time;
 
+    /** This frame, a strike is thrown on the run. */
+    let striding = false;
     const justLanded = s.grounded && !wasGrounded.current;
     wasGrounded.current = s.grounded;
     if (justLanded) landedAt.current = now;
@@ -508,51 +537,67 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         // A held slide holds its low, leaning pose until it is let go.
         const sinceStart = gameNow() - combat.actionStartedAt;
         const holding = combat.actionExtraMs > 0 && gameNow() < combat.dashUntil && sinceStart > ability.activeMs * 0.5;
-        play(ability.id, holding ? 0 : span / secs, 0, ATTACK_FADE, combat.actionSeq);
+        play(ability.id, holding ? 0 : dashTimeScale(span, secs, sinceStart), 0, DODGE_FADE, combat.actionSeq);
       } else {
-        play("fall", 1, 0, ATTACK_FADE, combat.actionSeq); // no pose of its own: a falling pose
+        play("fall", 1, 0, DODGE_FADE, combat.actionSeq); // no pose of its own: a falling pose
       }
-    } else if (ability?.anim && ability.anim.hips === "clamp" && (combat.slamming || combat.slamLandedAt >= combat.actionStartedAt)) {
-      // A dive (a flip down into a landing): it turns over on the way down and
-      // holds just before its feet touch until the ground comes; then the impact
-      // and the landing play out over the rest of the move.
+    } else if (ability?.anim && (combat.slamming || combat.slamLandedAt >= combat.actionStartedAt)) {
+      // A dive: the body winds up on the way down and holds just before its blow until
+      // the ground comes; it lands with the feet, is held like any other, and then the
+      // fighter comes up out of it over the rest of the move. (Drawn whole-body, a flip
+      // down into a landing, if the hips are held by the physics; otherwise the arms
+      // strike over legs that hang in the air.)
       const cutAnim = ability.anim;
-      const act = actions.current[ability.id];
       const impact = cutAnim.peak - cutAnim.start;
+      const whole = cutAnim.hips === "clamp" || !isHandStrike(ability);
+      const fade = ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE;
       if (combat.slamming) {
-        play(ability.id, cutTimeScale(ability), 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
+        if (whole) play(ability.id, cutTimeScale(ability), 0, fade, combat.actionSeq);
+        else playLayered(`${ability.id}:upper`, cutTimeScale(ability), combat.actionSeq, "fallLower", 1, 0, fade);
+        const act = actions.current[whole ? ability.id : `${ability.id}:upper`];
         if (act && act.time > impact - DIVE_HOLD) act.time = impact - DIVE_HOLD;
-      } else if (act) {
-        if (diveLanded.current !== combat.actionSeq) {
+      } else {
+        const follow = followThrough(cutAnim.end - cutAnim.peak, tNow - combat.slamLandedAt, ability.activeMs, ability.recoveryMs + combat.actionExtraMs);
+        play(ability.id, follow.speed, 0, COMBO_FADE, combat.actionSeq);
+        const act = actions.current[ability.id];
+        if (act && diveLanded.current !== combat.actionSeq) {
           diveLanded.current = combat.actionSeq;
           act.time = Math.max(act.time, impact - 0.04);
         }
-        const rest = Math.max(0.05, (ability.activeMs + ability.recoveryMs) / 1000);
-        act.timeScale = (cutAnim.end - cutAnim.peak) / rest;
-        clipTail.current = combat.slamLandedAt + rest * 1000;
+        clipTail.current = combat.slamLandedAt + follow.endsMs;
       }
     } else if (ability?.anim) {
-      // Two speeds: the wind-up is fitted so the strike lands exactly when the hit
-      // does; the follow-through (strike to the end of the cut) is stretched over
-      // the rest of the move, so the clip ends as the move ends and flows into the
-      // next one, instead of finishing early and freezing on its last pose.
+      // The pace of a blow (animation/form.ts): a fast wind-up, a faster strike that
+      // lands exactly when the hit does, its last pose held a moment, and then the
+      // recovery, which ends as the move ends and flows into the next one.
       const sinceStart = gameNow() - combat.actionStartedAt;
       const windupTs = cutTimeScale(ability);
-      const restSec = Math.max(0.05, (ability.activeMs + ability.recoveryMs + combat.actionExtraMs) / 1000);
-      const followTs = Math.min(windupTs * 1.8, Math.max(0.35, (ability.anim.end - ability.anim.peak) / restSec));
-      // A leap stays on the clip's own timing, so the body and the jump agree.
-      // So does a move that charges: it is held at a point of its clip chosen on that timing.
-      // Every other strike coils, then snaps: the element is gathered, then released.
-      const plainTiming = ability.kind === "melee" && (!!ability.leap || !!ability.charge);
-      const ts = sinceStart < ability.windupMs
-        ? (plainTiming ? windupTs : formTimeScale(windupTs, sinceStart, ability.windupMs, kit.feel?.weight ?? 1))
-        : followTs;
-      clipTail.current = combat.actionStartedAt + ability.windupMs + ((ability.anim.end - ability.anim.peak) / followTs) * 1000;
+      const follow = followThrough(ability.anim.end - ability.anim.peak, sinceStart - ability.windupMs, ability.activeMs, ability.recoveryMs + combat.actionExtraMs);
+      // (a leap keeps the clip's own timing until it takes off, so the body and the jump
+      // agree, and a charge until the point it is held at: see ownTimingMs)
+      const pacedTs = sinceStart < ability.windupMs
+        ? formTimeScale(windupTs, sinceStart, ability.windupMs, kit.feel?.weight ?? 1, ownTimingMs(ability))
+        : follow.speed;
+      // (a bend worked with X held: the arms hold their pose)
+      const ts = tNow < combat.bendHeldUntil ? 0 : pacedTs;
+      clipTail.current = combat.actionStartedAt + ability.windupMs + follow.endsMs;
+      // One strike of a combo straight into the next: quicker than out of a run or the stance.
+      const chained = current.current !== null && currentSeq.current !== combat.actionSeq && moveIds.has(current.current.split(":")[0]);
+      const fade = Math.min(ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, chained ? COMBO_FADE : Infinity);
+      const pace = Math.hypot(s.strideX, s.strideZ);
       const stepping = ability.kind === "melee" && (Math.abs(ability.stepSpeed) >= 3 || (ability.stepSide ?? 0) >= 3);
       // (a move with its own leap plays whole: its legs are part of it, like the fold of a jump smash)
       // (a dive slam built as a full-body jump attack, hips clamped, plays whole; any other hand strike in the air is layered)
       // (and a move drawn whole-body in the air, hips held by the physics, like a flip, plays whole)
-      if (isHandStrike(ability) && !s.grounded && !(ability.kind === "melee" && ability.leap) && ability.anim.hips !== "clamp") {
+      if (s.grounded && pace > 0.5 && kit.onTheMove.has(ability.id)) {
+        // On the run: the legs run the way the keys take them, the body strikes the way it faces.
+        const st = stride.current;
+        const legs = legsFor(s.strideX, s.strideZ, combat.bodyYaw, st.on && st.back);
+        st.turn = st.on ? st.turn + (legs.turn - st.turn) * Math.min(1, 14 * delta) : legs.turn;
+        st.back = legs.back;
+        st.on = striding = true;
+        playLayered(`${ability.id}:upper`, ts, combat.actionSeq, "runLower", (legs.back ? -1 : 1) * RUN_TIMESCALE * Math.min(1.5, Math.max(0.72, pace / PLAYER.walkSpeed)), 0, fade);
+      } else if (isHandStrike(ability) && !s.grounded && !(ability.kind === "melee" && ability.leap) && ability.anim.hips !== "clamp") {
         playLayered(`${ability.id}:upper`, ts, combat.actionSeq, "fallLower", 1); // airborne: the strike on the upper body, the legs hanging loose
       } else if (isHandStrike(ability) && stepping) {
         // A lunge: the legs step while the strike plays. Running steps for a
@@ -563,7 +608,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       } else {
         // Drawn moving one way; mirrored when she moves the other way.
         const id = ability.mirrorWhen && combat.strafeSign === ability.mirrorWhen ? `${ability.id}:mirror` : ability.id;
-        play(id, ts, 0, ability.blendMs ? ability.blendMs / 1000 : ATTACK_FADE, combat.actionSeq);
+        play(id, ts, 0, fade, combat.actionSeq);
       }
     } else if (vortex.alive || combat.waveRide) {
       // Riding the water spout (or her tidal wave): standing on it in her fighting stance.
@@ -622,9 +667,24 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
 
     if (hands) resetHands(hands);
     // Hit pause: the pose holds (both fighters, for a moment, when a blow lands; not in a knockout's fall).
-    const step = tNow < combat.hitstopUntil && !combat.down ? 0 : delta;
+    // A bend worked standing holds the whole body too; on the run, the legs go on under it.
+    const held = tNow < combat.hitstopUntil || (tNow < combat.bendHeldUntil && !striding);
+    const step = held && !combat.down ? 0 : delta;
     if (inertia.current) undoInertia(inertia.current);
+    if (twist.current) undoTwist(twist.current);
     m.update(step);
+    // (the run's place in its step, whichever of its two clips is playing)
+    const running = extra.current && extra.current === actions.current.runLower ? extra.current : current.current === "run" ? actions.current.run : null;
+    if (running) runTime.current = running.time;
+    // On the run: the hips turn the way the legs go, the torso stays with the strike.
+    if (!striding) stride.current.on = false;
+    else if (twist.current && ability) {
+      const aim = hipsAims.get(ability.id), upper = actions.current[`${ability.id}:upper`];
+      if (aim && upper) {
+        aim(upper.time, _aim);
+        applyTwist(twist.current, stride.current.turn, _aim);
+      }
+    }
     // The change of animation melts in (paused with the hit pause, like the clip).
     if (inertia.current) applyInertia(inertia.current, step);
     // Hit flash: whoever is hit flashes white for an instant (in real time: slow motion must not hold it).
@@ -862,7 +922,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // aim is made where the strike fires: see CombatSystem's fire).
     if (ability?.limb && ability.kind !== "dash") {
       const elapsed = gameNow() - combat.actionStartedAt;
-      const gatherUntil = ability.windupMs * formPlayback(kit.feel?.weight ?? 1).gatherTime;
+      const gatherUntil = strikeStartsAt(cutTimeScale(ability), ability.windupMs, kit.feel?.weight ?? 1, ownTimingMs(ability));
       const to = ability.windupMs + ability.activeMs + 160;
       const limb = ability.limb;
       if (elapsed >= ability.windupMs * 0.08 && elapsed <= to) {
