@@ -9,6 +9,8 @@
 // that scrolls over it, so it tears into wisps with sharp, burning edges; the
 // seafoam on its crest, its rim and those edges is brighter than white, which is
 // what the bloom picks out.
+//
+// Both can be shaped by painted masks (vfxTextures.ts) in place of the noise.
 
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -18,6 +20,8 @@ import { borrowLook, restoreLook, shatter } from "./effectsState";
 import { NOISE, TOO_NEAR } from "./shaderNoise";
 import { TIDE, TIDE_COUNT, TIDE_MS, newTideShape, tideShape, tides } from "./tide";
 import type { Tide } from "./tide";
+import { MASK, noMask, useMask } from "./vfxTextures";
+import type { MaskUniforms, VfxMask } from "./vfxTextures";
 
 /** For the fragment shaders only. */
 const FOAM = /* glsl */ `
@@ -27,6 +31,8 @@ const FOAM = /* glsl */ `
 
 // --- the wave ------------------------------------------------------------------
 
+/** A painted wave goes round the ring this many times. */
+const WAVE_REPEATS = 7;
 const AROUND = 160;
 const UP = 20;
 
@@ -64,11 +70,14 @@ const TIDE_FRAG = /* glsl */ `
   varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
   ${NOISE}
   ${FOAM}
+  ${MASK}
   void main() {
     // Water climbing the face: broad currents, and finer streaks that run faster.
     float body = ringFbm(vec2(vUv.x * 14.0, vUv.y * 2.0 - uFlow * 1.7 + uSeed), 14.0);
     float fine = ringFbm(vec2(vUv.x * 44.0, vUv.y * 4.0 - uFlow * 3.6 - uSeed), 44.0);
     float torn = body * 0.62 + fine * 0.38;
+    // Painted: the mask climbs the face too, and the noise only frays it.
+    if (uMasked > 0.5) torn = 0.12 + 0.88 * inkAt(vec2(vUv.x * ${WAVE_REPEATS.toFixed(1)}, vUv.y - uFlow * 0.55)) + (fine - 0.5) * 0.24;
 
     // It freezes from the foot up, along a ragged line.
     float ice = smoothstep(-0.08, 0.08, uFreeze * 1.5 - 0.2 - vUv.y - (body - 0.5) * 0.4);
@@ -127,8 +136,11 @@ const FROST_FRAG = /* glsl */ `
   varying vec2 vAt; varying vec3 vWorld;
   ${NOISE}
   ${FOAM}
-  // The frost's surface: plates with needles of ice growing outward across them.
+  ${MASK}
+  uniform float uSize;
+  // The frost's surface: as painted, or plates with needles of ice growing outward across them.
   float frostAt(vec2 p) {
+    if (uMasked > 0.5) return inkAt(p / (2.0 * uSize) + 0.5);
     float r = length(p);
     vec2 dir = p / max(r, 1e-4);
     float needles = noise(dir * 30.0 + vec2(uSeed, r * 0.7));
@@ -178,18 +190,18 @@ const FROST_FRAG = /* glsl */ `
 
 const EVERYWHERE = 1e4;
 
-function makeResources() {
+function makeResources(wave: MaskUniforms = noMask(), frost: MaskUniforms = noMask()) {
   const wall = new THREE.PlaneGeometry(1, 1, AROUND, UP);
   const ground = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
   const look = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending } as const;
   const value = (names: string[]) => Object.fromEntries(names.map((n) => [n, { value: 0 }]));
   const walls = Array.from({ length: TIDE_COUNT }, () => new THREE.ShaderMaterial({
     vertexShader: TIDE_VERT, fragmentShader: TIDE_FRAG, ...look,
-    uniforms: value(["uRadius", "uHeight", "uFlow", "uSeed", "uErode", "uFreeze"]),
+    uniforms: { ...value(["uRadius", "uHeight", "uFlow", "uSeed", "uErode", "uFreeze"]), ...wave },
   }));
   const frosts = Array.from({ length: TIDE_COUNT }, () => new THREE.ShaderMaterial({
     vertexShader: FROST_VERT, fragmentShader: FROST_FRAG, ...look, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-    uniforms: { ...value(["uSize", "uFront", "uMelt", "uEdge", "uFlow", "uSeed"]), uGround: { value: new THREE.Vector2(EVERYWHERE, EVERYWHERE) } },
+    uniforms: { ...value(["uSize", "uFront", "uMelt", "uEdge", "uFlow", "uSeed"]), uGround: { value: new THREE.Vector2(EVERYWHERE, EVERYWHERE) }, ...frost },
   }));
   return { wall, ground, walls, frosts };
 }
@@ -237,11 +249,20 @@ function drawTides(res: Resources, walls: Meshes, frosts: Meshes, now: number, t
   });
 }
 
-/** `terrace`: where the arena's ground ends at an open drop (half its width and depth), if it does. */
-export function FrozenTideEffects({ terrace }: { terrace?: { x: number; z: number } }) {
+export type FrozenTideProps = {
+  /** Where the arena's ground ends at an open drop (half its width and depth), if it does. */
+  terrace?: { x: number; z: number };
+  /** The wave as painted: a stretch of it, repeated round the ring. A PNG under public/, or a texture. */
+  waveMask?: VfxMask;
+  /** The ring of frost as painted, from above. */
+  frostMask?: VfxMask;
+};
+
+export function FrozenTideEffects({ terrace, waveMask, frostMask }: FrozenTideProps) {
   const walls = useRef<Meshes>([]);
   const frosts = useRef<Meshes>([]);
-  const res = useMemo(() => makeResources(), []);
+  const wave = useMask(waveMask), frost = useMask(frostMask);
+  const res = useMemo(() => makeResources(wave, frost), [wave, frost]);
 
   useEffect(
     () => () => {

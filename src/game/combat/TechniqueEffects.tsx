@@ -1,9 +1,9 @@
 "use client";
 
 // The techniques drawn: a bolt of lightning, a whip of fire or water, the
-// tentacles of an octopus form, ground split open into lava, a sphere of wind,
-// and blades of wind in flight. CombatSystem decides what they hit; this only
-// draws them, from the same curves (effectsState) the hits are judged by.
+// tentacles of an octopus form, ground split open into lava and a sphere of
+// wind. CombatSystem decides what they hit; this only draws them, from the same
+// curves (effectsState) the hits are judged by.
 
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -265,17 +265,12 @@ function makeResources() {
   }));
   const sphereGeom = new THREE.SphereGeometry(1, 28, 18);
   const sphereMats = Array.from({ length: TECH_COUNT }, () => windMaterial(5));
-  // A blade of wind: half a ring, lying flat, its curve facing the way it flies.
-  const bladeGeom = new THREE.TorusGeometry(1, 0.1, 6, 28, Math.PI);
-  bladeGeom.rotateX(Math.PI / 2);
-  bladeGeom.translate(0, 0, -0.4);
-  const bladeMat = windMaterial(9);
   const bolts: BoltShape[] = Array.from({ length: TECH_COUNT }, () => ({ at: 0, main: newPts(BOLT_POINTS), forks: [newPts(FORK_POINTS), newPts(FORK_POINTS)] }));
-  return { tubes, glows, waters, disc, lavaMats, sphereGeom, sphereMats, bladeGeom, bladeMat, bolts };
+  return { tubes, glows, waters, disc, lavaMats, sphereGeom, sphereMats, bolts };
 }
 type Resources = ReturnType<typeof makeResources>;
 
-type Refs = { tubes: (THREE.Mesh | null)[]; lavas: (THREE.Mesh | null)[]; spheres: (THREE.Mesh | null)[]; blades: (THREE.Mesh | null)[] };
+type Refs = { tubes: (THREE.Mesh | null)[]; lavas: (THREE.Mesh | null)[]; spheres: (THREE.Mesh | null)[] };
 
 function drawFrame(res: Resources, refs: Refs, pts: P3[], now: number, time: number) {
   let tube = 0;
@@ -377,27 +372,12 @@ function drawFrame(res: Resources, refs: Refs, pts: P3[], now: number, time: num
     const m = refs.tubes[k];
     if (m) m.visible = false;
   }
-
-  // Blades of wind in flight.
-  res.bladeMat.uniforms.uTime.value = time;
-  for (let i = 0; i < PROJECTILE_COUNT; i++) {
-    const m = refs.blades[i];
-    const pr = projectiles[i];
-    if (!m) continue;
-    if (!pr || !pr.alive || !pr.blade) { m.visible = false; continue; }
-    m.visible = true;
-    m.position.set(pr.x, pr.y, pr.z);
-    m.rotation.set(0, Math.atan2(pr.vx, pr.vz), Math.sin(time * 20) * 0.08);
-    const grow = Math.min(1, (now - pr.bornAt) / 100);
-    m.scale.setScalar(pr.radius * 2.4 * (0.5 + 0.5 * grow));
-  }
 }
 
 export function TechniqueEffects() {
   const tubeRefs = useRef<(THREE.Mesh | null)[]>([]);
   const lavaRefs = useRef<(THREE.Mesh | null)[]>([]);
   const sphereRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const bladeRefs = useRef<(THREE.Mesh | null)[]>([]);
 
   const res = useMemo(() => makeResources(), []);
 
@@ -410,8 +390,6 @@ export function TechniqueEffects() {
       res.lavaMats.forEach((m) => m.dispose());
       res.sphereGeom.dispose();
       res.sphereMats.forEach((m) => m.dispose());
-      res.bladeGeom.dispose();
-      res.bladeMat.dispose();
     },
     [res],
   );
@@ -419,7 +397,7 @@ export function TechniqueEffects() {
   const pts = useMemo(() => newPts(SEG), []);
 
   useGameFrame((_, __, time) => {
-    drawFrame(res, { tubes: tubeRefs.current, lavas: lavaRefs.current, spheres: sphereRefs.current, blades: bladeRefs.current }, pts, gameNow(), time);
+    drawFrame(res, { tubes: tubeRefs.current, lavas: lavaRefs.current, spheres: sphereRefs.current }, pts, gameNow(), time);
   });
 
   return (
@@ -432,9 +410,6 @@ export function TechniqueEffects() {
       ))}
       {res.sphereMats.map((mat, i) => (
         <mesh key={`sp${i}`} ref={(m) => { sphereRefs.current[i] = m; }} geometry={res.sphereGeom} material={mat} visible={false} frustumCulled={false} renderOrder={11} />
-      ))}
-      {Array.from({ length: PROJECTILE_COUNT }, (_, i) => (
-        <mesh key={`bl${i}`} ref={(m) => { bladeRefs.current[i] = m; }} geometry={res.bladeGeom} material={res.bladeMat} visible={false} frustumCulled={false} renderOrder={11} />
       ))}
     </>
   );

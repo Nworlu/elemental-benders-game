@@ -2,6 +2,8 @@
 // Listeners must be cheap; these fire only when something is hit.
 
 import type { Vec3 } from "../core/hits";
+import { playNow } from "../clock";
+import { lessMotion } from "../motion";
 
 export type HitEvent = { point: Vec3; damage: number; element: "fire" | "water" | "earth" | "air"; heavy: boolean; /** Text instead of a number ("Parry!"). */ label?: string };
 
@@ -33,8 +35,13 @@ export function addShake(amount: number): void {
   shake.trauma = Math.min(1, shake.trauma + amount);
 }
 
-/** A camera punch: a quick zoom in on a big blow, 0..1 (see ThirdPersonCamera). */
-export const punch = { amount: 0 };
-export function addPunch(amount: number): void {
+/** A camera punch: a quick zoom in on a blow, 0..1 (see ThirdPersonCamera). */
+export const punch = { amount: 0, /** It stays in until then (playNow() ms): the hit pause it came with. */ until: 0 };
+/** How hard the camera punches in for each kind of blow (1 narrows its field of view by 7%). */
+export const PUNCH = { light: 0.24, heavy: 0.55, knockdown: 1, parry: 0.7 } as const;
+/** Punch in, and stay there for `holdMs` before easing back out. */
+export function addPunch(amount: number, holdMs = 0): void {
+  if (lessMotion()) return;
+  punch.until = Math.max(punch.until, playNow() + holdMs);
   punch.amount = Math.min(1, Math.max(punch.amount, amount));
 }

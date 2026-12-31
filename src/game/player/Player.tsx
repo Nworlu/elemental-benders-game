@@ -10,6 +10,7 @@ import { useGameFrame } from "../useGameFrame";
 import { STRIDE, strideVelocity } from "../core/stride";
 import { getKit } from "../data/kitStore";
 import { combat } from "../combat/combatState";
+import { lungeSpeed } from "../combat/comboCut";
 import { VORTEX_GATHER_MS, VORTEX_LIFT, vortex, WAVE_RISE_MS } from "../combat/effectsState";
 import { getTarget, registerTarget } from "../combat/targets";
 import { input } from "../input/input";
@@ -102,7 +103,7 @@ export function Player({ fighterId }: { fighterId: string }) {
   // Movement memory of this fighter (landings, rolls, the end of a jet).
   const mem = useRef({
     passing: false, wasLevitating: false, levVy: 0, wasFlying: false, flightStartAt: 0, wasDashing: false,
-    wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false,
+    wasGrounded: true, wasRolling: false, deepestFall: 0, resetSeq: -1, downFaced: false, thrown: false, heldVy: null as number | null,
     downImpact: false, airJumped: false, airJumpAt: 0, lastGlideFx: 0, sidestepCompare: "",
     // The strike being thrown, and what is left of the run it was thrown out of.
     strikeSeq: -1, carryX: 0, carryZ: 0,
@@ -283,6 +284,7 @@ export function Player({ fighterId }: { fighterId: string }) {
     if (combat.launchVy !== 0) {
       vy = combat.launchVy;
       combat.launchVy = 0;
+      m.heldVy = null; // (it takes the place of whatever a hit pause was keeping)
     }
     input.jumpQueued = false;
     if (kit.traits.levitate) {
@@ -349,6 +351,8 @@ export function Player({ fighterId }: { fighterId: string }) {
     let strideX = 0, strideZ = 0;
     /** Bending on the run, this frame. */
     let onTheMove = false;
+    /** The speed of a firebending strike's lunge now (m/s): pushed onto the body below. */
+    let lunge = 0;
     const nowMs = gameNow();
     const dashing = nowMs < combat.dashUntil;
     const rolling = nowMs < combat.rollUntil;
@@ -543,7 +547,9 @@ export function Player({ fighterId }: { fighterId: string }) {
       // that backs away, or one that calls something up from where he stands.)
       const snapped = since - (ability.windupMs - LUNGE.before);
       const lunges = ability.kind === "melee" && !ability.leap && !ability.channel && ability.anim?.hips !== "clamp" && (ability.fx ? ability.stepSpeed > 0 : ability.stepSpeed >= 0);
-      if (lunges && (!onTheMove || along > STRIDE.away) && snapped >= 0 && snapped < LUNGE.ms) {
+      // (A firebending string brings its own, through the strike window: comboCut.ts.)
+      if (!onTheMove || along > STRIDE.away) lunge = lungeSpeed(ability, since);
+      if (lunges && !(ability.kind === "melee" && ability.cut) && (!onTheMove || along > STRIDE.away) && snapped >= 0 && snapped < LUNGE.ms) {
         const push = LUNGE.speed * (1 - snapped / LUNGE.ms);
         vx += combat.aimDirX * push;
         vz += combat.aimDirZ * push;
@@ -700,10 +706,18 @@ export function Player({ fighterId }: { fighterId: string }) {
       vy = 4.5;
     }
     if (!combat.down) m.thrown = false;
+    // Frozen by a blow in the air, they hang there; the fall, or the throw, goes on when it lets go.
+    if (nowMs < Math.min(combat.hitstopUntil, combat.frozenAt + combat.frozenMs) && !combat.down) {
+      if (!grounded || vy > 0.5) { m.heldVy ??= vy; vy = 0; }
+    } else if (m.heldVy !== null) {
+      if (!combat.down) vy = m.heldVy;
+      m.heldVy = null;
+    }
     if ((nowMs < combat.hitstopUntil || (nowMs < combat.bendHeldUntil && !onTheMove)) && !combat.down) {
       // Hit pause: held still (the knockback comes after it). So is a bend worked standing.
       vx = 0;
       vz = 0;
+      lunge = 0;
     } else if (nowMs < combat.knockUntil && !(combat.suspend && nowMs < combat.suspend.until)) {
       const left = (combat.knockUntil - nowMs) / 260;
       vx = combat.knockDirX * combat.knockSpeed * Math.min(1, 0.4 + left);
@@ -883,6 +897,12 @@ export function Player({ fighterId }: { fighterId: string }) {
     }
 
     rb.setLinvel({ x: vx, y: vy, z: vz }, true);
+    // The lunge of a firebending strike: a push on the body itself, on top of whatever else moves it.
+    // (The velocity is set afresh every frame, so what is pushed each time is the whole speed of the lunge as it is now.)
+    if (lunge > 0 && nowMs >= combat.knockUntil && nowMs >= combat.hitUntil && !combat.down) {
+      const push = (rb.mass() * lunge) / (Math.hypot(combat.aimDirX, combat.aimDirZ) || 1);
+      rb.applyImpulse({ x: combat.aimDirX * push, y: 0, z: combat.aimDirZ * push }, true);
+    }
 
     playerState.moving = moving && !(
       (locked && !ignorePostAttackLock)

@@ -10,6 +10,7 @@
 
 import type { Ability, DashAbility, Element, MeleeAbility, ProjectileAbility } from "./abilities";
 import type { Look } from "../custom/customCharacter";
+import { withComboCuts } from "./combo";
 import { paced, strikesOnTheMove } from "./pace";
 
 export type Chain = readonly MeleeAbility[];
@@ -277,6 +278,8 @@ export function resolveKit(character: CharacterDef, styles: Readonly<Record<stri
   const tweaks = feel.pace !== 1 ? { ...character.tweaks, speed: (character.tweaks?.speed ?? 1) * feel.pace } : character.tweaks;
   // (and every strike is brought to the pace of core/pace.ts)
   slots = mapSlots(slots, (a) => paced(tweak(patches[a.id] ? ({ ...a, ...patches[a.id] } as Ability) : a, tweaks), feel.weight));
+  // (firebenders' standing string cuts its slashes a set way: each blow by its place in it)
+  if (character.element === "fire" && slots.light) slots = { ...slots, light: withComboCuts(slots.light) };
   if (slots.ultimate && character.tweaks) {
     const t = character.tweaks;
     slots = { ...slots, ultimate: { ...slots.ultimate!, explosionDamage: slots.ultimate!.explosionDamage * (t.damage ?? 1) } };

@@ -88,6 +88,10 @@ export function createCombat(kit: Kit) {
   hitUntil: 0,
   /** Hit pause: the fighter's animation and movement hold still until then (a landed blow, on both fighters). */
   hitstopUntil: 0,
+  /** The last hit pause: when it began, how long it holds, and whether this is who took the blow (they shudder: impact.ts). */
+  frozenAt: -1e9,
+  frozenMs: 0,
+  struck: false,
   /** A bend held with X: the arms hold their pose until then, while the legs may still carry the fighter (see Kit.onTheMove). */
   bendHeldUntil: 0,
   hitSeq: 0,
@@ -285,15 +289,38 @@ export const KNOCK = { lightSpeed: 2.2, lightMs: 90 } as const;
 /**
  * Hit pause: how long both fighters hold still when a blow lands, by how hard
  * it was (ms). The pause is added to the timings of both, so nothing is cut short.
+ * (Not a parry's: it is over before the one who parried is free to answer.)
  */
-export const HITSTOP = { blocked: 40, light: 55, heavy: 95, knockdown: 140, special: 60 } as const;
+export const HITSTOP = { blocked: 40, light: 40, heavy: 95, knockdown: 140, special: 40, parry: 90 } as const;
 
-/** Hold this fighter still for `ms` (its stagger, knockback and current move wait the same time). */
-export function holdForHitstop(c: CombatState, now: number, ms: number, victim: boolean): void {
+/**
+ * Freeze this fighter for `ms`, leaving its timings as they are. `struck`: it is
+ * the one who took the blow. Returns how much longer it now holds than it did (ms).
+ */
+export function freeze(c: CombatState, now: number, ms: number, struck: boolean): number {
   const until = now + ms;
-  if (until <= c.hitstopUntil) return;
+  if (until <= c.hitstopUntil) return 0;
   const added = until - Math.max(now, c.hitstopUntil);
   c.hitstopUntil = until;
+  c.frozenAt = now;
+  c.frozenMs = ms;
+  c.struck = struck;
+  return added;
+}
+
+/**
+ * How long the current move has run (ms). In a hit pause it stands still: its
+ * start has been moved on by the whole pause at once (holdForHitstop), so
+ * counting from the start alone would put the move back in time until the pause ends.
+ */
+export function moveElapsed(c: Pick<CombatState, "actionStartedAt" | "hitstopUntil" | "frozenAt" | "frozenMs">, now: number): number {
+  return Math.max(now, Math.min(c.hitstopUntil, c.frozenAt + c.frozenMs)) - c.actionStartedAt;
+}
+
+/** Hold this fighter still for `ms` (its stagger, knockback and current move wait the same time). Returns how much of that is new (ms). */
+export function holdForHitstop(c: CombatState, now: number, ms: number, victim: boolean): number {
+  const added = freeze(c, now, ms, victim);
+  if (added === 0) return 0;
   if (victim) {
     // (only a stagger already running waits: a blocker holds still without flinching as if hit)
     if (c.hitUntil > now) {
@@ -303,7 +330,9 @@ export function holdForHitstop(c: CombatState, now: number, ms: number, victim: 
     if (c.knockUntil > now) c.knockUntil += added;
   } else if (c.actionId) {
     c.actionStartedAt += added; // (the move resumes where it was, not later in its timing)
+    if (c.leapUntil > now) c.leapUntil += added;
   }
+  return added;
 }
 
 export const HIT_STAGGER_MS = 650;

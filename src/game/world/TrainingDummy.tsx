@@ -10,6 +10,7 @@ import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
 import { registerTarget } from "../combat/targets";
 import { rumble } from "../input/rumble";
+import { turned } from "./shapes";
 
 const MAX_HEALTH = 60;
 const RESPAWN_MS = 3000;
@@ -18,6 +19,16 @@ const BAR_VISIBLE_MS = 3500;
 type Props = { id: string; position: [number, number, number] };
 
 // A straw dummy: takes hits, wobbles, topples when defeated, stands back up.
+/** How far out a bar with rounded ends is, `t` of the way along: `round` is the share of its length each end takes. */
+const rounded = (t: number, round: number) => Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, 1 - Math.min(t, 1 - t) / round), 2)));
+/** Its parts: a post, a body and a head of straw bound round and round with rope, and a bar for arms. (Shared by every dummy, and kept.) */
+const DUMMY = {
+  post: turned(20, 8, (_, t) => ({ r: 0.10 - 0.02 * t, y: (t - 0.5) * 0.5 })),
+  body: turned(44, 90, (a, t) => ({ r: (0.335 - 0.04 * t) * (0.25 + 0.75 * rounded(t, 0.09)) + 0.013 * Math.abs(Math.sin(t * Math.PI * 15 + a / 2)) * rounded(t, 0.05), y: (t - 0.5) * 0.95 })),
+  head: turned(40, 60, (a, t) => { const e = Math.PI * t; return { r: Math.sin(e) * (0.215 + 0.008 * Math.abs(Math.sin(t * Math.PI * 9 + a / 2))), y: -0.22 * Math.cos(e) }; }),
+  arms: turned(20, 30, (_, t) => ({ r: 0.07 * rounded(t, 0.06), y: (t - 0.5) * 1.1 })),
+};
+
 export function TrainingDummy({ id, position }: Props) {
   const root = useRef<THREE.Group>(null);
   const material = useRef<THREE.MeshStandardMaterial>(null);
@@ -89,20 +100,16 @@ export function TrainingDummy({ id, position }: Props) {
       <CapsuleCollider args={[0.55, 0.4]} position={[0, 0.95, 0]} />
       {/* Pivot at the feet so toppling looks right. */}
       <group ref={root}>
-        <mesh position={[0, 0.25, 0]} castShadow>
-          <cylinderGeometry args={[0.08, 0.1, 0.5, 8]} />
+        <mesh geometry={DUMMY.post} position={[0, 0.25, 0]} castShadow receiveShadow>
           <meshStandardMaterial color="#6b4a2b" />
         </mesh>
-        <mesh position={[0, 0.95, 0]} castShadow>
-          <cylinderGeometry args={[0.3, 0.34, 0.95, 12]} />
+        <mesh geometry={DUMMY.body} position={[0, 0.95, 0]} castShadow receiveShadow>
           <meshStandardMaterial ref={material} color="#c9a45c" emissive="#ff6a1a" emissiveIntensity={0} />
         </mesh>
-        <mesh position={[0, 1.7, 0]} castShadow>
-          <sphereGeometry args={[0.22, 12, 10]} />
+        <mesh geometry={DUMMY.head} position={[0, 1.7, 0]} castShadow receiveShadow>
           <meshStandardMaterial color="#d8b872" />
         </mesh>
-        <mesh position={[0, 1.2, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-          <cylinderGeometry args={[0.07, 0.07, 1.1, 8]} />
+        <mesh geometry={DUMMY.arms} position={[0, 1.2, 0]} rotation={[0, 0, Math.PI / 2]} castShadow receiveShadow>
           <meshStandardMaterial color="#6b4a2b" />
         </mesh>
         {showBar && (

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { gameNow, playNow } from "../clock";
+import { clockRate, gameNow, playNow } from "../clock";
+import { lessMotion } from "../motion";
 import { useGameFrame } from "../useGameFrame";
 import { AIR_FLIP, BRAKE_PUSH, firstFrameHipsY, jumpWindow, knockoutClip, prepareClip } from "../animation/clips";
 import { KNOCKDOWN_MS } from "../combat/combatState";
@@ -16,11 +17,20 @@ import { dashTimeScale, followThrough, formTimeScale, ownTimingMs, strikeStartsA
 import { applyTwist, createTwist, hipsAimOf, legsFor, undoTwist } from "../animation/legs";
 import type { HipsAim } from "../animation/legs";
 import { applyInertia, undoInertia, beginInertia, createInertia, inertiaSeconds } from "../animation/inertia";
-import { toRealisticMaterials } from "../animation/materials";
-import { combat } from "../combat/combatState";
+import { addFill, fillOf, toToonMaterials } from "../animation/materials";
+import { FighterOutlines } from "./FighterOutlines";
+import { blurBody } from "../world/motionBlur";
+import { showBodiesAt } from "./fineMesh";
+import { wearCloth } from "./cloth/clothBody";
+import { useQuality } from "../graphics";
+import { arenaById } from "../world/arenas";
+import { combat, moveElapsed } from "../combat/combatState";
+import { IMPACT, shudder } from "../combat/impact";
+import { KO } from "../camera/moments";
 import { RIBBON_LOOK, coilOnLimb, dust, emitLimbFlame, pushRibbon, spawnIceShell, spawnJet, spawnShockwave, spawnSpark, vortex, waterLook } from "../combat/effectsState";
 import type { IceShell } from "../combat/effectsState";
 import { publishLimbPose } from "../combat/meleeLimbContact";
+import { SMOKE, dashSmoke, heelSmoke } from "../combat/smoke";
 import { getTarget } from "../combat/targets";
 import type { Ability } from "../core/abilities";
 import type { Kit } from "../core/kit";
@@ -59,6 +69,8 @@ import {
 } from "../debug/c32Compare";
 import { moveFeelBlendSeconds } from "../debug/moveFeel";
 import { playerState } from "./playerState";
+import { addRim, easeRim, rimStrength } from "./rimGlow";
+import { createStrikeSlash, followStrike } from "./strikeSlash";
 import { getMatch, subscribeMatch } from "../match/matchStore";
 import { EMOTE_FILES, EMOTES } from "../story/emotes";
 import { victoryPoseOf } from "../progress/wear";
@@ -121,6 +133,7 @@ function cutTimeScale(a: Ability): number {
 }
 
 const _world = new THREE.Vector3();
+const _turn = new THREE.Quaternion();
 const _aim = new THREE.Quaternion();
 /** Characters whose model's hands need wrapped fists, and the wraps' colour. */
 const FIST_WRAPS: Readonly<Record<string, string>> = { zhara: "#7e2b22" };
@@ -230,13 +243,13 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const object = clone(scene);
     object.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = o.receiveShadow = true;
         // Skinned bounds don't follow the pose; never cull the character.
         o.frustumCulled = false;
       }
     });
-    // Physically based materials (they take the arena's bounced light), before any recolouring.
-    toRealisticMaterials(object);
+    // Painted in flat bands of light, like a drawn character, before any recolouring.
+    toToonMaterials(object);
     // A player-made fighter: its colours on the body, and its gear on the bones.
     if (kit.look) {
       if (bodyRecolours(kit.look.body)) recolourBody(object, BODIES[kit.look.body], kit.look);
@@ -473,6 +486,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     const scale = height > 0 ? CAPSULE_HEIGHT / height : 1;
     return { object, scale, offsetY: -CAPSULE_HEIGHT / 2 - box.min.y * scale, clips, armRest, hands, fingerClips, groundedCurve };
   }, [scene, fbx, combatFbx, moves, animFiles, kit.look, kit.footwork, kit.stance, kit.stanceCut, kit.onTheMove, pose, poseFbx, emoteFbx, files.clips.length, kit.sideSteps]);
+  // Its loose cloth swings free (its bones are put where the cloth is when the fighter is drawn, after the animation).
+  const clothes = useMemo(() => wearCloth(object), [object]);
+  useGameFrame((_, delta) => {
+    if (clothes && object.parent) clothes.advance(gameNow() < (getFighter(fighterId)?.combat.hitstopUntil ?? 0) ? delta * IMPACT.clothPace : delta, object.parent.getWorldPosition(_world).y - offsetY - CAPSULE_HEIGHT / 2);
+  });
+  // Fast limbs leave a streak (world/motionBlur.ts), but a blow frozen as it lands is sharp.
+  useEffect(() => blurBody(object, () => {
+    const c = getFighter(fighterId)?.combat;
+    return !!c && (c.down ? clockRate() <= KO.freezeRate : gameNow() < c.hitstopUntil);
+  }), [object, fighterId]);
+  // How fine its body is drawn (the outlines below follow it: they are made again when this changes).
+  const quality = useQuality();
+  useMemo(() => showBodiesAt(object, quality), [object, quality]);
 
   /** Authored hips-X delta (metres) from the raw grounded clip — drives capsule sync for mode C. */
   const groundedHipsCurve = useRef<null | { duration: number; stride: number; deltaAt: (t: number) => number }>(null);
@@ -591,15 +617,24 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const flashSeq = useRef(0);
   const flashAt = useRef(-Infinity);
   const flashOn = useRef(false);
+  /** The group the body stands in, and the freeze it is shuddering through: which, since when (playNow() ms) and for how long. */
+  const body = useRef<THREE.Group>(null);
+  const shaking = useRef({ at: -1e9, since: -1e9, ms: 0 });
   // This fighter's own materials (each fighter has copies of its own), lit white for an instant when hit.
   const flashMats = useMemo(() => {
-    const out = new Set<THREE.MeshStandardMaterial>();
+    const out = new Set<THREE.MeshToonMaterial>();
     object.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
-      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshStandardMaterial && !m.userData.__gear) out.add(m);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshToonMaterial) out.add(m);
     });
     return [...out];
   }, [object]);
+  // Their outline burns in the colour of their element while they strike and charge (rimGlow.ts).
+  const rim = useRef<ReturnType<typeof addRim>>(null);
+  useEffect(() => { rim.current = addRim(flashMats, kit.element); }, [flashMats, kit.element]);
+  // The light from all round them is the arena's (a toon material takes none of its bounced light by itself).
+  const arena = useSyncExternalStore(subscribeMatch, () => getMatch().setup.arena, () => getMatch().setup.arena);
+  useEffect(() => { fillOf(arenaById(arena), addFill(flashMats).value); }, [flashMats, arena]);
   const flightBlend = useRef(0);
   /** When the last ring of wind went out under an air bender braking her fall. */
   const brakeRing = useRef(0);
@@ -621,6 +656,10 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   const compareMode = useRef("");
   const groundedSeq = useRef(13);
   /** Previous post-mixer limb position (for swept-sphere contact checks). */
+  /** The dash under way: which it is, and when it last left dust. */
+  const dashDust = useRef({ seq: -1, at: 0 });
+  /** The path of the strike under way, and the slash it cuts. */
+  const strike = useRef<ReturnType<typeof createStrikeSlash>>(null);
   const limbPrev = useRef<{ bone: string; x: number; y: number; z: number; seq: number } | null>(null);
 
   const moveIds = useMemo(() => new Set(moves.map((m) => m.id)), [moves]);
@@ -750,21 +789,21 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     if (combat.down) {
       // Knocked out: falls back (or collapses) and stays down.
       const ko = knockoutClip(combat.downAt);
-      play(ko.name, ko.speed, 0, 0.1, Math.floor(combat.downAt));
+      play(ko.name, ko.speed, ko.from, 0.1, Math.floor(combat.downAt));
     } else if (tNow < combat.knockedDownAt + KNOCKDOWN_MS) {
       // Knocked down by a long combo: onto the floor, then back up.
       const t = tNow - combat.knockedDownAt;
       // (on her back by then; an acrobat kips up off it instead of standing up slowly)
       const up = kit.clips?.gettingUp;
-      if (t < 1100) play("knockedDown", 1.15, 0, 0.08, Math.floor(combat.knockedDownAt));
+      if (t < 1100) play("knockedDown", IMPACT.reaction.knockedDown.speed, IMPACT.reaction.knockedDown.caught, 0.08, Math.floor(combat.knockedDownAt));
       else play("gettingUp", up?.speed ?? 1.55, up?.start ?? 0.25, 0.15, Math.floor(combat.knockedDownAt) + 1);
     } else if (tNow < combat.hitUntil && tNow - combat.stunnedAt < 1600) {
       // Stunned (parried, or the guard broken): reeling, slowed down, held before it would collapse.
-      play("stunned", 0.55, 0, 0.08, Math.floor(combat.stunnedAt));
+      play("stunned", IMPACT.reaction.stunned.speed, IMPACT.reaction.stunned.caught, 0.08, Math.floor(combat.stunnedAt));
       const st = actions.current.stunned;
       if (st && st.time > 0.5) st.time = 0.5;
     } else if (tNow < combat.hitUntil) {
-      play("hit", 1, 0, 0.05, combat.hitSeq);
+      play("hit", IMPACT.reaction.hit.speed, IMPACT.reaction.hit.caught, 0.05, combat.hitSeq);
     } else if (sceneEmote) {
       // A story scene: what this fighter does on the line (a bow, a call, its victory pose), held at its end.
       play(sceneEmote, 1, 0, 0.3, sceneEmoteSeq);
@@ -786,7 +825,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
         const span = ability.anim.end - ability.anim.start;
         const secs = Math.max(0.1, (ability.activeMs + ability.recoveryMs) / 1000);
         // A held slide holds its low, leaning pose until it is let go.
-        const sinceStart = gameNow() - combat.actionStartedAt;
+        const sinceStart = moveElapsed(combat, tNow);
         const holding = combat.actionExtraMs > 0 && gameNow() < combat.dashUntil && sinceStart > ability.activeMs * 0.5;
         play(ability.id, holding ? 0 : dashTimeScale(span, secs, sinceStart), 0, DODGE_FADE, combat.actionSeq);
       } else {
@@ -821,7 +860,7 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       // The pace of a blow (animation/form.ts): a fast wind-up, a faster strike that
       // lands exactly when the hit does, its last pose held a moment, and then the
       // recovery, which ends as the move ends and flows into the next one.
-      const sinceStart = gameNow() - combat.actionStartedAt;
+      const sinceStart = moveElapsed(combat, tNow);
       const windupTs = cutTimeScale(ability);
       const follow = followThrough(ability.anim.end - ability.anim.peak, sinceStart - ability.windupMs, ability.activeMs, ability.recoveryMs + combat.actionExtraMs);
       // (a leap keeps the clip's own timing until it takes off, so the body and the jump
@@ -1113,16 +1152,32 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       }
     }
     // The change of animation melts in (paused with the hit pause, like the clip).
-    if (inertia.current) applyInertia(inertia.current, step);
+    // (whoever was struck is caught already folding from the blow: most of that change at once, before the freeze)
+    const caught = combat.hitSeq !== flashSeq.current && (held || combat.down);
+    if (inertia.current) applyInertia(inertia.current, step, caught ? IMPACT.melted : 0);
     // Hit flash: whoever is hit flashes white for an instant (in real time: slow motion must not hold it).
     if (combat.hitSeq !== flashSeq.current) {
       flashSeq.current = combat.hitSeq;
       flashAt.current = playNow();
     }
+    // ...and shudders where they stand while the blow is frozen (a last blow holds the whole fight still instead: moments.ts).
+    if (combat.struck && combat.frozenAt !== shaking.current.at) {
+      shaking.current = { at: combat.frozenAt, since: playNow(), ms: combat.down ? KO.freezeMs : combat.frozenMs };
+    }
+    const thrown = shudder(playNow() - shaking.current.since, shaking.current.ms);
+    const stand = body.current, off = thrown !== 0 && lessMotion() ? 0 : thrown;
+    if (stand?.parent && (off !== 0 || stand.position.x !== 0 || stand.position.z !== 0)) {
+      _world.set(combat.knockDirX * off, 0, combat.knockDirZ * off).applyQuaternion(stand.parent.getWorldQuaternion(_turn).invert());
+      stand.position.set(_world.x, offsetY + _world.y, _world.z);
+    }
     const flash = Math.max(0, 1 - (playNow() - flashAt.current) / HIT_FLASH_MS);
     if (flash > 0 || flashOn.current) {
       for (const mat of flashMats) mat.emissive.setScalar(flash * 0.55);
       flashOn.current = flash > 0;
+    }
+    if (rim.current) {
+      rim.current.uRim.value = easeRim(rim.current.uRim.value, combat.down ? 0 : rimStrength(combat, ability, tNow), delta);
+      rim.current.uRimTime.value = tNow / 1000;
     }
     // Hands: a fist for punches and for fire and earth fighters, relaxed and open for palms
     // (unless the clip moves the fingers itself).
@@ -1258,13 +1313,24 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // Ember Jet: fire streams backward from his hands and feet.
     if (ability?.kind === "dash" && gameNow() < combat.dashUntil) {
       const t = gameNow();
+      // Off the ground, a dash kicks up drawn dust behind it and leaves more at its heels.
+      const at = s.grounded ? fighter.body.current?.translation() : undefined;
+      if (at) {
+        const feet = at.y - (PLAYER.halfHeight + PLAYER.radius);
+        const kickOff = dashDust.current.seq !== combat.actionSeq;
+        if (kickOff || t - dashDust.current.at > SMOKE.dash.trailEveryMs) {
+          (kickOff ? dashSmoke : heelSmoke)(t, at.x, feet, at.z, combat.dashDirX, combat.dashDirZ);
+          dashDust.current = { seq: combat.actionSeq, at: t };
+        }
+      }
       for (const [name, size, rate] of [["mixamorigLeftFoot", 0.55, 1], ["mixamorigRightFoot", 0.55, 1], ["mixamorigLeftHand", 0.4, 0.6], ["mixamorigRightHand", 0.4, 0.6]] as const) {
         const bone = bones.get(name);
         if (!bone) continue;
         if (Math.random() > rate) continue;
         bone.getWorldPosition(_world);
         const speed = 7 + Math.random() * 3;
-        spawnJet(
+        // (an earth bender's dash is the dust off the ground, above, and chips of stone)
+        if (kit.element !== "earth") spawnJet(
           t, _world.x, _world.y, _world.z,
           -combat.dashDirX * speed + (Math.random() - 0.5) * 1.6,
           -combat.dashDirY * speed + (Math.random() - 0.5) * 1.6,
@@ -1421,10 +1487,12 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
     // then trailing off it as the strike lands (the burst thrown off along the
     // aim is made where the strike fires: see CombatSystem's fire).
     if (ability?.limb && ability.kind !== "dash") {
-      const elapsed = gameNow() - combat.actionStartedAt;
+      const elapsed = moveElapsed(combat, tNow);
       const gatherUntil = strikeStartsAt(cutTimeScale(ability), ability.windupMs, kit.feel?.weight ?? 1, ownTimingMs(ability));
       const to = ability.windupMs + ability.activeMs + 160;
       const limb = ability.limb;
+      strike.current ??= createStrikeSlash();
+      followStrike(strike.current, bones, ability, gameNow(), elapsed, gatherUntil, { id: fighterId, seq: combat.actionSeq, aimX: combat.aimDirX, aimZ: combat.aimDirZ });
       if (elapsed >= ability.windupMs * 0.08 && elapsed <= to) {
         const gathering = elapsed < gatherUntil;
         for (const name of limb.also ? [limb.bone, limb.also] : [limb.bone]) {
@@ -1480,8 +1548,9 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   });
 
   return (
-    <group position={[0, offsetY, 0]} scale={scale}>
+    <group ref={body} position={[0, offsetY, 0]} scale={scale}>
       <primitive object={object} />
+      <FighterOutlines key={quality} model={object} scale={scale} quality={quality} />
     </group>
   );
 }

@@ -4,6 +4,9 @@ import { useEffect, useMemo } from "react";
 import { CuboidCollider, CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { BoundaryWall, SkyDome, patternMaterial } from "./arenaKit";
+import { cloth, column, join, masonry, stem, stone, tint } from "./shapes";
+import { arenaById } from "./arenas";
+import { SHINE } from "./planarReflection";
 
 /*
  * The Convergence Ring: the first arena. A round fighting floor of stone flags
@@ -67,19 +70,30 @@ const FLOOR = /* glsl */ `
     col *= mix(1.0, 0.82, smoothstep(uRadius - 1.5, uRadius, r));
     return col;
   }
+  float patternOcclusion(vec2 p) {
+    // Down in the joints, and a little way in from the edge of a stone, less light comes in.
+    float edge; float id; aCells(p * 0.85, edge, id);
+    return mix(0.45, 1.0, smoothstep(0.0, 0.20, edge));
+  }
+  float patternRoughness(vec2 p) {
+    // Each stone has its own polish, smoothest toward the middle where the fights are; the joints are dull.
+    float edge; float id;
+    aCells(p * 0.85, edge, id);
+    float trodden = 1.0 - smoothstep(3.0, uRadius, length(p));
+    float stone = 0.66 - 0.20 * fract(id * 7.31) - 0.22 * trodden + 0.10 * (aNoise(p * 3.5) - 0.5);
+    float gilt = smoothstep(0.12, 0.0, abs(length(p) - 4.2));
+    return mix(mix(0.97, stone, smoothstep(0.03, 0.09, edge)), 0.5, gilt);
+  }
 `;
 
-/** One instanced mesh for a set of boxes (wall or tier segments). */
-function boxesMesh(boxes: readonly Box[], mat: THREE.Material): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, boxes.length);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  boxes.forEach((b, i) => {
-    q.setFromAxisAngle(up, b.ry);
-    m.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(b.w, b.h, b.d));
-    mesh.setMatrixAt(i, m);
+/** One mesh for a set of boxes (wall or tier segments), each built of stones about `size` big, and a coping along the top if `coped`. */
+function stoneworkMesh(boxes: readonly Box[], mat: THREE.Material, size: readonly [number, number, number], coped = false): THREE.Mesh {
+  const parts = boxes.flatMap((b, i) => {
+    const out = [masonry(b.w, b.h, b.d, size, i + 1)];
+    if (coped) out.push(tint(stone(b.w + 0.02, 0.2, b.d + 0.16, 0.05, [0, b.h / 2 + 0.06, 0]), 1.08));
+    return out.map((g) => g.rotateY(b.ry).translate(b.x, b.y, b.z));
   });
+  const mesh = new THREE.Mesh(join(parts), mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -91,7 +105,7 @@ export function Arena() {
     const tiers = TIERS.flatMap((t, i) => ring(t.r, 44 + i * 4, t.h, t.depth, ENTRANCES.map((e) => Math.round((e / WALL_SEGMENTS) * (44 + i * 4)))));
     const pillars = Array.from({ length: 8 }, (_, i) => {
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      return { x: Math.sin(a) * PILLAR_RADIUS, z: Math.cos(a) * PILLAR_RADIUS, colour: ELEMENT_COLOURS[i % 4] };
+      return { x: Math.sin(a) * PILLAR_RADIUS, z: Math.cos(a) * PILLAR_RADIUS, colour: i % 4 };
     });
     // Two raised platforms, each with a ramp up to it.
     const platforms: Box[] = [
@@ -105,26 +119,39 @@ export function Arena() {
     return { wall, tiers, pillars, platforms, ramps };
   }, []);
 
-  const { floorMat, floorGeom, stoneMat, tierMat, capMat, wallMesh, tierMesh } = useMemo(() => {
+  const { floorMat, floorGeom, stoneMat, tierMat, capMat, clothMats, shapes, platforms, ramps, wallMesh, tierMesh } = useMemo(() => {
     const floorGeom = new THREE.CircleGeometry(ARENA_RADIUS + 0.6, 96);
-    const floorMat = patternMaterial(FLOOR, { uniforms: { uRadius: { value: ARENA_RADIUS } }, roughness: 0.9 });
-    const stoneMat = new THREE.MeshStandardMaterial({ color: "#8f877a", roughness: 0.95, flatShading: true });
-    const tierMat = new THREE.MeshStandardMaterial({ color: "#a39a8a", roughness: 0.95 });
+    const floorMat = patternMaterial(FLOOR, { uniforms: { uRadius: { value: ARENA_RADIUS } }, roughness: 0.9, ground: true, mirror: SHINE.stone });
+    // (each stone has its own shade: shapes.ts)
+    const stoneMat = new THREE.MeshStandardMaterial({ color: "#8f877a", roughness: 0.95, vertexColors: true });
+    const tierMat = new THREE.MeshStandardMaterial({ color: "#a39a8a", roughness: 0.95, vertexColors: true });
     const capMat = new THREE.MeshStandardMaterial({ color: "#6f675b", roughness: 0.9 });
-    return { floorMat, floorGeom, stoneMat, tierMat, capMat, wallMesh: boxesMesh(layout.wall, stoneMat), tierMesh: boxesMesh(layout.tiers, tierMat) };
+    const clothMats = ELEMENT_COLOURS.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
+    const shapes = {
+      pillar: tint(column(4.9, 0.6, 0.52, { flutes: 16, mouldings: true }), 1),
+      // A plinth in two steps, and a head that widens in three, in the place of a plain slab at each end.
+      plinth: join([stone(1.7, 0.18, 1.7, 0.03, [0, -0.06, 0]), stone(1.45, 0.14, 1.45, 0.04, [0, 0.10, 0])]),
+      head: join([stone(1.2, 0.12, 1.2, 0.04, [0, -0.21, 0]), stone(1.4, 0.12, 1.4, 0.04, [0, -0.09, 0]), stone(1.65, 0.2, 1.65, 0.05, [0, 0.07, 0])]),
+      banner: cloth(0.9, 2.1, 2, 0.05, 0.28),
+      rod: stem(0.035, 0.035, 0, 12).rotateZ(Math.PI / 2),
+    };
+    const platforms = layout.platforms.map((b, i) => masonry(b.w, b.h, b.d, [1, 0.7, 1], 40 + i, 0.04));
+    const ramps = layout.ramps.map((r, i) => masonry(r.w, 0.25, Math.hypot(r.rise, r.len), [1.3, 0.25, 0.75], 50 + i));
+    return { floorMat, floorGeom, stoneMat, tierMat, capMat, clothMats, shapes, platforms, ramps, wallMesh: stoneworkMesh(layout.wall, stoneMat, [1.2, 0.73, 0.9], true), tierMesh: stoneworkMesh(layout.tiers, tierMat, [1.6, 1, 1.4]) };
   }, [layout]);
 
   useEffect(
     () => () => {
       floorGeom.dispose(); floorMat.dispose(); stoneMat.dispose(); tierMat.dispose(); capMat.dispose();
-      wallMesh.geometry.dispose(); tierMesh.geometry.dispose(); wallMesh.dispose(); tierMesh.dispose();
+      wallMesh.geometry.dispose(); tierMesh.geometry.dispose();
+      [...clothMats, ...Object.values(shapes), ...platforms, ...ramps].forEach((x) => x.dispose());
     },
-    [floorGeom, floorMat, stoneMat, tierMat, capMat, wallMesh, tierMesh],
+    [floorGeom, floorMat, stoneMat, tierMat, capMat, clothMats, shapes, platforms, ramps, wallMesh, tierMesh],
   );
 
   return (
     <>
-      <SkyDome top="#7fb6dc" horizon="#d4ecf7" bottom="#9db58c" sun={{ dir: [0.55, 0.75, 0.3], color: "#fffdf2", size: 0.025 }} />
+      <SkyDome top="#7fb6dc" horizon={arenaById("ring").fog[0]} bottom="#9db58c" sun={{ dir: [0.55, 0.75, 0.3], color: "#fffdf2", size: 0.025 }} />
       {/* The fighting floor (the ground below carries the collision). */}
       <mesh geometry={floorGeom} material={floorMat} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} receiveShadow />
 
@@ -144,38 +171,33 @@ export function Arena() {
       {layout.pillars.map((p, i) => (
         <RigidBody key={i} type="fixed" colliders={false} position={[p.x, 0, p.z]}>
           <CylinderCollider args={[2.75, 0.65]} position={[0, 2.75, 0]} />
-          <mesh position={[0, 2.75, 0]} material={stoneMat} castShadow receiveShadow>
-            <cylinderGeometry args={[0.55, 0.65, 5.5, 8]} />
-          </mesh>
-          <mesh position={[0, 5.65, 0]} material={capMat} castShadow>
-            <boxGeometry args={[1.6, 0.3, 1.6]} />
-          </mesh>
-          <mesh position={[0, 0.15, 0]} material={capMat} receiveShadow>
-            <boxGeometry args={[1.7, 0.3, 1.7]} />
-          </mesh>
-          <mesh position={[0, 4, 0]} rotation={[0, Math.atan2(-p.x, -p.z), 0]}>
-            <boxGeometry args={[0.9, 2.2, 1.3]} />
-            <meshStandardMaterial color={p.colour} roughness={0.8} />
-          </mesh>
+          <mesh geometry={shapes.pillar} position={[0, 2.8, 0]} material={stoneMat} castShadow receiveShadow />
+          <mesh geometry={shapes.head} position={[0, 5.5, 0]} material={capMat} castShadow />
+          <mesh geometry={shapes.plinth} position={[0, 0.2, 0]} material={capMat} castShadow receiveShadow />
+          {/* It hangs from a rod on the side toward the fight, and another like it on the side away. */}
+          {[0, Math.PI].map((turn) => (
+            <group key={turn} rotation={[0, Math.atan2(-p.x, -p.z) + turn, 0]}>
+              <mesh geometry={shapes.rod} position={[0, 5.0, 0.74]} scale={[1.15, 1, 1]} material={capMat} castShadow />
+              <mesh geometry={shapes.banner} position={[0, 4.98, 0.74]} material={clothMats[p.colour]} castShadow receiveShadow />
+            </group>
+          ))}
         </RigidBody>
       ))}
 
       {/* Raised platforms and their ramps. */}
       {layout.platforms.map((b, i) => (
-        <RigidBody key={`pl${i}`} type="fixed" colliders="cuboid" position={[b.x, b.y, b.z]}>
-          <mesh material={stoneMat} castShadow receiveShadow>
-            <boxGeometry args={[b.w, b.h, b.d]} />
-          </mesh>
+        <RigidBody key={`pl${i}`} type="fixed" colliders={false} position={[b.x, b.y, b.z]}>
+          <CuboidCollider args={[b.w / 2, b.h / 2, b.d / 2]} />
+          <mesh geometry={platforms[i]} material={stoneMat} castShadow receiveShadow />
         </RigidBody>
       ))}
       {layout.ramps.map((r, i) => {
         const angle = Math.atan2(r.rise, r.len);
         const length = Math.hypot(r.rise, r.len);
         return (
-          <RigidBody key={`rp${i}`} type="fixed" colliders="cuboid" position={[r.x, r.rise / 2 - 0.12, r.z]} rotation={[angle, 0, 0]}>
-            <mesh material={tierMat} castShadow receiveShadow>
-              <boxGeometry args={[r.w, 0.25, length]} />
-            </mesh>
+          <RigidBody key={`rp${i}`} type="fixed" colliders={false} position={[r.x, r.rise / 2 - 0.12, r.z]} rotation={[angle, 0, 0]}>
+            <CuboidCollider args={[r.w / 2, 0.125, length / 2]} />
+            <mesh geometry={ramps[i]} material={tierMat} castShadow receiveShadow />
           </RigidBody>
         );
       })}

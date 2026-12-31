@@ -18,6 +18,7 @@ import { aimView } from "./aimView";
 import { blockers } from "./blockers";
 import { filmMoment } from "./momentShots";
 import { endMoments, tickMoment } from "./moments";
+import { MIRROR } from "../world/planarReflection";
 
 const _target = new THREE.Vector3();
 const _offset = new THREE.Vector3();
@@ -392,14 +393,14 @@ function finish(camera: THREE.PerspectiveCamera, fov: number, delta: number): vo
     shake.trauma = Math.max(0, shake.trauma - delta * 2);
   }
 
-  // Camera punch: a quick zoom in on a big blow, easing back out.
+  // Camera punch: a quick zoom in on a big blow, held while the blow is frozen, then easing back out.
   fovNow = fovNow ? fovNow + (fov - fovNow) * Math.min(1, 4 * delta) : fov;
   const zoomed = fovNow * (1 - 0.07 * punch.amount);
   if (Math.abs(camera.fov - zoomed) > 0.01) {
     camera.fov = zoomed;
     camera.updateProjectionMatrix();
   }
-  punch.amount = Math.max(0, punch.amount - delta * 4);
+  if (playNow() >= punch.until) punch.amount = Math.max(0, punch.amount - delta * 4);
 }
 
 /** A marker floating over the locked-on target: a slowly turning diamond. */
@@ -415,7 +416,7 @@ export function LockOnMarker() {
     m.rotation.y = time * 2.5;
   });
   return (
-    <mesh ref={ref} visible={false} renderOrder={20}>
+    <mesh ref={ref} visible={false} renderOrder={20} layers-mask={1 << MIRROR.hidden}>
       <octahedronGeometry args={[0.16, 0]} />
       <meshBasicMaterial color="#ffd34d" depthTest={false} transparent opacity={0.95} />
     </mesh>

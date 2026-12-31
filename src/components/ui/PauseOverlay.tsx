@@ -1,6 +1,6 @@
 "use client";
 
-import { setQuality, useQuality } from "@/game/graphics";
+import { setMotionBlur, setQuality, useMotionBlur, useQuality } from "@/game/graphics";
 import { BUFFER_LABEL, BUFFER_SETTINGS, setBuffer, useBuffer } from "@/game/inputBuffer";
 import { STEPS, markTutorialSeen, skipStep, useTutorial } from "@/game/tutorial/tutorial";
 import { setVolumes, useVolumes } from "@/game/audio/audio";
@@ -112,6 +112,7 @@ function Row({ label, onClick }: { label: string; onClick: () => void }) {
 /** Graphics, sound and how the controls feel: up and down to a line, left and right to change it. */
 function Settings({ pad }: { pad: boolean }) {
   const quality = useQuality();
+  const blur = useMotionBlur();
   const buffer = useBuffer();
   const volumes = useVolumes();
   const vibration = useVibration();
@@ -120,6 +121,7 @@ function Settings({ pad }: { pad: boolean }) {
       <Slider label="Sound" value={volumes.sfx} onChange={(sfx) => setVolumes({ sfx })} />
       <Slider label="Music" value={volumes.music} onChange={(music) => setVolumes({ music })} />
       <Option label="Graphics" hint="Low leaves out soft shadows and glow, for a slower machine." options={["Low", "High"]} at={quality === "high" ? 1 : 0} onPick={(i) => setQuality(i === 1 ? "high" : "low")} />
+      {quality === "high" && <Option label="Motion blur" hint="Fast moves and quick turns leave a streak." options={["Off", "On"]} at={blur ? 1 : 0} onPick={(i) => setMotionBlur(i === 1)} />}
       <Option label="Input buffer" hint="How long a button pressed a little early is remembered." options={BUFFER_SETTINGS.map((b) => BUFFER_LABEL[b])} at={BUFFER_SETTINGS.indexOf(buffer)} onPick={(i) => setBuffer(BUFFER_SETTINGS[i])} />
       {pad && <Option label="Vibration" hint="On heavy hits, knockdowns and parries." options={["Off", "On"]} at={vibration ? 1 : 0} onPick={(i) => setVibration(i === 1)} />}
     </div>

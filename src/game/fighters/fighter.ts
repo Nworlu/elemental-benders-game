@@ -13,11 +13,12 @@ import { gameNow } from "../clock";
 import type { Kit } from "../core/kit";
 import { applyDamage, createHealth, isDefeated } from "../core/health";
 import type { Health } from "../core/health";
-import { GUARD, HITSTOP, PARRY, bindCombat, createCombat, gainSpecialFor, holdForHitstop, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
+import { GUARD, HITSTOP, PARRY, bindCombat, createCombat, freeze, gainSpecialFor, holdForHitstop, holdInSpecial, receiveHit, stunFromParry } from "../combat/combatState";
 import type { CombatState } from "../combat/combatState";
 import { bindFx, createFighterFx } from "../combat/effectsState";
 import type { FighterFx } from "../combat/effectsState";
-import { addPunch, addShake, bindDamageScale, emitHit } from "../combat/events";
+import { holdSlashes } from "../combat/slash";
+import { PUNCH, addPunch, addShake, bindDamageScale, emitHit } from "../combat/events";
 import { parryFx, spawnProjectile } from "../combat/effectsState";
 import { bindAttacker } from "../combat/targets";
 import type { HitInfo } from "../combat/targets";
@@ -137,7 +138,7 @@ export function bindFighter(f: Fighter): void {
   bindInput(inputsLocked || f.combat.down ? NO_INPUT : f.input);
   bindKit(f.kit);
   bindPlayerBody(f.body);
-  bindFx(f.id, f.kit.element, f.fx, f.combat.specialActive);
+  bindFx(f.id, f.kit.element, f.fx);
   bindAttacker(f.id);
   bindDamageScale(f.damageMul);
 }
@@ -184,6 +185,11 @@ function hitKind(by: Fighter, info: HitInfo): HitKind {
   return "strike";
 }
 
+/** The one who struck holds still at full stretch for as long as their blow is frozen, and the slash they cut hangs with them. */
+function holdStriker(by: Fighter, now: number, ms: number): void {
+  holdSlashes(by.id, now, ms, holdForHitstop(by.combat, now, ms, false));
+}
+
 export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo = {}): boolean {
   if (f.combat.down || isDefeated(f.health)) return false;
   const now = gameNow();
@@ -205,6 +211,14 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     gainSpecialFor(f.combat, f.kit, PARRY.METER);
     const attacker = current && current !== f ? current : null;
     if (attacker && info.melee) stunFromParry(attacker.combat, now);
+    // The parry's own freeze: the two of them locked together for an instant, the attacker jarred by it.
+    holdStriker(f, now, HITSTOP.parry); // (a move that turns blows aside waits, like one that lands)
+    if (attacker && info.melee) {
+      holdSlashes(attacker.id, now, HITSTOP.parry, freeze(attacker.combat, now, HITSTOP.parry, true));
+      const far = Math.hypot(from.x, from.z) || 1;
+      attacker.combat.knockDirX = -from.x / far; attacker.combat.knockDirZ = -from.z / far; // (jarred back the way they came)
+    }
+    if (f.human || attacker?.human) addPunch(PUNCH.parry, HITSTOP.parry);
     const p = f.body.current?.translation();
     if (p) {
       parryFx(now, p.x + from.x * -0.4, p.y + 0.4, p.z + from.z * -0.4);
@@ -223,7 +237,8 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   if (c.guardMode === "armor" && now >= c.invulnerableUntil && !held) {
     c.guard = info.guardBreak ? 0 : Math.max(0, c.guard - damage * GUARD.ARMOR_WEAR);
     holdForHitstop(c, now, HITSTOP.blocked, true);
-    if (by && info.melee) holdForHitstop(by.combat, now, HITSTOP.blocked, false);
+    c.struck = false; // (the stone takes it: no shudder)
+    if (by && info.melee) holdStriker(by, now, HITSTOP.blocked);
     const broken = c.guard <= 0;
     const p = f.body.current?.translation();
     if (p) emitHit({ point: { x: p.x, y: p.y + 0.6, z: p.z }, damage: 0, element: "earth", heavy: broken, label: broken ? "Armour shattered!" : "Armour" });
@@ -257,7 +272,7 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
     if (f.human) noteBlock();
     // A short pause on the block too, for both (a strike only: a shot's thrower is elsewhere by now).
     holdForHitstop(c, now, HITSTOP.blocked, true);
-    if (by && info.melee) holdForHitstop(by.combat, now, HITSTOP.blocked, false);
+    if (by && info.melee) holdStriker(by, now, HITSTOP.blocked);
     // A little push back from the blow.
     c.knockDirX = from.x / len; c.knockDirZ = from.z / len; c.knockSpeed = heavy ? 4 : 2.5; c.knockUntil = now + 110;
     const p = f.body.current?.translation();
@@ -290,9 +305,9 @@ export function hitFighter(f: Fighter, damage: number, from: Vec3, info: HitInfo
   if (weight !== 1 && f.combat.knockUntil > now) f.combat.knockSpeed *= weight;
   const stop = (knockedDown ? HITSTOP.knockdown : special ? HITSTOP.special : heavy ? HITSTOP.heavy : HITSTOP.light) * Math.sqrt(weight);
   holdForHitstop(f.combat, now, stop, true);
-  if (by && info.melee) holdForHitstop(by.combat, now, stop, false);
-  // The camera answers a big blow the player gives or takes.
-  if ((f.human || by?.human) && (heavy || knockedDown)) addPunch(knockedDown ? 1 : 0.55);
+  if (by && info.melee) holdStriker(by, now, stop);
+  // The camera answers every blow the player gives or takes, by how hard it was.
+  if (f.human || by?.human) addPunch(knockedDown ? PUNCH.knockdown : heavy ? PUNCH.heavy : PUNCH.light, stop);
   // ...and so does their controller.
   if (heavy || knockedDown) {
     if (f.human) rumble(knockedDown ? "knockdown" : "hurt");

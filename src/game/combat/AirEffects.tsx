@@ -1,13 +1,13 @@
 "use client";
 
-// Air you can see: a ball of compressed air for each thrown blast, the
-// tornadoes tearing across the arena, and rings of wind bursting outward.
+// Air you can see: the tornadoes tearing across the arena, and rings of wind
+// bursting outward. (Its shots are flying crescents: SlashEffects.)
 // All share one shader: pale, streaked wind swirling around the shape.
 
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import {
-  PROJECTILE_COUNT, SHOCKWAVE_COUNT, TORNADO_COUNT, TORNADO_MS, projectiles, shockwaves, spawnFlame, tornadoes,
+  SHOCKWAVE_COUNT, TORNADO_COUNT, TORNADO_MS, shockwaves, spawnFlame, tornadoes,
 } from "./effectsState";
 import { clearOfCamera } from "./nearFade";
 import { gameNow } from "../clock";
@@ -52,12 +52,10 @@ export function windMaterial(spin: number): THREE.ShaderMaterial {
 }
 
 export function AirEffects() {
-  const orbRefs = useRef<(THREE.Mesh | null)[]>([]);
   const tornadoRefs = useRef<(THREE.Mesh | null)[]>([]);
   const shockRefs = useRef<(THREE.Mesh | null)[]>([]);
 
-  const { orbGeom, tornadoGeom, ringGeom, orbMat, tornadoMats, shockMats } = useMemo(() => {
-    const orbGeom = new THREE.SphereGeometry(1, 24, 16);
+  const { tornadoGeom, ringGeom, tornadoMats, shockMats } = useMemo(() => {
     // A funnel, narrow at the ground and wide at the top, twisted into a spiral.
     const tornadoGeom = new THREE.CylinderGeometry(1.5, 0.35, 5, 40, 20, true);
     tornadoGeom.translate(0, 2.5, 0);
@@ -74,8 +72,7 @@ export function AirEffects() {
     const ringGeom = new THREE.TorusGeometry(1, 0.14, 8, 64);
     ringGeom.rotateX(Math.PI / 2);
     return {
-      orbGeom, tornadoGeom, ringGeom,
-      orbMat: windMaterial(6),
+      tornadoGeom, ringGeom,
       tornadoMats: Array.from({ length: TORNADO_COUNT }, () => windMaterial(3)),
       shockMats: Array.from({ length: SHOCKWAVE_COUNT }, () => windMaterial(1)),
     };
@@ -83,24 +80,20 @@ export function AirEffects() {
 
   useEffect(
     () => () => {
-      orbGeom.dispose(); tornadoGeom.dispose(); ringGeom.dispose(); orbMat.dispose();
+      tornadoGeom.dispose(); ringGeom.dispose();
       tornadoMats.forEach((m) => m.dispose()); shockMats.forEach((m) => m.dispose());
     },
-    [orbGeom, tornadoGeom, ringGeom, orbMat, tornadoMats, shockMats],
+    [tornadoGeom, ringGeom, tornadoMats, shockMats],
   );
 
   useGameFrame((_, delta, time) => {
     const now = gameNow();
-    updateOrbs(orbRefs.current, orbMat, now, time);
     updateTornadoes(tornadoRefs.current, tornadoMats, now, time, Math.min(delta, 0.05));
     updateShockwaves(shockRefs.current, shockMats, now, time);
   });
 
   return (
     <>
-      {Array.from({ length: PROJECTILE_COUNT }, (_, i) => (
-        <mesh key={`ao${i}`} ref={(m) => { orbRefs.current[i] = m; }} geometry={orbGeom} material={orbMat} visible={false} frustumCulled={false} renderOrder={11} />
-      ))}
       {tornadoMats.map((mat, i) => (
         <mesh key={`at${i}`} ref={(m) => { tornadoRefs.current[i] = m; }} geometry={tornadoGeom} material={mat} visible={false} frustumCulled={false} renderOrder={11} />
       ))}
@@ -109,22 +102,6 @@ export function AirEffects() {
       ))}
     </>
   );
-}
-
-/** A ball of compressed air at the head of each air blast, spinning. */
-function updateOrbs(meshes: (THREE.Mesh | null)[], mat: THREE.ShaderMaterial, now: number, time: number) {
-  mat.uniforms.uTime.value = time;
-  for (let i = 0; i < meshes.length; i++) {
-    const m = meshes[i];
-    const pr = projectiles[i];
-    if (!m) continue;
-    if (!pr || !pr.alive || pr.elem !== 3 || pr.blade) { m.visible = false; continue; }
-    m.visible = true;
-    m.position.set(pr.x, pr.y, pr.z);
-    const grow = Math.min(1, (now - pr.bornAt) / 120);
-    m.scale.setScalar(Math.max(0.2, pr.radius * 1.2) * (0.4 + 0.6 * grow));
-    m.rotation.set(time * 7, time * 11, 0);
-  }
 }
 
 /** The tornadoes: a spinning funnel, growing as it forms and fading as it dies, throwing up dust at its foot. */

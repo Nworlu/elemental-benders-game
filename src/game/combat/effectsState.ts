@@ -1,6 +1,10 @@
 // Pooled visual effects. Plain mutable data: the combat system fills it,
 // Effects.tsx draws it. Nothing is allocated per shot, hit or frame.
 
+import * as THREE from "three";
+import { clearHitSparks } from "./hitSpark";
+import { clearSlashes, shotPlane } from "./slash";
+import { SMOKE, clearSmoke, smokeBurst, spawnPuff } from "./smoke";
 import { clearTempests, spawnTempest } from "./tempest";
 import { clearTides, spawnTide } from "./tide";
 import type { Tide } from "./tide";
@@ -33,13 +37,16 @@ export type ProjectileFx = {
   push: number;
   lift: number;
   floors: boolean;
+  /** Straight up out of the plane its crescent lies in: that of the punch or kick that threw it (see slash.ts). */
+  plane: THREE.Vector3;
 };
 
 export const PROJECTILE_COUNT = 16;
 export const projectiles: ProjectileFx[] = Array.from({ length: PROJECTILE_COUNT }, () => ({
   alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, bornAt: 0, radius: 0.35, lifetimeMs: 1500, damage: 0, homing: false, ice: false, freezeMs: 0, snake: false, rock: false, elem: 0, owner: "",
-  dragon: false, blade: false, push: 0, lift: 0, floors: false,
+  dragon: false, blade: false, push: 0, lift: 0, floors: false, plane: new THREE.Vector3(0, 1, 0),
 }));
+const _way = new THREE.Vector3();
 
 export function spawnProjectile(
   now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number,
@@ -57,15 +64,18 @@ export function spawnProjectile(
   p.owner = opts.owner ?? fxOwner;
   p.dragon = opts.dragon ?? false; p.blade = opts.blade ?? false;
   p.push = opts.push ?? 0; p.lift = opts.lift ?? 0; p.floors = opts.floors ?? false;
+  shotPlane(p.owner, _way.set(dx, dy, dz).normalize(), p.plane);
+}
+
+/** Is this shot a flying crescent of its element (SlashEffects)? Stone, ice, a water serpent and a fire dragon have bodies of their own. */
+export function isCrescent(p: ProjectileFx): boolean {
+  return p.elem !== 2 && !p.ice && !p.snake && !p.dragon;
 }
 
 // --- particles ------------------------------------------------------------
 
-/** 0 = flame puff, 1 = spark, 2 = jet flame (cooler: tops out at yellow, so overlapping jets never blow out to white), 3 = a flake of ash (torn fire only). */
+/** 0 = tongue of flame, 1 = spark, 2 = jet flame (cooler: tops out at yellow, so overlapping jets never blow out to white), 3 = a flake of ash (fire only). */
 export type ParticleKind = 0 | 1 | 2 | 3;
-
-/** The look of an ultimate's fire: tongues of flame torn by noise, sparks and ash, in place of puffs (see lookElem). */
-export const TORN_FIRE = 4;
 
 export type Particle = {
   alive: boolean;
@@ -96,12 +106,15 @@ export let earthLook = false;
 /** True while the fighter being updated is an air bender: effects spawn as pale streaks of wind. */
 export let airLook = false;
 
-/** True while the fire being made belongs to an ultimate: it is drawn as torn flames, not puffs. */
-let tornFire = false;
-
 /** 0 fire, 1 water, 2 earth, 3 air: the current look as a number. */
 export function lookElem(): number {
   return waterLook ? 1 : earthLook ? 2 : airLook ? 3 : 0;
+}
+
+const ELEMENTS = ["fire", "water", "earth", "air"] as const;
+/** The current look by its name. */
+export function lookElement(): (typeof ELEMENTS)[number] {
+  return ELEMENTS[lookElem()];
 }
 
 /** Which fighter is making effects right now (projectiles and waves remember it). */
@@ -124,11 +137,9 @@ export function restoreLook(was: number): void {
 /**
  * Called when a fighter's frame begins: effects spawned from now on take its
  * element's look, belong to it, and its spout and water ring are the current ones.
- * (`inUltimate`: a fire bender's burns as torn flames until it is over.)
  */
-export function bindFx(owner: string, element: string, fx: FighterFx, inUltimate = false): void {
+export function bindFx(owner: string, element: string, fx: FighterFx): void {
   fxOwner = owner;
-  tornFire = inUltimate && element === "fire";
   waterLook = element === "water";
   earthLook = element === "earth";
   airLook = element === "air";
@@ -148,17 +159,21 @@ function spawn(
   p.rise = rise; p.bornAt = now; p.lifeMs = lifeMs; p.size = size;
   p.seed = Math.random();
   p.elem = lookElem();
-  if (tornFire && p.elem === 0) p.elem = TORN_FIRE;
 }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-/** One flame puff. */
+/** How big a ball of dust is beside the flame it stands in for. */
+const DUST_SHARE = 0.36;
+
+/** One tongue of flame; in the other elements' looks a streak of water, a puff of dust, a wisp of wind. */
 export function spawnFlame(
   now: number, x: number, y: number, z: number,
   vx = 0, vy = 0.8, vz = 0, size = 0.5, lifeMs = 420, rise = 1.6,
 ): void {
-  spawn(now, 0, x, y, z, vx, vy, vz, rise, size, lifeMs);
+  // (an earth bender's is a ball of dust: see smoke.ts)
+  if (earthLook) spawnPuff(now, x, y, z, vx, vy, vz, size * DUST_SHARE, lifeMs);
+  else spawn(now, 0, x, y, z, vx, vy, vz, rise, size, lifeMs);
 }
 
 /** A flame from a jet nozzle (hands and feet). Cooler than a strike flame. */
@@ -166,7 +181,8 @@ export function spawnJet(
   now: number, x: number, y: number, z: number,
   vx: number, vy: number, vz: number, size = 0.4, lifeMs = 280,
 ): void {
-  spawn(now, 2, x, y, z, vx, vy, vz, 0, size, lifeMs);
+  if (earthLook) spawnPuff(now, x, y, z, vx, vy, vz, size * DUST_SHARE, lifeMs);
+  else spawn(now, 2, x, y, z, vx, vy, vz, 0, size, lifeMs);
 }
 
 export function spawnSpark(now: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size = 0.1, lifeMs = 500): void {
@@ -187,6 +203,8 @@ export function emitLimbFlame(now: number, x: number, y: number, z: number, size
     if (Math.random() < 0.7) spawnSpark(now, x, y, z, rand(-2.2, 2.2), rand(0.2, 2.2), rand(-2.2, 2.2), 0.07, rand(320, 560));
     return;
   }
+  // (dust is solid: a little of it, or it would hide the fist)
+  if (earthLook && Math.random() < 0.7) return;
   const j = 0.06;
   spawnFlame(now, x + rand(-j, j), y + rand(-j, j), z + rand(-j, j), rand(-0.3, 0.3), rand(0.3, 0.9), rand(-0.3, 0.3), size * rand(0.8, 1.2), rand(260, 380), 1.2);
   if (Math.random() < 0.25) spawnSpark(now, x, y, z, rand(-1.5, 1.5), rand(0.5, 2), rand(-1.5, 1.5), 0.07, rand(300, 500));
@@ -205,41 +223,19 @@ export function coilOnLimb(now: number, x: number, y: number, z: number, dx: num
   );
 }
 
-/**
- * The release: a short form of the element shot off the limb along the aim.
- * Air is a thin slice, water a stream, earth chips of stone, fire a jet.
- * Big moves (a tornado, a wave) draw themselves; this is the ordinary strike.
- */
-export function releaseForm(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+/** An earth bender's strike let go: chips of stone thrown off the limb along the aim. (The other elements' cut a slash: slash.ts.) */
+export function throwChips(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
   const len = Math.hypot(dx, dy, dz) || 1;
   const ax = dx / len, ay = dy / len, az = dz / len;
-  if (airLook) {
-    for (let i = 0; i < 7; i++) {
-      const spread = (i - 3) * 0.12; // (a share of the speed: the slice opens about 20 degrees each side)
-      const sp = rand(12, 16);
-      spawnFlame(now, x, y, z, (ax + az * spread) * sp, ay * sp + rand(-0.4, 0.8), (az - ax * spread) * sp, rand(0.18, 0.32), rand(200, 280), 0);
-    }
-    return;
-  }
-  if (waterLook) {
-    for (let i = 0; i < 6; i++) {
-      const sp = rand(8, 12);
-      spawnFlame(now, x, y, z, ax * sp + rand(-0.6, 0.6), ay * sp + 0.5, az * sp + rand(-0.6, 0.6), rand(0.26, 0.4), rand(300, 420), 0);
-    }
-    return;
-  }
-  if (earthLook) {
-    dust(now, x, y, z, 5, 0.4);
-    for (let i = 0; i < 4; i++) spawnSpark(now, x, y, z, ax * rand(5, 8), rand(1, 3), az * rand(5, 8), 0.09, rand(360, 480));
-    return;
-  }
-  for (let i = 0; i < 5; i++) {
-    const sp = rand(9, 14);
-    spawnFlame(now, x, y, z, ax * sp + rand(-0.5, 0.5), ay * sp + rand(0.2, 1.2), az * sp + rand(-0.5, 0.5), rand(0.4, 0.65), rand(240, 340), 1.5);
+  for (let i = 0; i < 4; i++) {
+    const sp = rand(2, 5);
+    // (two small puffs by the fist; a string of them would hide the other fighter)
+    if (i < 2) spawnFlame(now, x, y, z, ax * sp + rand(-2, 2), ay * sp + rand(-0.4, 0.8), az * sp + rand(-2, 2), rand(0.22, 0.4), rand(200, 300), 0);
+    spawnSpark(now, x, y, z, ax * rand(5, 8), rand(1, 3), az * rand(5, 8), 0.09, rand(360, 480));
   }
 }
 
-/** Fire thrown outwards by an impact. */
+/** The element thrown outwards by an impact. (The flash of the blow itself is a hit-spark: HitSparks.) */
 export function burst(now: number, x: number, y: number, z: number, heavy: boolean): void {
   if (airLook) {
     // A blast of air: wisps flung outward in a ring, and a puff at the centre.
@@ -254,7 +250,8 @@ export function burst(now: number, x: number, y: number, z: number, heavy: boole
   }
   if (earthLook) {
     // Stone striking: a puff of dust and chips of rock thrown out.
-    dust(now, x, y, z, heavy ? 12 : 7, heavy ? 1.0 : 0.6);
+    const { puffs, spread } = heavy ? SMOKE.blow.heavy : SMOKE.blow.light;
+    dust(now, x, y - SMOKE.blow.below, z, puffs, spread);
     return;
   }
   if (waterLook) {
@@ -271,13 +268,10 @@ export function burst(now: number, x: number, y: number, z: number, heavy: boole
       const sp = rand(3, heavy ? 6.5 : 4.5);
       spawnFlame(now, x, y, z, Math.cos(theta) * sp, rand(1.5, 4), Math.sin(theta) * sp, rand(0.5, heavy ? 0.9 : 0.7), rand(260, 420), 1.2);
     }
-    spawnFlame(now, x, y, z, 0, 0, 0, heavy ? 1.1 : 0.7, 150, 0); // a soft burst of mist
     spawnSplash(now, x, y, z, heavy ? 1.3 : 0.8);
     return;
   }
-  // A short white-yellow flash at the point of contact.
-  spawnFlame(now, x, y, z, 0, 0, 0, heavy ? 2.1 : 1.3, heavy ? 170 : 120, 0);
-  const flames = heavy ? 16 : 9;
+  const flames = heavy ? 14 : 8;
   for (let i = 0; i < flames; i++) {
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.acos(rand(-0.3, 1));
@@ -285,7 +279,7 @@ export function burst(now: number, x: number, y: number, z: number, heavy: boole
     spawnFlame(
       now, x, y, z,
       Math.sin(phi) * Math.cos(theta) * sp, Math.cos(phi) * sp * 0.8 + 0.5, Math.sin(phi) * Math.sin(theta) * sp,
-      rand(0.45, heavy ? 1.0 : 0.75), rand(320, heavy ? 560 : 440), 2,
+      rand(0.4, heavy ? 0.85 : 0.65), rand(150, heavy ? 300 : 230), 2, // (quick: a tongue left hanging looks like a leaf)
     );
   }
   const sparks = heavy ? 16 : 7;
@@ -367,9 +361,9 @@ export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: 
  * while and hurts whoever stands in it (CombatSystem: its owner's frame).
  */
 /** `torn`: lit by an ultimate, so it goes on burning as torn flames once that is over. */
-export type BurningPatch = { alive: boolean; owner: string; x: number; y: number; z: number; until: number; lastHit: number; lastFx: number; torn: boolean };
+export type BurningPatch = { alive: boolean; owner: string; x: number; y: number; z: number; until: number; lastHit: number; lastFx: number };
 export const BURNING_COUNT = 24;
-export const burning: BurningPatch[] = Array.from({ length: BURNING_COUNT }, () => ({ alive: false, owner: "", x: 0, y: 0, z: 0, until: 0, lastHit: 0, lastFx: 0, torn: false }));
+export const burning: BurningPatch[] = Array.from({ length: BURNING_COUNT }, () => ({ alive: false, owner: "", x: 0, y: 0, z: 0, until: 0, lastHit: 0, lastFx: 0 }));
 let nextBurning = 0;
 export function spawnBurning(now: number, owner: string, x: number, y: number, z: number, ms: number): void {
   // (a patch close to one already burning just keeps that one going)
@@ -377,15 +371,11 @@ export function spawnBurning(now: number, owner: string, x: number, y: number, z
     if (b.alive && b.owner === owner && Math.hypot(b.x - x, b.z - z) < 0.9) { b.until = Math.max(b.until, now + ms); return; }
   }
   const b = burning[nextBurning++ % BURNING_COUNT];
-  b.alive = true; b.owner = owner; b.x = x; b.y = y; b.z = z; b.until = now + ms; b.lastHit = 0; b.lastFx = 0; b.torn = tornFire;
+  b.alive = true; b.owner = owner; b.x = x; b.y = y; b.z = z; b.until = now + ms; b.lastHit = 0; b.lastFx = 0;
 }
 /** The flames on a patch of burning ground. */
 export function burningFx(now: number, b: BurningPatch): void {
-  const lick = () => spawnFlame(now, b.x + rand(-0.8, 0.8), b.y + 0.05, b.z + rand(-0.8, 0.8), 0, 1.1, 0, rand(0.3, 0.65), 520, 1.5);
-  for (let k = 0; k < 2; k++) {
-    if (b.torn) asTornFire(lick);
-    else lick();
-  }
+  for (let k = 0; k < 2; k++) spawnFlame(now, b.x + rand(-0.8, 0.8), b.y + 0.05, b.z + rand(-0.8, 0.8), 0, 1.1, 0, rand(0.3, 0.65), 520, 1.5);
 }
 /** The colliders of the ice walls (filled in by IceWalls), to tell a wall from the rest of the world. */
 export const iceWallColliders = new Set<number>();
@@ -535,17 +525,15 @@ export function spawnStone(now: number, kind: StoneKind, x: number, groundY: num
   if (look === "stone") dust(now, x, groundY + 0.1, z, 6 + Math.round(r * 6), r + 0.4);
 }
 
-/** A ring of dust thrown out along the ground, and a few pebbles. */
+/** A cluster of dust thrown out along the ground (smoke.ts), and a few pebbles. */
 export function dust(now: number, x: number, y: number, z: number, n: number, spread: number): void {
-  for (let i = 0; i < n; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const sp = rand(1.2, 3.2) * spread;
-    spawnFlame(now, x + Math.cos(a) * spread * 0.4, y, z + Math.sin(a) * spread * 0.4, Math.cos(a) * sp, rand(0.4, 1.6), Math.sin(a) * sp, rand(0.6, 1.1), rand(420, 700), 0.4);
-  }
+  smokeBurst(now, x, y, z, n, spread);
+  const was = borrowLook("earth"); // (whoever kicked it up, the ground is stone)
   for (let i = 0; i < Math.ceil(n / 2); i++) {
     const a = Math.random() * Math.PI * 2;
     spawnSpark(now, x, y + 0.2, z, Math.cos(a) * rand(2, 5), rand(2, 5), Math.sin(a) * rand(2, 5), rand(0.07, 0.12), rand(450, 750));
   }
+  restoreLook(was);
 }
 
 /** Ice breaking: white shards thrown out. */
@@ -577,15 +565,6 @@ export function tideFx(now: number, x: number, y: number, z: number, o: Pick<Tid
   restoreLook(was);
 }
 
-/** Run `make` with whatever fire it makes drawn as torn flames. */
-function asTornFire(make: () => void): void {
-  const was = borrowLook("fire"), torn = tornFire;
-  tornFire = true;
-  make();
-  tornFire = torn;
-  restoreLook(was);
-}
-
 /**
  * Ashen Tempest let go at (x, y, z) on the ground: the wall of flame, the whirl
  * and the scorched ground (tempest.ts, drawn by AshenTempestEffects), with
@@ -594,31 +573,31 @@ function asTornFire(make: () => void): void {
  */
 export function tempestFx(now: number, x: number, y: number, z: number, radius: number): void {
   spawnTempest(now, x, y, z, radius);
-  asTornFire(() => {
-    const n = Math.round(radius * 6);
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + rand(-0.1, 0.1);
-      const dx = Math.cos(a), dz = Math.sin(a), out = radius * rand(1.2, 2.2);
-      spawnSpark(now, x + dx * 0.6, y + 0.4, z + dz * 0.6, dx * out, rand(3, 9), dz * out, rand(0.07, 0.15), rand(600, 1100));
-      // (tongues of fire streaking out low along the ground)
-      if (i % 2 === 0) spawnFlame(now, x + dx * 0.6, y + 0.35, z + dz * 0.6, dx * out * 1.1, rand(0.4, 1.6), dz * out * 1.1, rand(0.7, 1.2), rand(320, 520), 0.8);
-      // (ash, thrown up on the heat to drift down after it)
-      if (i % 2 === 1) spawnAsh(now, x + dx * rand(0.4, 1.4), y + rand(0.4, 1.6), z + dz * rand(0.4, 1.4), dx * rand(0.5, 2.2), rand(2.2, 4.6), dz * rand(0.5, 2.2));
-    }
-  });
+  const was = borrowLook("fire");
+  const n = Math.round(radius * 6);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rand(-0.1, 0.1);
+    const dx = Math.cos(a), dz = Math.sin(a), out = radius * rand(1.2, 2.2);
+    spawnSpark(now, x + dx * 0.6, y + 0.4, z + dz * 0.6, dx * out, rand(3, 9), dz * out, rand(0.07, 0.15), rand(600, 1100));
+    // (tongues of fire streaking out low along the ground)
+    if (i % 2 === 0) spawnFlame(now, x + dx * 0.6, y + 0.35, z + dz * 0.6, dx * out * 1.1, rand(0.4, 1.6), dz * out * 1.1, rand(0.7, 1.2), rand(320, 520), 0.8);
+    // (ash, thrown up on the heat to drift down after it)
+    if (i % 2 === 1) spawnAsh(now, x + dx * rand(0.4, 1.4), y + rand(0.4, 1.6), z + dz * rand(0.4, 1.4), dx * rand(0.5, 2.2), rand(2.2, 4.6), dz * rand(0.5, 2.2));
+  }
+  restoreLook(was);
 }
 
 /** An ember or a flake of ash lifting off ground that is still hot, somewhere within `reach` of (x, y, z). */
 export function embersOff(now: number, x: number, y: number, z: number, reach: number): void {
   const a = Math.random() * Math.PI * 2, r = reach * Math.sqrt(rand(0.12, 0.95));
   const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-  asTornFire(() => {
-    if (Math.random() < 0.35) spawnAsh(now, px, y + 0.1, pz, rand(-0.4, 0.4), rand(1, 2), rand(-0.4, 0.4));
-    else spawn(now, 1, px, y + 0.05, pz, rand(-0.6, 0.6), rand(0.8, 2.4), rand(-0.6, 0.6), 0.2, rand(0.05, 0.1), rand(600, 1100));
-  });
+  const was = borrowLook("fire");
+  if (Math.random() < 0.35) spawnAsh(now, px, y + 0.1, pz, rand(-0.4, 0.4), rand(1, 2), rand(-0.4, 0.4));
+  else spawn(now, 1, px, y + 0.05, pz, rand(-0.6, 0.6), rand(0.8, 2.4), rand(-0.6, 0.6), 0.2, rand(0.05, 0.1), rand(600, 1100));
+  restoreLook(was);
 }
 
-/** One flake of ash: carried up, then falling slowly. (Only in torn fire's look.) */
+/** One flake of ash: carried up, then falling slowly. (Only in fire's look.) */
 function spawnAsh(now: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
   spawn(now, 3, x, y, z, vx, vy, vz, -2.2, rand(0.1, 0.22), rand(1300, 2300));
 }
@@ -706,6 +685,9 @@ export function clearEffects(): void {
   for (const x of techniques) { x.alive = false; x.victim = null; }
   clearTides();
   clearTempests();
+  clearSlashes();
+  clearSmoke();
+  clearHitSparks();
 }
 
 /** A parry: a flash of white and gold sparks where the blow was turned aside. */

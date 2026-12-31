@@ -84,8 +84,11 @@ export function undoInertia(i: Inertia): void {
   if (i.hips) i.hips.position.copy(i.hipsOwn);
 }
 
-/** Call right after the mixer has posed the skeleton (dt: the time the mixer moved on, 0 in a hit pause). */
-export function applyInertia(i: Inertia, dt: number): void {
+/**
+ * Call right after the mixer has posed the skeleton (dt: the time the mixer moved on, 0 in a hit pause).
+ * `ahead`: how much of a change that begins this frame is over at once (a share), for one that must be seen in the very first frame.
+ */
+export function applyInertia(i: Inertia, dt: number, ahead = 0): void {
   if (i.state === "idle") return;
   if (i.state === "captured") {
     // The first frame of the new animation: the offset that takes its pose back to the old one.
@@ -95,7 +98,7 @@ export function applyInertia(i: Inertia, dt: number): void {
       if (o.w < 0) o.set(-o.x, -o.y, -o.z, -o.w); // the short way round
     }
     if (i.hips) i.hipsOff.copy(i.hipsFrom).sub(i.hips.position);
-    i.t = 0;
+    i.t = i.dur * ahead;
     i.state = "active";
   } else {
     i.t += dt;

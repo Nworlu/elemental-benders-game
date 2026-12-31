@@ -66,4 +66,14 @@ describe("inertial blending", () => {
     expect(hips.position.y).toBeCloseTo(0.8);
     expect(arm.quaternion.angleTo(turn(40))).toBeLessThan(1e-6);
   });
+  it("can begin most of the way there, for a pose that must show in its first frame (a blow, frozen as it lands)", () => {
+    const { hips: root, arm } = rig();
+    const i = createInertia(root);
+    arm.quaternion.copy(turn(0)); beginInertia(i, 0.2);
+    arm.quaternion.copy(turn(60)); applyInertia(i, 0, 0.75);
+    const first = arm.quaternion.angleTo(turn(60));
+    expect(first).toBeLessThan(turn(0).angleTo(turn(60)) * 0.2);
+    undoInertia(i); applyInertia(i, 0); // (frozen: it stays there)
+    expect(arm.quaternion.angleTo(turn(60))).toBeCloseTo(first, 5);
+  });
 });

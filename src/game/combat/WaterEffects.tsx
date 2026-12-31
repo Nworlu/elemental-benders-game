@@ -13,6 +13,8 @@ import {
   RING_MS, VORTEX_GATHER_MS, VORTEX_MS, VORTEX_RADIUS, iceShells, iceTiles, projectiles, pushRibbon, ribbons, shatter, spawnSpark, spawnSplash, splashes, waveDistance, waves,
 } from "./effectsState";
 import { FLAME } from "./shaderNoise";
+import { moveElapsed } from "./combatState";
+import { cutsSlash } from "../player/strikeSlash";
 
 /** Up to this many fighters each get their own spout and water ring. */
 const FIGHTER_SLOTS = 2;
@@ -20,7 +22,7 @@ const FIGHTER_SLOTS = 2;
 /*
  * Water as liquid surfaces, not sprites:
  *   - ribbons: flowing strips that trail the hands and a thrown stream;
- *   - orbs: a rippling, translucent ball at the head of a thrown wave;
+ *   - orbs: a rippling, translucent ball at the head of a water serpent;
  *   - splashes: a crown of water that rises and falls at an impact.
  * Teal and mostly transparent, lighter at the edges, with streaks flowing along
  * the surface and white foam only on the ragged edges.
@@ -87,7 +89,7 @@ const RIBBON_FRAG = /* glsl */ `
     float fade = (1.0 - along) * (1.0 - vAge);
     // A hard, wavering edge (stylized water is clipped, not blurred), thinning toward the tail.
     float wob = fbm(vec2(vUv.x * 6.0 - uTime * 3.0, vUv.y * 2.0)) - 0.5;
-    float width = 0.78 * (0.35 + 0.65 * fade);
+    float width = 0.78 * (0.35 + 0.65 * fade) * sqrt(clamp(along / 0.12, 0.0, 1.0)); // (its head is round, not cut square)
     if (across > width + wob * 0.35) discard;
     // Three tones of water, and a bright web of flow lines carried along it.
     float depth = 1.0 - across / max(width, 0.05);
@@ -168,7 +170,11 @@ const SURFACE_FRAG = /* glsl */ `
     float band = smoothstep(0.72, 0.95, sin(ang * 5.0 + vObj.y * 9.0 - uTime * 16.0)) * uSwirl;
     col = mix(col, vec3(0.92, 0.99, 1.0), band * 0.8);
     body += band * 0.35;
-    gl_FragColor = vec4(col, clamp(body * uAlpha, 0.0, 1.0));
+    // Going, it is torn apart from its thin places, foam along every tear: it never fades.
+    float left = fbm(vec2(ang * 2.0 + vObj.y * 1.5, vObj.y * 3.0 - uTime * 1.2)) * 0.9 + 0.08 - (1.0 - uAlpha);
+    if (left < 0.0) discard;
+    float tear = (1.0 - smoothstep(0.02, 0.10, left)) * step(uAlpha, 0.999);
+    gl_FragColor = vec4(mix(col, vec3(1.05, 1.5, 1.6), tear), clamp(body + tear * 0.6, 0.0, 1.0));
   }
 `;
 
@@ -239,6 +245,21 @@ function collapseUnused(pos: THREE.BufferAttribute, n: number) {
 }
 
 /** Rebuild every live ribbon's strip, facing the camera. */
+/** The ribbon's line with its corners rounded off: each point drawn toward its neighbours, both ends where they were. */
+const _line = Array.from({ length: RIBBON_POINTS }, () => new THREE.Vector3());
+function roundCorners(pts: readonly { x: number; y: number; z: number }[]) {
+  const n = pts.length;
+  for (let j = 0; j < n; j++) {
+    const reach = Math.min(3, j, n - 1 - j), at = _line[j].set(0, 0, 0);
+    let sum = 0;
+    for (let i = -reach; i <= reach; i++) {
+      const q = pts[j + i], w = reach + 1 - Math.abs(i);
+      at.x += q.x * w; at.y += q.y * w; at.z += q.z * w; sum += w;
+    }
+    at.divideScalar(sum);
+  }
+}
+
 function updateRibbons(geoms: THREE.BufferGeometry[], now: number, cam: THREE.Vector3, materials: THREE.ShaderMaterial[], time: number) {
   for (const m of materials) m.uniforms.uTime.value = time;
   for (let r = 0; r < RIBBON_COUNT; r++) {
@@ -254,10 +275,11 @@ function updateRibbons(geoms: THREE.BufferGeometry[], now: number, cam: THREE.Ve
     const pos = g.getAttribute("position") as THREE.BufferAttribute;
     const uv = g.getAttribute("uv") as THREE.BufferAttribute;
     const age = g.getAttribute("aAge") as THREE.BufferAttribute;
+    roundCorners(rb.pts);
     for (let j = 0; j < n; j++) {
-      const p = rb.pts[j];
-      const p0 = rb.pts[Math.max(j - 1, 0)];
-      const p1 = rb.pts[Math.min(j + 1, n - 1)];
+      const p = _line[j];
+      const p0 = _line[Math.max(j - 1, 0)];
+      const p1 = _line[Math.min(j + 1, n - 1)];
       _d.set(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z).normalize();
       _a.set(cam.x - p.x, cam.y - p.y, cam.z - p.z).normalize();
       _side.crossVectors(_d, _a);
@@ -265,7 +287,7 @@ function updateRibbons(geoms: THREE.BufferGeometry[], now: number, cam: THREE.Ve
       _side.normalize();
       _side2.crossVectors(_d, _side).normalize();
       const u = (n - 1 - j) / (n - 1);
-      const a = Math.min(1, (now - p.t) / RIBBON_LIFE_MS);
+      const a = Math.min(1, (now - rb.pts[j].t) / RIBBON_LIFE_MS);
       const w = rb.width * (0.2 + 0.8 * Math.pow(1 - u, 0.55)) * (0.6 + 0.4 * (1 - a));
       const w2 = w * 0.7;
       const k = 4 * j;
@@ -346,14 +368,14 @@ function updateHeld(f: Fighter, now: number, dt: number, time: number) {
     follow = 28;
   } else if (a) {
     held.until = now + HELD_MS;
-    const strikeAt = combat.actionStartedAt + a.windupMs;
-    if (now < strikeAt) {
+    const since = moveElapsed(combat, now) - a.windupMs;
+    if (since < 0) {
       _t.set(mx, my, mz); // gather at the striking hand
       follow = 16;
     } else {
-      // The lash: out toward the target and back.
-      const u = (now - strikeAt) / (a.activeMs + 300);
-      const reach = a.kind === "melee" ? a.range + 1.6 : 2.2;
+      // The lash: out toward the target and back. (A blow that cuts a crescent has its stroke in that: the water stays at the hand.)
+      const u = since / (a.activeMs + 300);
+      const reach = cutsSlash(a) ? 0 : a.kind === "melee" ? a.range + 1.6 : 2.2;
       const ext = u < 1 ? Math.sin(Math.PI * Math.min(1, u)) : 0;
       _t.set(mx + combat.aimDirX * reach * ext, my + 0.15 * ext, mz + combat.aimDirZ * reach * ext);
       width = 0.2;
@@ -636,7 +658,7 @@ export function WaterEffects() {
     });
     const splashMats = Array.from({ length: SPLASH_COUNT }, () => new THREE.ShaderMaterial({
       vertexShader: SURFACE_VERT, fragmentShader: clearOfCamera(SURFACE_FRAG),
-      uniforms: { uTime: { value: 0 }, uWobble: { value: 0.12 }, uAlpha: { value: 1 }, uFoamTop: { value: 1 }, uBase: { value: 0 } }, ...base,
+      uniforms: { uTime: { value: 0 }, uWobble: { value: 0.12 }, uAlpha: { value: 1 }, uFoamTop: { value: 1 }, uBase: { value: 0.3 } }, ...base,
     }));
     const iceMats = Array.from({ length: ICE_SHELL_COUNT }, () => new THREE.ShaderMaterial({
       vertexShader: ICE_VERT, fragmentShader: clearOfCamera(ICE_FRAG), uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uFreeze: { value: 1 } }, ...base,
@@ -753,7 +775,7 @@ export function WaterEffects() {
     updateIceShells(iceRefs.current, iceMats, now);
     fadeSplashes(splashMats, now);
 
-    // The head of each thrown stream.
+    // An ice spear in flight, and the head of a water serpent. (A plain shot is a crescent: SlashEffects.)
     for (let i = 0; i < orbRefs.current.length; i++) {
       const m = orbRefs.current[i];
       if (!m) continue;
@@ -771,11 +793,11 @@ export function WaterEffects() {
           sp.visible = false;
         }
       }
-      if (pr && pr.alive && pr.elem === 1 && !pr.ice) {
+      if (pr && pr.alive && pr.elem === 1 && pr.snake) {
         m.visible = true;
         m.position.set(pr.x, pr.y, pr.z);
         const grow = Math.min(1, (gameNow() - pr.bornAt) / 160);
-        m.scale.setScalar(Math.max(0.12, pr.radius * (pr.snake ? 0.6 : 1.15)) * (0.25 + 0.75 * grow));
+        m.scale.setScalar(Math.max(0.12, pr.radius * 0.6) * (0.25 + 0.75 * grow));
       } else {
         m.visible = false;
       }

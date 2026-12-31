@@ -14,6 +14,8 @@ import { use } from "react";
 import type * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import type { Kit, StyleClips } from "../core/kit";
+import { getQuality } from "../graphics";
+import { prepareFighter } from "../player/cloth/clothBody";
 import { CLIP_FILES } from "./clips";
 import type { ClipName } from "./clips";
 
@@ -81,9 +83,13 @@ export function kitFiles(kit: Kit): { model: string; clips: string[]; moves: str
  */
 export async function preloadKits(kits: readonly Kit[], onProgress?: (done: number, total: number) => void, extra: readonly string[] = []): Promise<void> {
   const all = [...new Set([...kits.flatMap((k) => { const f = kitFiles(k); return [f.model, ...f.clips, ...f.moves]; }), ...extra])];
+  const models = new Set(kits.map((k) => kitFiles(k).model));
   let done = 0;
   onProgress?.(0, all.length);
-  await Promise.all(all.map((u) => loadFbx(u).then(() => onProgress?.(++done, all.length))));
+  await Promise.all(all.map((u) => loadFbx(u).then((file) => {
+    if (models.has(u)) prepareFighter(file, getQuality()); // (here, behind the loading screen, not when the fighter first appears)
+    onProgress?.(++done, all.length);
+  })));
   // The lists the fighters read, so their first draw finds them ready too.
   await Promise.all(kits.map((k) => { const f = kitFiles(k); return Promise.all([loadFbxs(f.clips), loadFbxs(f.moves)]); }));
 }

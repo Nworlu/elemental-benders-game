@@ -4,6 +4,7 @@
 
 import { RING_POOLS } from "../combat/waterSources";
 import type { WaterSource } from "../combat/waterSources";
+import type { Mist } from "./volumetricFog";
 
 export type ArenaId = "ring" | "frozen-lake" | "cliff-temple" | "ember-caldera" | "bamboo-grove" | "desert-canyon" | "sunken-ruins";
 
@@ -13,9 +14,11 @@ export type ArenaDef = {
   id: ArenaId;
   name: string;
   blurb: string;
-  /** Background colour (behind the sky dome) and fog: colour, near, far. */
+  /** Background colour (behind the sky dome), and fog: colour, near, far. The sky dome takes the fog's colour at its horizon, so what is far off fades into the sky. */
   sky: string;
   fog: readonly [string, number, number];
+  /** The mist that lies in it (high graphics only). */
+  mist: Mist;
   ambient: number;
   sun: { color: string; intensity: number; position: Vec3 };
   water: readonly WaterSource[];
@@ -33,7 +36,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Convergence Ring",
     blurb: "A stone fighting ring where the four nations meet. Two pools, high ground on the platforms.",
     sky: "#bfe3f5",
-    fog: ["#bfe3f5", 45, 140],
+    fog: ["#d4ecf7", 45, 140],
+    mist: { color: "#c3dcea", low: [0.07, 0.6], haze: [0.002, 9], torn: 1, wind: [0.35, 0.12], sun: 0.35, banks: [24, 3] },
     ambient: 0.6,
     sun: { color: "#ffffff", intensity: 1.8, position: [20, 30, 10] },
     water: RING_POOLS,
@@ -45,7 +49,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Frozen Lake",
     blurb: "Thick ice under falling snow, ringed by pines. Three holes in the ice hold open water.",
     sky: "#cfe2ee",
-    fog: ["#d6e6f0", 40, 170],
+    fog: ["#e3eef5", 40, 170],
+    mist: { color: "#cfe0ec", low: [0.16, 0.45], haze: [0.002, 8], torn: 1, wind: [0.6, 0.2], sun: 0.3, banks: [20, 2.5] },
     ambient: 0.75,
     sun: { color: "#f4f8ff", intensity: 1.6, position: [-25, 30, 15] },
     water: [
@@ -61,7 +66,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Cliffside Temple",
     blurb: "A mountaintop terrace above a sea of clouds at sunset. One fountain; nowhere to hide.",
     sky: "#f0cfae",
-    fog: ["#f0cfae", 60, 240],
+    fog: ["#f6c99a", 60, 240],
+    mist: { color: "#dba889", low: [0.10, 0.6], haze: [0.005, 10], torn: 1, wind: [0.7, 0.25], sun: 0.9, banks: [22, 5] },
     ambient: 0.55,
     sun: { color: "#ffd2a0", intensity: 1.9, position: [30, 18, -20] },
     water: [{ x: -11, z: 6, r: 1.5 }],
@@ -74,8 +80,9 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Ember Caldera",
     blurb: "Cracked basalt inside a living volcano, ringed by lava. A single hot spring.",
     sky: "#2a1410",
-    fog: ["#3b1a12", 30, 150],
-    ambient: 0.4,
+    fog: ["#7a2d14", 30, 150],
+    mist: { color: "#4a1a10", low: [0.14, 0.8], haze: [0.006, 9], torn: 1, wind: [0.25, -0.2], sun: 0.18, banks: [19, 2.5] },
+    ambient: 0.55,
     sun: { color: "#ff9a66", intensity: 1.1, position: [-15, 25, 10] },
     water: [{ x: 10, z: 6, r: 1.3 }],
     spawn: { p1: [0, 2, 9], cpu: [0, 2, -9] },
@@ -86,7 +93,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Bamboo Grove",
     blurb: "A misty clearing in tall bamboo at dawn. A stream with three pools runs along one side.",
     sky: "#c9d3c0",
-    fog: ["#d6dccd", 18, 95],
+    fog: ["#f2c9a4", 18, 95],
+    mist: { color: "#9d9480", low: [0.16, 0.7], haze: [0.006, 14], torn: 1, wind: [0.28, 0.1], sun: 1.0, banks: [16, 2.2] },
     ambient: 0.55,
     sun: { color: "#ffe2b8", intensity: 1.5, position: [28, 14, -20] },
     water: [
@@ -102,7 +110,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Desert Canyon",
     blurb: "Wind-rippled sand under a hard sun, walled in by red rock. One oasis pool under the palms.",
     sky: "#d7a575",
-    fog: ["#e4c297", 45, 210],
+    fog: ["#f3d3a4", 45, 210],
+    mist: { color: "#d9ac78", low: [0.07, 0.9], haze: [0.003, 14], torn: 1, wind: [1.6, 0.4], sun: 0.3, banks: [18, 2] },
     ambient: 0.5,
     sun: { color: "#fff1d6", intensity: 2.2, position: [15, 34, 12] },
     water: [{ x: 11, z: 6, r: 1.5 }],
@@ -114,7 +123,8 @@ export const ARENAS: readonly ArenaDef[] = [
     name: "Sunken Ruins",
     blurb: "A drowned temple's courtyard in the rain: broken columns, and water standing everywhere.",
     sky: "#8a9a9a",
-    fog: ["#9aa8a8", 25, 120],
+    fog: ["#a7b4b6", 25, 120],
+    mist: { color: "#93a3a6", low: [0.18, 0.8], haze: [0.005, 9], torn: 0.95, wind: [0.4, 0.15], sun: 0.3, banks: [18, 2.5] },
     ambient: 0.6,
     sun: { color: "#dfe6e8", intensity: 1.1, position: [-18, 30, 14] },
     water: [

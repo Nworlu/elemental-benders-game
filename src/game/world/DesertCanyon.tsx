@@ -3,9 +3,11 @@
 import { useMemo } from "react";
 import { CylinderCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
+import { useQuality } from "../graphics";
 import { useGameFrame } from "../useGameFrame";
 import { arenaById } from "./arenas";
-import { BoundaryWall, DriftParticles, SkyDome, instanced, patternMaterial, seeded, tickPatterns, useDisposeAll } from "./arenaKit";
+import { BoundaryWall, DriftParticles, SkyDome, instanced, instancedMix, patternMaterial, seeded, tickPatterns, useDisposeAll } from "./arenaKit";
+import { SHAPES, canyonWall, frond, rock, stem } from "./shapes";
 import type { Placement } from "./arenaKit";
 
 /*
@@ -31,6 +33,13 @@ const SAND = /* glsl */ `
     vec3 stone = mix(vec3(0.55, 0.30, 0.20), vec3(0.66, 0.38, 0.25), id) * (1.0 - (1.0 - smoothstep(0.0, 0.03, e)) * 0.35);
     return mix(sand, stone, rock);
   }
+  float patternRoughness(vec2 p) {
+    // Loose sand is dull; the bare sandstone has been polished by it.
+    float rock = smoothstep(0.55, 0.75, aFbm(p * 0.18 + 3.0));
+    float e; float id; aCells(p * 0.3, e, id);
+    float polished = mix(0.85, 0.42 + 0.22 * id, smoothstep(0.0, 0.08, e)) + 0.12 * (aNoise(p * 3.0) - 0.5);
+    return mix(0.95, polished, rock);
+  }
 `;
 
 const STRATA = /* glsl */ `
@@ -46,17 +55,19 @@ const STRATA = /* glsl */ `
 `;
 
 export function DesertCanyon() {
+  // (on high graphics the mist has depth: see ArenaMist)
+  const low = useQuality() === "low";
   const def = arenaById("desert-canyon");
   const scene = useMemo(() => {
     const rnd = seeded(57);
     const floorGeom = new THREE.CircleGeometry(FLOOR_R, 128);
-    const floorMat = patternMaterial(SAND, { roughness: 0.95 });
+    const floorMat = patternMaterial(SAND, { roughness: 0.95, ground: true });
     const groundGeom = new THREE.PlaneGeometry(320, 320);
-    const groundMat = patternMaterial(SAND, { roughness: 1 });
+    const groundMat = patternMaterial(SAND, { roughness: 1, ground: true });
     const strataMat = patternMaterial(STRATA, { roughness: 0.9 });
 
     // The canyon walls: tall blocks of layered rock in a broken ring, leaning back.
-    const blockGeom = new THREE.BoxGeometry(1, 1, 1, 1, 6, 1);
+    const blockGeoms = [61, 62, 63].map(canyonWall);
     const walls: Placement[] = [];
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * Math.PI * 2 + rnd() * 0.08;
@@ -74,10 +85,10 @@ export function DesertCanyon() {
     }
 
     // Boulders fallen from the cliffs, in groups, for cover.
-    const boulderGeom = new THREE.DodecahedronGeometry(1, 1);
-    const boulderMat = new THREE.MeshStandardMaterial({ color: "#9a5636", roughness: 0.9, flatShading: true });
+    const boulderGeoms = [64, 65, 66].map((s) => rock(s)), pebbleGeoms = [67, 68].map((s) => rock(s, SHAPES.pebble));
+    const boulderMat = new THREE.MeshStandardMaterial({ color: "#9a5636", roughness: 0.9 });
     const coverSpots = [0.4, 1.95, 3.5, 5.05].map((a, i) => ({ x: Math.sin(a) * (12 + (i % 2) * 1.5), z: Math.cos(a) * (12 + (i % 2) * 1.5) }));
-    const boulders: Placement[] = [];
+    const boulders: Placement[] = [], pebbles: Placement[] = [];
     for (const s of coverSpots) {
       boulders.push({ x: s.x, y: 1.1, z: s.z, sx: 1.8, sy: 1.5, sz: 1.6, ry: rnd() * 3 });
       boulders.push({ x: s.x + 1.3, y: 0.5, z: s.z + 0.6, sx: 0.8, sy: 0.7, sz: 0.8, ry: rnd() * 3 });
@@ -87,45 +98,44 @@ export function DesertCanyon() {
       const a = rnd() * Math.PI * 2;
       const r = 6 + rnd() * 13;
       const sc = 0.15 + rnd() * 0.3;
-      boulders.push({ x: Math.sin(a) * r, y: sc * 0.4, z: Math.cos(a) * r, sx: sc, sy: sc * 0.8, sz: sc, ry: rnd() * 3 }); // pebbles
+      pebbles.push({ x: Math.sin(a) * r, y: sc * 0.4, z: Math.cos(a) * r, sx: sc, sy: sc * 0.8, sz: sc, ry: rnd() * 3 });
     }
 
     // Palms around the oasis.
-    const trunkGeom = new THREE.CylinderGeometry(0.13, 0.22, 1, 7);
+    const trunkGeom = stem(0.22, 0.13, 14, 16);
     const trunkMat = new THREE.MeshStandardMaterial({ color: "#7a5a3a", roughness: 0.95 });
-    const frondGeom = new THREE.ConeGeometry(1, 1, 4, 1, true);
-    const frondMat = new THREE.MeshStandardMaterial({ color: "#5c7a2e", roughness: 0.85, side: THREE.DoubleSide, flatShading: true });
+    const frondGeom = frond();
+    const frondMat = new THREE.MeshStandardMaterial({ color: "#5c7a2e", roughness: 0.85, side: THREE.DoubleSide });
     const trunks: Placement[] = [], fronds: Placement[] = [];
     const w = { x: 11, z: 6 };
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.5;
       const x = w.x + Math.sin(a) * 2.6, z = w.z + Math.cos(a) * 2.6;
       const h = 4.5 + rnd() * 2;
-      trunks.push({ x, y: h / 2, z, sx: 1, sy: h, sz: 1, ry: 0, rz: (rnd() - 0.5) * 0.25 });
-      for (let k = 0; k < 6; k++) fronds.push({ x, y: h + 0.1, z, sx: 0.5, sy: 2.4, sz: 0.25, ry: (k / 6) * Math.PI * 2, rx: 1.9 });
+      const lean = (rnd() - 0.5) * 0.25;
+      trunks.push({ x, y: h / 2, z, sx: 1, sy: h, sz: 1, ry: 0, rz: lean });
+      // The crown sits on top of the trunk, wherever its lean has taken that: two rings of fronds, the inner ones more upright.
+      const top = { x: x - Math.sin(lean) * (h / 2), y: h / 2 + Math.cos(lean) * (h / 2) - 0.05, z };
+      for (let k = 0; k < 11; k++) { const inner = k % 3 === 2; fronds.push({ ...top, sx: 2.2, sy: 2.2, sz: inner ? 1.7 : 2.4, ry: (k / 11) * Math.PI * 2, rx: inner ? -0.5 : 0.05 + (k % 2) * 0.15, tiltFirst: true }); }
     }
 
     const meshes = {
-      walls: instanced(blockGeom, strataMat, walls),
-      mesas: instanced(blockGeom, strataMat, mesas, false),
-      boulders: instanced(boulderGeom, boulderMat, boulders),
       trunks: instanced(trunkGeom, trunkMat, trunks),
       fronds: instanced(frondGeom, frondMat, fronds),
     };
-    const disposables = [floorGeom, floorMat, groundGeom, groundMat, strataMat, blockGeom, boulderGeom, boulderMat, trunkGeom, trunkMat, frondGeom, frondMat, ...Object.values(meshes)];
-    return { floorGeom, floorMat, groundGeom, groundMat, coverSpots, meshes, disposables };
+    const stones = [...instancedMix(blockGeoms, strataMat, walls), ...instancedMix(blockGeoms, strataMat, mesas, false), ...instancedMix(boulderGeoms, boulderMat, boulders), ...instancedMix(pebbleGeoms, boulderMat, pebbles)];
+    const disposables = [floorGeom, floorMat, groundGeom, groundMat, strataMat, ...blockGeoms, ...boulderGeoms, ...pebbleGeoms, boulderMat, trunkGeom, trunkMat, frondGeom, frondMat, ...stones, ...Object.values(meshes)];
+    return { floorGeom, floorMat, groundGeom, groundMat, coverSpots, meshes, stones, disposables };
   }, []);
   useDisposeAll(scene.disposables);
   useGameFrame((_, __, time) => tickPatterns([scene.floorMat, scene.groundMat], time));
 
   return (
     <>
-      <SkyDome top="#2f6fb5" horizon="#f3d3a4" bottom="#d7a575" sun={{ dir: [0.35, 0.8, 0.3], color: "#fff4dc", size: 0.025 }} />
+      <SkyDome top="#2f6fb5" horizon={arenaById("desert-canyon").fog[0]} bottom="#d7a575" sun={{ dir: [0.35, 0.8, 0.3], color: "#fff4dc", size: 0.025 }} />
       <mesh geometry={scene.groundGeom} material={scene.groundMat} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow />
       <mesh geometry={scene.floorGeom} material={scene.floorMat} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]} receiveShadow />
-      <primitive object={scene.meshes.walls} />
-      <primitive object={scene.meshes.mesas} />
-      <primitive object={scene.meshes.boulders} />
+      {scene.stones.map((m) => <primitive key={m.uuid} object={m} />)}
       <primitive object={scene.meshes.trunks} />
       <primitive object={scene.meshes.fronds} />
       {scene.coverSpots.map((s, i) => (
@@ -136,7 +146,7 @@ export function DesertCanyon() {
       <BoundaryWall radius={BOUNDARY_R} />
       {/* Dust blowing through the canyon. */}
       <DriftParticles count={500} area={[54, 6, 54]} center={[0, 2.5, 0]} velocity={[2.2, 0.15, 0.6]} sway={0.7} size={0.08} color="#e8c69b" opacity={0.55} />
-      <DriftParticles count={50} area={[60, 3, 60]} center={[0, 1.2, 0]} velocity={[1.8, 0, 0.4]} sway={0.6} size={2.2} color="#e9cfa7" opacity={0.07} />
+      {low && <DriftParticles count={50} area={[60, 3, 60]} center={[0, 1.2, 0]} velocity={[1.8, 0, 0.4]} sway={0.6} size={2.2} color="#e9cfa7" opacity={0.07} />}
     </>
   );
 }

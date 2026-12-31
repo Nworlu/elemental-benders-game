@@ -5,28 +5,25 @@ import * as THREE from "three";
 import { gameNow } from "../clock";
 import { useGameFrame } from "../useGameFrame";
 import { allFighters } from "../fighters/fighter";
-import { GLOW_BLENDING, clearOfCamera } from "./nearFade";
+import { clearOfCamera } from "./nearFade";
 import { AirEffects } from "./AirEffects";
 import { EarthEffects } from "./EarthEffects";
 import { ShieldEffects } from "./ShieldEffects";
 import { TechniqueEffects } from "./TechniqueEffects";
 import { WaterEffects } from "./WaterEffects";
-import { PARTICLE_COUNT, TORN_FIRE, particles, projectiles } from "./effectsState";
+import { PARTICLE_COUNT, particles, projectiles } from "./effectsState";
 import { FLAME, NOISE } from "./shaderNoise";
 import { TEMPEST_MS, newTempestShape, tempestShape, tempests } from "./tempest";
 
 /*
- * Fire as camera-facing flame puffs, drawn procedurally in a shader.
+ * Flames, spray, pebbles and wisps of wind: camera-facing shapes drawn in a shader.
  *
- * Each puff is a teardrop that licks upward, its edge torn by scrolling noise,
- * coloured in hard bands (deep red, orange, yellow, white-hot) so it reads as
- * hand-drawn fire, not a soft glow. Heat falls as the puff ages, so a flame
- * cools from white-hot at birth to red at the tip before it fades.
+ * None of them fades. Noise racing through each one tears it apart as it ages
+ * until nothing is left, so its edge stays as sharp as drawn animation's.
  * Each particle remembers the element of whoever made it, so a fire bender and
- * a water bender can fight side by side: the same particles are drawn in
- * three passes (fire glowing, water and dust solid), each pass
- * keeping only its own element's particles. (An ultimate's fire has a pass of
- * its own: see TORN_FRAGMENT.)
+ * a water bender can fight side by side: the same particles are drawn in one
+ * pass per element, each keeping only its own. (Dust is not among them: it is
+ * solid, see SmokeEffects.)
  */
 
 const VERTEX = /* glsl */ `
@@ -40,7 +37,7 @@ const VERTEX = /* glsl */ `
   uniform float uPass;
   uniform float uWater;
   uniform float uAir;
-  uniform float uTorn;
+  uniform float uFire;
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
@@ -74,7 +71,7 @@ const VERTEX = /* glsl */ `
         up = axis;
       }
     }
-    if (uTorn > 0.5 && aKind < 2.5) {
+    if (uFire > 0.5 && aKind < 2.5) {
       // A flame thrown out streaks along its path, its tongue trailing behind it; one left to
       // burn where it is stands upright. (A spark is a short streak of light.)
       vec2 d = vec2(dot(aVel, right), dot(aVel, up));
@@ -97,6 +94,7 @@ const VERTEX = /* glsl */ `
   }
 `;
 
+/** Spray, pebbles and wind. */
 const FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uWater;
@@ -107,18 +105,9 @@ const FRAGMENT = /* glsl */ `
   varying float vSeed;
   varying float vKind;
   varying float vStretch;
-
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-  }
+  ${NOISE}
   float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
+    float v = 0.0, a = 0.5;
     for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.0; a *= 0.5; }
     return v;
   }
@@ -127,100 +116,48 @@ const FRAGMENT = /* glsl */ `
     vec2 p = vUv * 2.0 - 1.0;
 
     if (vKind > 0.5 && vKind < 1.5) {
-      // Spark: a tiny hot dot that cools as it falls.
-      float d = length(p);
-      float a = smoothstep(1.0, 0.25, d) * (1.0 - vLife);
-      vec3 c = mix(vec3(1.0, 0.95, 0.65), vec3(1.0, 0.42, 0.08), vLife);
-      c = mix(c, vec3(0.80, 0.93, 0.98), uWater);
-      c = mix(c, vec3(0.30, 0.24, 0.18), uEarth); // pebbles
-      a = mix(a, smoothstep(1.0, 0.4, d) * (1.0 - vLife * 0.6), uEarth);
-      a = mix(a, smoothstep(1.0, 0.15, d) * 0.75 * (1.0 - vLife), uWater);
-      gl_FragColor = vec4(c, a);
+      // A droplet, a pebble, a mote of wind: whole, and smaller and smaller.
+      float left = 1.0 - length(p) - vLife * vLife * 0.85;
+      if (left < 0.0) discard;
+      vec3 c = mix(vec3(0.80, 0.93, 0.98), vec3(0.34, 0.26, 0.19), uEarth);
+      c = mix(c, vec3(0.62, 1.35, 1.6), uWater * smoothstep(0.2, 0.6, left));
+      gl_FragColor = vec4(c, smoothstep(0.0, 0.2, left));
       return;
     }
 
+    float side = 1.0 - abs(p.x);
+    float lens = 1.0 - p.y * p.y;
     if (uAir > 0.5) {
-      // Air: a pale wisp, streaked along its motion, thin and torn at its edges,
-      // a little blue-grey at the rim so it reads against a bright sky.
+      // Air: a pale wisp, streaked along its motion, with a cool edge and a white core, so
+      // wind reads against snow and a bright sky as well as against dark caldera rock.
       float n = fbm(vec2(p.x * 2.6 + vSeed * 9.0, p.y * 0.9 - uTime * 1.2 + vSeed * 4.0));
-      float side = 1.0 - abs(p.x);
-      float lens = 1.0 - p.y * p.y;
-      float body = smoothstep(0.1, 0.7, side * lens + (n - 0.5) * 0.7);
-      // A cool blue-grey edge and a white core, so wind reads against snow and a bright sky as well as dark caldera rock.
-      vec3 acol = mix(vec3(0.36, 0.55, 0.72), vec3(0.98, 1.0, 1.0), smoothstep(0.35, 0.95, body + n * 0.3));
-      gl_FragColor = vec4(acol, body * 0.6 * (1.0 - vLife * vLife));
+      float left = side * lens * 1.05 + (n - 0.5) * 0.95 - 0.12 - vLife * vLife * 0.95;
+      if (left < 0.0) discard;
+      vec3 acol = mix(vec3(0.34, 0.54, 0.72), vec3(1.05, 1.12, 1.15), smoothstep(0.20, 0.34, left));
+      gl_FragColor = vec4(acol, smoothstep(0.0, 0.07, left) * 0.72);
       return;
     }
-    if (uEarth > 0.5) {
-      // Earth: billowing dust, brown-grey and soft-edged, thinning as it spreads.
-      float n = fbm(p * 2.2 + vec2(vSeed * 7.0, uTime * 0.3));
-      float r = length(p) + (n - 0.5) * 0.45;
-      float body = smoothstep(1.0, 0.35, r);
-      vec3 dcol = mix(vec3(0.42, 0.34, 0.25), vec3(0.72, 0.64, 0.52), n);
-      gl_FragColor = vec4(dcol, body * 0.6 * (1.0 - vLife));
-      return;
-    }
-    if (uWater > 0.5) {
-      // Water. Mostly transparent, desaturated teal-blue, lighter at its edges
-      // (where it refracts), with white foam only at the leading tip. Moving
-      // water is a flowing streak; slow water is a soft mist.
-      float stream = step(1.3, vStretch);
-      float wfade = 1.0 - vLife * vLife;
-      float n = fbm(vec2(p.x * 2.2 + vSeed * 9.0, p.y * 0.7 - vLife * 2.2 * stream - uTime * 0.4 + vSeed * 5.0));
-      float side = 1.0 - abs(p.x);
-      float lens = 1.0 - p.y * p.y;
-      float core = clamp(side * lens * 1.5 + (n - 0.5) * 0.55, 0.0, 1.0);
-      float body = mix(smoothstep(0.0, 1.0, (1.0 - length(p))) * (0.5 + 0.9 * n), smoothstep(0.10, 0.5, core), stream);
-      float flow = fbm(vec2(p.x * 3.0 + vSeed * 3.0, p.y * 1.2 - uTime * 1.5));
-      vec3 wcol = mix(vec3(0.09, 0.30, 0.44), vec3(0.27, 0.57, 0.71), flow);
-      wcol = mix(wcol, vec3(0.72, 0.90, 0.96), smoothstep(0.45, 0.0, side * lens) * 0.55 * stream);
-      float foam = smoothstep(0.55, 0.95, n) * smoothstep(0.0, 0.9, p.y) * (1.0 - vLife) * stream;
-      wcol = mix(wcol, vec3(0.95, 0.98, 1.0), foam);
-      float walpha = body * mix(0.42, 0.9, stream) * wfade + foam * 0.5 * wfade;
-      gl_FragColor = vec4(wcol, walpha);
-      return;
-    }
-
-    // Flame puff: a teardrop, narrower toward the top, wider and rounder low.
-    vec2 q = vec2(p.x, p.y + 0.18);
-    float taper = 1.0 + 0.95 * clamp(q.y, -0.4, 1.0);
-    vec2 w = vec2(q.x * taper, q.y * (q.y < 0.0 ? 1.1 : 0.78));
-    // Noise scrolls upward, so the edge licks and flickers.
-    float n = fbm(vec2(q.x * 2.3 + vSeed * 13.0, q.y * 2.1 - vLife * 2.6 - vSeed * 7.0 + uTime * 0.6));
-    float shape = 1.0 - length(w) - 0.6 * n * (0.35 + 0.65 * vLife);
-    shape -= 0.6 * smoothstep(0.7, 1.0, max(abs(p.x), abs(p.y))); // (rounded off before the edge of its square)
-
-    // Heat: hottest in the middle of a young puff, cooling with age.
-    float heat = clamp(shape * (1.8 - 0.9 * vLife) + 0.42 * (1.0 - vLife), 0.0, 1.0);
-    // Jet flames (kind 2) never reach the white-hot band, and are softer, so a
-    // dense stream of them stays orange and yellow instead of blowing out.
-    float jet = step(1.5, vKind);
-    heat = mix(heat, heat * 0.82, jet);
-    vec3 col = vec3(0.52, 0.03, 0.0);                          // deep red
-    col = mix(col, vec3(1.0, 0.27, 0.02), step(0.20, heat));   // red-orange
-    col = mix(col, vec3(1.0, 0.60, 0.07), step(0.42, heat));   // orange
-    col = mix(col, vec3(1.0, 0.87, 0.28), step(0.64, heat));   // yellow
-    col = mix(col, vec3(1.0, 0.95, 0.66), step(0.94, heat));   // white-hot
-    // Water: the same shape, coloured as deep blue, blue, cyan, pale and foam.
-    vec3 wc = vec3(0.04, 0.20, 0.55);
-    wc = mix(wc, vec3(0.10, 0.45, 0.92), step(0.20, heat));
-    wc = mix(wc, vec3(0.30, 0.74, 1.00), step(0.42, heat));
-    wc = mix(wc, vec3(0.66, 0.92, 1.00), step(0.64, heat));
-    wc = mix(wc, vec3(0.96, 1.00, 1.00), step(0.86, heat));
-    col = mix(col, wc, uWater);
-
-    float edge = smoothstep(0.0, 0.07, shape);
-    float fade = 1.0 - vLife * vLife;
-    gl_FragColor = vec4(col, edge * fade * mix(1.0, 0.85, jet));
+    // Water: moving, a flowing streak with foam at its leading tip; slow, a tumbling blob. Three
+    // flat blues, the lightest where it is thin and catches the light.
+    float stream = step(1.3, vStretch);
+    float n = fbm(vec2(p.x * 2.2 + vSeed * 9.0, p.y * mix(2.0, 0.7, stream) - vLife * 2.2 * stream - uTime * 0.9 + vSeed * 5.0));
+    float body = mix((1.0 - length(p)) * 0.9, side * lens * 1.15, stream);
+    float left = body + (n - 0.5) * 0.95 - 0.10 - vLife * vLife * 0.9;
+    if (left < 0.0) discard;
+    vec3 wcol = mix(vec3(0.10, 0.86, 1.30), vec3(0.03, 0.42, 0.80), smoothstep(0.09, 0.15, left));
+    wcol = mix(wcol, vec3(0.02, 0.22, 0.50), smoothstep(0.34, 0.42, left));
+    float foam = smoothstep(0.52, 0.60, n + p.y * 0.22 * stream) * (1.0 - vLife * 0.7);
+    wcol = mix(wcol, vec3(1.25, 1.65, 1.75), foam);
+    gl_FragColor = vec4(wcol, smoothstep(0.0, 0.05, left) * 0.88);
   }
 `;
 
 /**
- * An ultimate's fire: tongues of flame, sparks and flakes of ash. None of them
- * fades: noise racing up a flame tears it apart from its tip, a spark burns down
- * to nothing, and ash crumbles, the edge of each still glowing as it goes.
+ * Fire: tongues of flame, sparks and flakes of ash. Noise racing up a flame tears
+ * it apart from its tip, a spark burns down to nothing, and ash crumbles, the edge
+ * of each still glowing as it goes.
  */
-const TORN_FRAGMENT = /* glsl */ `
+const FIRE_FRAGMENT = /* glsl */ `
   uniform float uTime;
   varying vec2 vUv;
   varying float vLife;
@@ -267,7 +204,9 @@ const TORN_FRAGMENT = /* glsl */ `
     // Close to the camera it is worn away too, so it never hides the fight.
     a *= step(n * 0.5 + 0.25, smoothstep(0.9, 3.2, 1.0 / gl_FragCoord.w) + 0.25);
     if (a < 0.01) discard;
-    float heat = clamp(left * 1.05 + 0.16 - vLife * 0.55 - up * 0.12, 0.0, 1.0);
+    // (it goes by tearing apart, never by darkening: a dull red tongue looks like a dead leaf)
+    float heat = clamp(left * 1.05 + 0.26 - vLife * 0.36 - up * 0.12, 0.14 + 0.62 * n, 1.0);
+    if (vKind > 1.5) heat *= 0.82; // (a jet: so many at once that they would burn out to white)
     vec3 col = flame(heat);
     float edge = 1.0 - smoothstep(0.01, 0.12, left);
     col = mix(col, vec3(2.0, 0.55, 0.05), edge * 0.7 * (1.0 - vLife));
@@ -361,23 +300,16 @@ export function Effects() {
     g.setAttribute("aElem", attrs.elem);
     g.instanceCount = PARTICLE_COUNT;
 
-    // One pass per element: fire glows; water and dust read as solid against the bright sky.
+    // One pass per element: fire, water, pebbles, wind.
     const pass = (elem: number) => new THREE.ShaderMaterial({
       vertexShader: VERTEX,
-      fragmentShader: clearOfCamera(FRAGMENT, elem === 0),
-      uniforms: { uTime: { value: 0 }, uPass: { value: elem }, uWater: { value: elem === 1 ? 1 : 0 }, uEarth: { value: elem === 2 ? 1 : 0 }, uAir: { value: elem === 3 ? 1 : 0 }, uTorn: { value: 0 } },
+      fragmentShader: elem === 0 ? FIRE_FRAGMENT : clearOfCamera(FRAGMENT),
+      uniforms: { uTime: { value: 0 }, uPass: { value: elem }, uWater: { value: elem === 1 ? 1 : 0 }, uEarth: { value: elem === 2 ? 1 : 0 }, uAir: { value: elem === 3 ? 1 : 0 }, uFire: { value: elem === 0 ? 1 : 0 } },
       transparent: true,
       depthWrite: false,
-      ...(elem === 0 ? GLOW_BLENDING : { blending: THREE.NormalBlending }),
       side: THREE.DoubleSide,
     });
-    const torn = new THREE.ShaderMaterial({
-      vertexShader: VERTEX,
-      fragmentShader: TORN_FRAGMENT,
-      uniforms: { uTime: { value: 0 }, uPass: { value: TORN_FIRE }, uWater: { value: 0 }, uEarth: { value: 0 }, uAir: { value: 0 }, uTorn: { value: 1 } },
-      transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide,
-    });
-    return { geometry: g, materials: [pass(0), pass(1), pass(2), pass(3), torn], attrs };
+    return { geometry: g, materials: [pass(0), pass(1), pass(2), pass(3)], attrs };
   }, []);
 
   useEffect(() => () => { geometry.dispose(); materials.forEach((m) => m.dispose()); }, [geometry, materials]);

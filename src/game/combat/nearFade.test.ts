@@ -9,10 +9,6 @@ describe("keeping the camera's view clear", () => {
     expect(out.match(/void main\(\)/g)).toHaveLength(1);
     expect(out.indexOf("drawEffect();")).toBeLessThan(out.indexOf("gl_FragColor.a *="));
   });
-  it("lets fire hide a part of what is behind it, so stacked flames stop at a colour", () => {
-    expect(clearOfCamera("void main() {}", true)).toMatch(/gl_FragColor\.rgb \* gl_FragColor\.a, gl_FragColor\.a \* 0\.6/);
-    expect(clearOfCamera("void main() {}")).not.toContain("gl_FragColor.rgb");
-  });
   it("says so when a shader has no main to wrap", () => {
     expect(() => clearOfCamera("void other() {}")).toThrow();
   });

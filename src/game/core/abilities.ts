@@ -109,6 +109,12 @@ export type MeleeAbility = Base & {
   charge?: { holdAt: number; maxMs: number; damageMul: number };
   /** Breaks a guard outright when it is blocked. */
   guardBreak?: boolean;
+  /**
+   * Cuts its slash a set way, whatever path the limb took: a level sweep to the
+   * fighter's right or to their left, or a great crescent on the slant. It is cut
+   * through the move's strike window, with a lunge (combat/comboCut.ts).
+   */
+  cut?: "leftToRight" | "rightToLeft" | "crescent";
   /** Launches whoever it hits straight up (m/s): a juggle starter. */
   lift?: number;
   /** Drives whoever it hits away (m/s): a blow that carries them across the floor. Below zero, it pulls them in. */

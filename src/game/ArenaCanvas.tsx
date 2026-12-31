@@ -21,12 +21,19 @@ import { DamageNumbers } from "./combat/DamageNumbers";
 import { Effects } from "./combat/Effects";
 import { AshenTempestEffects } from "./combat/AshenTempestEffects";
 import { FrozenTideEffects } from "./combat/FrozenTideEffects";
+import { HitSparks } from "./combat/HitSparks";
+import { SlashEffects } from "./combat/SlashEffects";
+import { SmokeEffects } from "./combat/SmokeEffects";
 import { WarmEffects } from "./combat/WarmEffects";
+import { VFX_TEXTURES } from "./combat/vfxTextures";
 import { Ground } from "./world/Ground";
+import { GroundOcclusion } from "./world/GroundOcclusion";
+import { ArenaMist } from "./world/ArenaMist";
+import { ArenaReflections } from "./world/ArenaReflections";
 import { Pools } from "./world/Pools";
 import { IceWalls } from "./combat/IceWalls";
 import { ArenaEnvironment, PostEffects } from "./world/Lighting";
-import { useQuality } from "./graphics";
+import { Sun } from "./world/Sun";
 import { Arena } from "./world/Arena";
 import { CliffTemple } from "./world/CliffTemple";
 import { EmberCaldera } from "./world/EmberCaldera";
@@ -50,6 +57,9 @@ function initialDpr(): number | [number, number] {
   return v > 0 ? Math.min(v, 3) : [1, 2];
 }
 
+/** How bright the picture is before the filmic curve, which holds the bright parts back and deepens the dark ones. */
+const EXPOSURE = 1.02;
+
 const ARENA_SCENES: Record<ArenaId, () => React.JSX.Element> = {
   ring: Arena,
   "frozen-lake": FrozenLake,
@@ -67,39 +77,27 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
   // Paused, the picture holds still ("demand" draws a frame only when something in it changes, as when the
   // window is resized). The physics must stop with it: it asks for another frame as long as anyone is awake.
   const paused = isPaused(match);
-  const quality = useQuality();
   const versus = match.screen === "versus";
   return (
     <Canvas
-      id="game-canvas" shadows={quality === "high" ? "soft" : true} dpr={dpr} frameloop={paused ? "demand" : "always"} camera={{ fov: 60, near: 0.1, far: 600 }}
+      id="game-canvas" shadows="percentage" dpr={dpr} frameloop={paused ? "demand" : "always"} camera={{ fov: 60, near: 0.1, far: 600 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
-      // (a touch under 1: the bounced light and the bloom add brightness of their own)
-      onCreated={({ gl }) => { gl.toneMappingExposure = 0.9; }}
+      onCreated={({ gl }) => { gl.toneMappingExposure = EXPOSURE; }}
     >
       <color attach="background" args={[def.sky]} />
       <fog attach="fog" args={[def.fog[0], def.fog[1], def.fog[2]]} />
       {/* the bounced light of the sky and ground does most of the fill now; the ambient only lifts the shadows */}
       <ambientLight intensity={def.ambient * 0.45} />
       <ArenaEnvironment def={def} />
-      <directionalLight
-        position={[...def.sun.position]}
-        color={def.sun.color}
-        intensity={def.sun.intensity}
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-30}
-        shadow-camera-right={30}
-        shadow-camera-top={30}
-        shadow-camera-bottom={-30}
-        shadow-camera-far={120}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.02}
-      />
+      <Sun sun={def.sun} />
       <Physics gravity={[0, GRAVITY, 0]} paused={paused}>
         <Ground visible={def.id === "ring"} />
-        <Pools sources={def.water} />
+        <ArenaReflections key={def.id}>
+          <Pools sources={def.water} />
+          <GroundOcclusion><Scene /></GroundOcclusion>
+        </ArenaReflections>
+        <ArenaMist def={def} />
         <IceWalls />
-        <Scene />
         {match.fighterIds.map((id) => (
           <FighterRig
             key={id}
@@ -134,8 +132,11 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
       </Physics>
       <WarmEffects>
         <Effects />
-        <FrozenTideEffects terrace={def.terrace} />
+        <FrozenTideEffects terrace={def.terrace} waveMask={VFX_TEXTURES.tideWave} frostMask={VFX_TEXTURES.tideFrost} />
         <AshenTempestEffects terrace={def.terrace} />
+        <SlashEffects />
+        <SmokeEffects sun={def.sun} />
+        <HitSparks />
       </WarmEffects>
       <DamageNumbers />
       {process.env.NODE_ENV !== "production" && <JabContactViz />}

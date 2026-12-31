@@ -111,7 +111,11 @@ export function firstFrameHipsY(loaded: THREE.Group): number {
   return track ? track.values[1] : 0;
 }
 
-/** Which knockout a fighter plays (one or the other, so they vary), how fast, and when it hits the floor (ms). */
-export function knockoutClip(downAt: number): { name: "koBack" | "koDying"; speed: number; floorMs: number } {
-  return Math.floor(downAt) % 2 === 0 ? { name: "koBack", speed: 1, floorMs: 950 } : { name: "koDying", speed: 1.8, floorMs: 1250 };
+/**
+ * Which knockout a fighter plays (one or the other, so they vary), how fast, from
+ * where in its clip (s: already thrown back by the blow, past its slow start),
+ * and when it hits the floor (ms).
+ */
+export function knockoutClip(downAt: number): { name: "koBack" | "koDying"; speed: number; from: number; floorMs: number } {
+  return Math.floor(downAt) % 2 === 0 ? { name: "koBack", speed: 1, from: 0.3, floorMs: 650 } : { name: "koDying", speed: 1.8, from: 0.3, floorMs: 1085 };
 }

@@ -20,17 +20,18 @@ import { input } from "../input/input";
 import { playerBody } from "../player/playerBody";
 import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from "../fighters/fighter";
 import { playerState } from "../player/playerState";
-import { GUARD, SPECIAL_HOLD, combat, gainSpecial, receiveHit, startParry } from "./combatState";
+import { GUARD, SPECIAL_HOLD, combat, gainSpecial, moveElapsed, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
 import { burning, burningFx, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
 import type { Geyser } from "./effectsState";
-import { borrowLook, dragonWeave, restoreLook, spawnTechnique, techniques, TENTACLES, TENTACLE_LASH_MS, tentaclePoint, whipAngle, whipExtent, whipPoint } from "./effectsState";
-import type { Technique } from "./effectsState";
+import { borrowLook, dragonWeave, lookElement, restoreLook, spawnTechnique, techniques, TENTACLES, TENTACLE_LASH_MS, tentaclePoint, whipAngle, whipExtent, whipPoint } from "./effectsState";
+import type { ProjectileFx, Technique } from "./effectsState";
+import { SLASH, squareUp } from "./slash";
 /** The wave she rides (her Tidal Wave) rolls slower and longer, so there is time to fight from it. */
 const RIDE_TRAVEL_MS = 2400;
 const RIDE_SPEED = 6;
 import type { IceWall } from "./effectsState";
-import { airLook, boostFx, burst, releaseForm, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, tempestFx, tideFx, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
+import { airLook, boostFx, burst, throwChips, dust, earthLook, gustFx, spawnShockwave, spawnTornado, tornadoes, TORNADO_MS, TORNADO_RADIUS, TORNADO_SPEED, explosionFx, spawnStone, STONE_RISE_MS, groundBlast, pillarFx, projectiles, pushRibbon, shatter, spawnFlame, spawnIceShell, spawnIceTile, spawnProjectile, spawnSpark, spawnSplash, spawnVortex, spawnWave, spawnWaterRing, tempestFx, tideFx, vortex, VORTEX_MS, VORTEX_RADIUS, RING_MS, RING_SHOT_MS, waterLook, waterRing, waveDistance, waves, WAVE_FALL_MS, WAVE_RISE_MS } from "./effectsState";
 import { meleeUsesLimbContact, resolveMeleeContactMode } from "./meleeContactMode";
 import { limbSampleIsFresh, readLimbPose, resolveMeleeContact } from "./meleeLimbContact";
 import { WORLD_QUERY } from "../physicsGroups";
@@ -78,9 +79,7 @@ const MIN_AIM_DISTANCE = 3; // closer than this and the aim ray hit something be
 
 const _origin = new THREE.Vector3();
 const _dir = new THREE.Vector3();
-const _side2 = new THREE.Vector3();
 const _evadeDir = new THREE.Vector3();
-const UP = new THREE.Vector3(0, 1, 0);
 
 /** Moves whose effect is a technique of its own, not a blow from the hand (see techFx). */
 const TECH_FX: ReadonlySet<string> = new Set(["lightning", "whip", "tentacles", "lava", "sphere", "icespikes"]);
@@ -154,6 +153,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     combat.actionId = a.id;
     combat.actionSeq++;
     combat.actionStartedAt = now;
+    combat.hitstopUntil = Math.min(combat.hitstopUntil, now); // (at once, also out of the pause of a blow just landed)
     combat.actionExtraMs = 0;
     combat.chargeMs = 0;
     s.fired = false;
@@ -232,14 +232,14 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     _pos.set(p.x, p.y, p.z);
     const dir = { x: combat.aimDirX, y: 0, z: combat.aimDirZ };
 
-    // The element leaves the limb toward what is being struck, or else the same point a shot would fly to.
-    // (a move with its own effect, a tornado or a wave, draws that instead)
-    if (a.limb && a.kind !== "dash" && !a.fx && !(a.kind === "melee" && (a.channel || a.launch))) {
+    // Stone leaves the limb toward what is being struck, or else the same point a shot would fly to.
+    // (a move with its own effect, a quake or a wall, draws that instead)
+    if (earthLook && a.limb && a.kind !== "dash" && !a.fx && !(a.kind === "melee" && (a.channel || a.launch))) {
       if (a.kind === "melee" && s.assist?.isAlive()) {
         const c = s.assist.center();
         _aim.set(c.x, c.y, c.z);
       } else aimPoint(_aim, _pos);
-      releaseForm(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, _aim.x - combat.muzzleX, _aim.y - combat.muzzleY, _aim.z - combat.muzzleZ);
+      throwChips(now, combat.muzzleX, combat.muzzleY, combat.muzzleZ, _aim.x - combat.muzzleX, _aim.y - combat.muzzleY, _aim.z - combat.muzzleZ);
     }
 
     if (a.kind === "melee" && a.channel) {
@@ -635,7 +635,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const dmg = Math.round(damage * (1 - 0.35 * Math.min(1, d / radius)));
       if (t.onHit(dmg, c, { x: c.x - x, y: 0.6, z: c.z - z }, { heavy: true, freezeMs: waterLook ? 900 : 0, push: airLook ? 13 : 0 }) === false) continue;
       gainSpecial(dmg);
-      emitHit({ point: c, damage: dmg, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+      emitHit({ point: c, damage: dmg, element: lookElement(), heavy: true });
       burst(now, c.x, c.y, c.z, true);
     }
     if (earthLook) {
@@ -695,7 +695,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const dmg = Math.round(baseDamage * falloff);
       const from = { x: c.x - x, y: 0, z: c.z - z };
       if (t.onHit(dmg, c, from, { heavy: true, freezeMs: waterLook ? 2200 : 0 }) === false) continue;
-      emitHit({ point: c, damage: dmg, element: waterLook ? "water" : "fire", heavy: true });
+      emitHit({ point: c, damage: dmg, element: lookElement(), heavy: true });
       burst(now, c.x, c.y, c.z, true);
       if (waterLook) spawnIceShell(now, c.x, c.y, c.z, t.radius, 2200); // the tide freezes everything it reaches
     }
@@ -1560,7 +1560,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       const dir = { x: combat.dashDirX, y: 0, z: combat.dashDirZ };
       if (t.onHit(combat.dashDamage, point, dir, { heavy: true, melee: true }) === false) continue;
       gainSpecial(combat.dashDamage);
-      emitHit({ point, damage: combat.dashDamage, element: "fire", heavy: true });
+      emitHit({ point, damage: combat.dashDamage, element: lookElement(), heavy: true });
       burst(now, point.x, point.y, point.z, true);
       addShake(0.5);
     }
@@ -1624,7 +1624,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         }
         if (pr.blade) spawnShockwave(now, point.x, point.y - 0.6, point.z, 2.2, 320);
         gainSpecial(pr.damage);
-        emitHit({ point, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+        emitHit({ point, damage: pr.damage, element: lookElement(), heavy: true });
         burst(now, point.x, point.y, point.z, true);
         if (pr.freezeMs) {
           const tc = bestTarget.center();
@@ -1660,7 +1660,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
             if (t && t.isAlive() && t.onHit(pr.damage, { x: hx, y: hy, z: hz }, { x: pr.vx, y: pr.vy, z: pr.vz }, { heavy: true, freezeMs: pr.freezeMs, shot: pr, push: pr.push || undefined, lift: pr.lift || undefined, floors: pr.floors }) !== false) {
               if (pr.dragon) emitHit({ point: { x: hx, y: hy, z: hz }, damage: 0, element: "fire", heavy: true, label: "Fire Dragon!" });
               gainSpecial(pr.damage);
-              emitHit({ point: { x: hx, y: hy, z: hz }, damage: pr.damage, element: waterLook ? "water" : earthLook ? "earth" : "fire", heavy: true });
+              emitHit({ point: { x: hx, y: hy, z: hz }, damage: pr.damage, element: lookElement(), heavy: true });
               if (pr.freezeMs) { const tc = t.center(); spawnIceShell(now, tc.x, tc.y, tc.z, t.radius, pr.freezeMs); }
               addShake(0.3);
             } else if (t && t.isAlive()) {
@@ -1674,104 +1674,66 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         }
       }
       pr.x = b.x; pr.y = b.y; pr.z = b.z;
-      // The fireball: a white-hot core and a tail of flames licking up behind it.
-      // Everything scales with its size, so the great flame is a real blaze.
-      const k = pr.radius / 0.35;
-      const j = 0.12 * k;
-      if (airLook && pr.blade) {
-        // A blade of wind: a thin hiss of air off its two horns (the crescent is drawn by TechniqueEffects).
-        const sp = Math.hypot(pr.vx, pr.vz) || 1;
-        const sx = -pr.vz / sp, sz = pr.vx / sp;
-        for (const side of [-1, 1]) {
-          spawnFlame(now, pr.x + sx * side * pr.radius * 1.6, pr.y, pr.z + sz * side * pr.radius * 1.6, -pr.vx * 0.1, 0, -pr.vz * 0.1, 0.3, 200, 0);
-        }
-        continue;
+      shedOffShot(pr, now);
+    }
+  }
+
+  /**
+   * What a shot sheds as it flies. Its body is drawn elsewhere: a crescent of fire, water or wind
+   * (SlashEffects), a boulder (EarthEffects), a dragon or a serpent (TechniqueEffects, WaterEffects).
+   */
+  function shedOffShot(pr: ProjectileFx, now: number) {
+    const k = pr.radius / 0.35; // (everything scales with its size, so the great flame is a real blaze)
+    const flat = Math.hypot(pr.vx, pr.vz) || 1;
+    if (pr.dragon && !waterLook && !earthLook && !airLook) {
+      // A dragon of fire: flame shed off its weaving body, a white-hot maw, horns of fire.
+      const sx = -pr.vz / flat, sz = pr.vx / flat;
+      const w = dragonWeave(now - pr.bornAt);
+      const hx = pr.x + sx * w.side, hy = pr.y + w.up, hz = pr.z + sz * w.side;
+      for (let n = 0; n < 2; n++) {
+        const back = Math.random() * 0.25;
+        spawnFlame(now, hx - pr.vx * back, hy - pr.vy * back + (Math.random() - 0.5) * 0.3, hz - pr.vz * back, (Math.random() - 0.5), 0.8, (Math.random() - 0.5), 0.55, 420, 1.4);
       }
-      if (pr.dragon && !waterLook && !earthLook && !airLook) {
-        // A dragon of fire (its body is drawn by TechniqueEffects): flame shed off its weaving body, a white-hot maw, horns of fire.
-        const sp = Math.hypot(pr.vx, pr.vz) || 1;
-        const sx = -pr.vz / sp, sz = pr.vx / sp;
-        const w = dragonWeave(now - pr.bornAt);
-        const hx = pr.x + sx * w.side, hy = pr.y + w.up, hz = pr.z + sz * w.side;
-        for (let n = 0; n < 2; n++) {
-          const back = Math.random() * 0.25;
-          spawnFlame(now, hx - pr.vx * back, hy - pr.vy * back + (Math.random() - 0.5) * 0.3, hz - pr.vz * back, (Math.random() - 0.5), 0.8, (Math.random() - 0.5), 0.55, 420, 1.4);
-        }
-        spawnFlame(now, hx, hy, hz, pr.vx * 0.15, 0, pr.vz * 0.15, 0.85, 110, 0);
-        for (const side of [-1, 1]) spawnFlame(now, hx + sx * side * 0.28, hy + 0.3, hz + sz * side * 0.28, -pr.vx * 0.08, 1.6, -pr.vz * 0.08, 0.32, 200, 1);
-        if (Math.random() < 0.6) spawnSpark(now, hx, hy, hz, (Math.random() - 0.5) * 4, Math.random() * 3, (Math.random() - 0.5) * 4, 0.08, 500);
-        continue;
-      }
-      if (airLook) {
-        // A ball of air: wisps spiralling round it and streaming off behind (the ball is drawn by AirEffects).
-        const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
-        _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
-        _origin.crossVectors(_dir, UP).normalize();
-        _side2.crossVectors(_origin, _dir);
-        const ang = (now - pr.bornAt) * 0.03;
-        for (const ph of [0, Math.PI]) {
-          const cx = Math.cos(ang + ph) * pr.radius * 1.3, cy = Math.sin(ang + ph) * pr.radius * 1.3;
-          spawnFlame(now, pr.x + _origin.x * cx + _side2.x * cy, pr.y + _origin.y * cx + _side2.y * cy, pr.z + _origin.z * cx + _side2.z * cy,
-            -pr.vx * 0.15, -pr.vy * 0.15, -pr.vz * 0.15, 0.35 + pr.radius * 0.6, 260, 0);
-        }
-        continue;
-      }
-      if (earthLook) {
-        // A boulder: a trail of dust behind it (the rock itself is drawn by EarthEffects).
-        if (Math.random() < 0.5) spawnFlame(now, pr.x, pr.y, pr.z, -pr.vx * 0.05, 0.3, -pr.vz * 0.05, 0.45 * k, 420, 0.3);
-        continue;
-      }
+      spawnFlame(now, hx, hy, hz, pr.vx * 0.15, 0, pr.vz * 0.15, 0.85, 110, 0);
+      for (const side of [-1, 1]) spawnFlame(now, hx + sx * side * 0.28, hy + 0.3, hz + sz * side * 0.28, -pr.vx * 0.08, 1.6, -pr.vz * 0.08, 0.32, 200, 1);
+      if (Math.random() < 0.6) spawnSpark(now, hx, hy, hz, (Math.random() - 0.5) * 4, Math.random() * 3, (Math.random() - 0.5) * 4, 0.08, 500);
+      return;
+    }
+    if (earthLook) {
+      // A boulder: a trail of dust behind it.
+      if (Math.random() < 0.5) spawnFlame(now, pr.x, pr.y, pr.z, -pr.vx * 0.05, 0.3, -pr.vz * 0.05, 0.45 * k, 420, 0.3);
+      return;
+    }
+    const id = projectiles.indexOf(pr);
+    if (pr.snake) {
+      // A serpent of water: the body weaves side to side and up and down behind its head.
+      const tt = (now - pr.bornAt) / 1000;
+      const sx = Math.sin(tt * 7) * 0.9, sy = Math.sin(tt * 5 + 1) * 0.4;
+      pushRibbon("proj:" + id, now, pr.x, pr.y, pr.z, 0.12 + 0.26 * k);
+      pushRibbon("snake:" + id, now, pr.x + (-pr.vz / flat) * sx, pr.y + sy, pr.z + (pr.vx / flat) * sx, 0.32 * Math.max(1, k));
+      if (Math.random() < 0.6) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 2, -0.5 - Math.random(), (Math.random() - 0.5) * 2, 0.07, 450);
+      return;
+    }
+    if (pr.ice) {
+      if (Math.random() < 0.5) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 2, Math.random(), (Math.random() - 0.5) * 2, 0.06, 380);
+      return;
+    }
+    // A crescent: the element streams off its two horns.
+    _dir.set(pr.vx, pr.vy, pr.vz).normalize();
+    _origin.crossVectors(squareUp(pr.plane, _dir), _dir);
+    const span = pr.radius * SLASH.shotScale * 0.85, back = span * 0.55;
+    for (const side of [-1, 1]) {
+      const x = pr.x + _origin.x * span * side - _dir.x * back, y = pr.y + _origin.y * span * side - _dir.y * back, z = pr.z + _origin.z * span * side - _dir.z * back;
       if (waterLook) {
-        // A stream of water: a flowing ribbon behind a rippling head, with spray off its edges.
-        const id = projectiles.indexOf(pr);
-        pushRibbon("proj:" + id, now, pr.x, pr.y, pr.z, 0.12 + 0.26 * k);
-        if (pr.snake) {
-          // A serpent: the body weaves side to side and up and down behind its head.
-          const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
-          _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
-          _origin.crossVectors(_dir, UP).normalize();
-          const tt = (now - pr.bornAt) / 1000;
-          const sx = Math.sin(tt * 7) * 0.9, sy = Math.sin(tt * 5 + 1) * 0.4;
-          pushRibbon("snake:" + id, now, pr.x + _origin.x * sx, pr.y + sy, pr.z + _origin.z * sx, 0.32 * Math.max(1, k));
-          if (Math.random() < 0.6) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 2, -0.5 - Math.random(), (Math.random() - 0.5) * 2, 0.07, 450);
-          continue;
-        }
-        // Two tendrils spiral around the stream, so it reads from behind as well as from the side.
-        const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1;
-        _dir.set(pr.vx / sp, pr.vy / sp, pr.vz / sp);
-        _origin.crossVectors(_dir, UP).normalize();
-        _side2.crossVectors(_origin, _dir);
-        const ang = (now - pr.bornAt) * 0.016;
-        const r = Math.min(1, (now - pr.bornAt) / 120) * 0.3 * Math.max(0.8, k);
-        for (const ph of [0, Math.PI]) {
-          const cx = Math.cos(ang + ph) * r, cy = Math.sin(ang + ph) * r;
-          pushRibbon(
-            "proj:" + id + ":" + ph, now,
-            pr.x + _origin.x * cx + _side2.x * cy, pr.y + _origin.y * cx + _side2.y * cy, pr.z + _origin.z * cx + _side2.z * cy,
-            0.07 + 0.12 * k,
-          );
-        }
-        spawnFlame(now, pr.x, pr.y, pr.z, pr.vx * 0.7, pr.vy * 0.7, pr.vz * 0.7, 0.7 * k, 170, 0);
-        for (let n = 0; n < (k > 1.6 ? 3 : 2); n++) {
-          spawnFlame(
-            now, pr.x + (Math.random() - 0.5) * j, pr.y + (Math.random() - 0.5) * j, pr.z + (Math.random() - 0.5) * j,
-            pr.vx * 0.3 + (Math.random() - 0.5) * 1.2, pr.vy * 0.3 + (Math.random() - 0.5) * 1.2, pr.vz * 0.3 + (Math.random() - 0.5) * 1.2,
-            0.8 * k, 300 + Math.random() * 160, 0,
-          );
-        }
-        if (Math.random() < 0.7) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 4 - pr.vx * 0.05, Math.random() * 1.5, (Math.random() - 0.5) * 4 - pr.vz * 0.05, 0.06, 420);
-        continue;
+        pushRibbon(`proj:${id}:${side}`, now, x, y, z, 0.05 + 0.07 * k);
+        if (Math.random() < 0.35) spawnSpark(now, x, y, z, (Math.random() - 0.5) * 3, Math.random() * 1.5, (Math.random() - 0.5) * 3, 0.06, 420);
+      } else if (airLook) {
+        if (Math.random() < 0.6) spawnFlame(now, x, y, z, -pr.vx * 0.1, 0, -pr.vz * 0.1, 0.22 + 0.08 * k, 200, 0);
+      } else {
+        // (carried along with it, and soon gone: tongues left standing in its wake look like a row of candles)
+        spawnFlame(now, x, y, z, pr.vx * 0.35 + (Math.random() - 0.5), 0.2, pr.vz * 0.35 + (Math.random() - 0.5), 0.34 + 0.16 * k, 120 + Math.random() * 90, 0.4);
+        if (Math.random() < 0.3) spawnSpark(now, x, y, z, (Math.random() - 0.5) * 3 - pr.vx * 0.04, Math.random() * 2, (Math.random() - 0.5) * 3 - pr.vz * 0.04, 0.08, 450);
       }
-      spawnFlame(now, pr.x, pr.y, pr.z, 0, 0, 0, 0.62 * k, 120, 0);
-      const tail = k > 1.6 ? 4 : 2;
-      for (let n = 0; n < tail; n++) {
-        spawnFlame(
-          now, pr.x + (Math.random() - 0.5) * j, pr.y + (Math.random() - 0.5) * j, pr.z + (Math.random() - 0.5) * j,
-          -pr.vx * 0.05 + (Math.random() - 0.5) * 0.6 * k, 0.4 + Math.random() * 0.8, -pr.vz * 0.05 + (Math.random() - 0.5) * 0.6 * k,
-          0.85 * k, 320 + Math.random() * 160, 1.8,
-        );
-      }
-      if (Math.random() < 0.5) spawnSpark(now, pr.x, pr.y, pr.z, (Math.random() - 0.5) * 3 - pr.vx * 0.04, Math.random() * 2, (Math.random() - 0.5) * 3 - pr.vz * 0.04, 0.08, 450);
     }
   }
 
@@ -1891,7 +1853,6 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         combat.dashSpeed = evade.distance / (evade.activeMs / 1000);
         combat.dashDamage = evade.damage;
         startAction(evade, now);
-        combat.hitstopUntil = Math.min(combat.hitstopUntil, now); // (at once, also out of the pause of a blow just landed)
         combat.dashUntil = now + evade.activeMs;
         combat.invulnerableUntil = now + evade.activeMs * evade.invulnerableShare;
         combat.jetStrikeUntil = followup && evade.followupWindowMs ? now + evade.followupWindowMs : 0;
@@ -1975,7 +1936,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
       s.heavyPressedAt = -1e9;
     }
     if (current) {
-      const e = now - combat.actionStartedAt;
+      const e = moveElapsed(combat, now);
       // (a dive is not over until it reaches the ground, however high it started)
       if (e >= totalMs(current) + combat.actionExtraMs && !combat.slamming) {
         // A move that ends before it struck (frames far apart, or a very quick move) strikes now:
@@ -2083,7 +2044,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     {
       const cur = combat.actionId ? kit.abilities.get(combat.actionId) : undefined;
       if (cur && cur.kind === "melee" && combat.phase === "recovery" && !combat.specialActive && !combat.slamming) {
-        const into = now - combat.actionStartedAt - cur.windupMs - cur.activeMs;
+        const into = moveElapsed(combat, now) - cur.windupMs - cur.activeMs;
         const press = waiting(now);
         const pressedAt = press === "heavy" ? s.heavyPressedAt : s.attackPressedAt;
         const timed = pressedAt >= combat.actionStartedAt + (cur.windupMs + cur.activeMs) / 2;

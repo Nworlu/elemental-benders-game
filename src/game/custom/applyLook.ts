@@ -10,6 +10,7 @@
 // colour at the brightness the texture had there, so folds and shading stay.
 
 import * as THREE from "three";
+import { patchShader, toonBands } from "../animation/materials";
 import type { BodyDef } from "./bodies";
 import type { Finish, Look } from "./customCharacter";
 
@@ -29,10 +30,13 @@ const FINISH_VEC: Record<Finish, [number, number, number]> = { matte: [0, 0, 0],
 
 const PATCHED = "__lookUniforms";
 
+/** A drawn highlight, hard edged, up on the shoulder of whatever is polished: silk, metal. */
+const SHINE = /* glsl */ `float shine = smoothstep(0.90, 0.92, dot(normal, normalize(normalize(vViewPosition) + vec3(0.25, 0.55, 0.0))));`;
+
 function patchMaterial(mat: THREE.Material, u: LookUniforms): void {
   const m = mat as THREE.Material & { [PATCHED]?: LookUniforms };
   m[PATCHED] = u;
-  m.onBeforeCompile = (shader) => {
+  patchShader(m, "look", (shader) => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nuniform vec3 uUp;\nuniform vec2 uSpan;\nvarying float vLookH;")
@@ -89,11 +93,13 @@ function patchMaterial(mat: THREE.Material, u: LookUniforms): void {
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += lookTrimColour * lookTrim * uFinish.z * 1.6;`,
+        totalEmissiveRadiance += lookTrimColour * lookTrim * uFinish.z * 1.6;
+        #ifdef TOON
+          ${SHINE}
+          totalEmissiveRadiance += diffuseColor.rgb * (lookCloth * uFinish.x * 0.30 + lookTrim * uFinish.y * 1.1) * shine;
+        #endif`,
       );
-  };
-  m.customProgramCacheKey = () => "look-v3";
-  m.needsUpdate = true;
+  });
 }
 
 /** The body's up axis (the taller of Y and Z in its rest shape) and its height range along it. */
@@ -125,6 +131,7 @@ export function recolourBody(object: THREE.Object3D, body: BodyDef, look: Look):
   object.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (mats[0] instanceof THREE.ShaderMaterial) return; // (the ink line round it)
     const existing = (mats[0] as THREE.Material & { [PATCHED]?: LookUniforms })[PATCHED];
     if (existing) {
       setColours(existing, look);
@@ -212,17 +219,24 @@ function band(fit: Fit, height: number, pad: number, mat: THREE.Material): THREE
 }
 
 /** Gear in a colour, in the look's finish (metallic polishes it, glow lights it; silk is for cloth, so gear stays as made). */
-function gearMaterial(colour: string, finish: Finish = "matte"): THREE.MeshStandardMaterial {
-  if (finish === "metallic") return new THREE.MeshStandardMaterial({ color: colour, roughness: 0.28, metalness: 0.95 });
-  if (finish === "glow") return new THREE.MeshStandardMaterial({ color: colour, roughness: 0.6, emissive: colour, emissiveIntensity: 1.4 });
-  return new THREE.MeshStandardMaterial({ color: colour, roughness: 0.85 });
+function gearMaterial(colour: string, finish: Finish = "matte"): THREE.MeshToonMaterial {
+  const m = new THREE.MeshToonMaterial({ color: colour, gradientMap: toonBands() });
+  if (finish === "glow") { m.emissive.set(colour); m.emissiveIntensity = 1.4; }
+  if (finish === "metallic") {
+    patchShader(m, "metal", (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        ${SHINE}
+        totalEmissiveRadiance += diffuseColor.rgb * shine * 1.1;`);
+    });
+  }
+  return m;
 }
 
 function attach(bone: THREE.Object3D | undefined, mesh: THREE.Object3D): void {
   if (!bone) return;
   mesh.userData[GEAR_TAG] = true;
   mesh.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.castShadow = true;
+    if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
   });
   bone.add(mesh);
 }
@@ -264,7 +278,7 @@ export function dressGear(object: THREE.Object3D, look: Look): void {
     if (fit && head) {
       const g = new THREE.Group();
       g.add(band(fit, fit.span * 0.035, 1.04, gearMaterial(trim, finish === "matte" ? "metallic" : finish)));
-      const stone = new THREE.Mesh(new THREE.OctahedronGeometry(fit.rx * 0.13), new THREE.MeshStandardMaterial({ color: look.outfit, roughness: 0.2, metalness: 0.1, emissive: look.outfit, emissiveIntensity: 0.25 }));
+      const stone = new THREE.Mesh(new THREE.OctahedronGeometry(fit.rx * 0.13), new THREE.MeshToonMaterial({ color: look.outfit, gradientMap: toonBands(), emissive: look.outfit, emissiveIntensity: 0.25 }));
       stone.scale.set(1, 1.3, 0.6);
       stone.position.set(fit.cx, fit.cy, fit.cz + fit.rz * 1.06);
       g.add(stone);

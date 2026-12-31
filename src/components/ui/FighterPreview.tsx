@@ -10,7 +10,11 @@ import { useFbx, useFbxs } from "@/game/animation/assets";
 import { createWindowRetargeter, skeletonHeight } from "@/game/animation/retarget";
 import type { Ability } from "@/game/core/abilities";
 import { applyHands, clipMovesFingers, createHands, resetHands } from "@/game/animation/hands";
+import { toToonMaterials } from "@/game/animation/materials";
 import { dressGear, recolourBody } from "@/game/custom/applyLook";
+import { FighterOutlines } from "@/game/player/FighterOutlines";
+import { showBodiesAt } from "@/game/player/fineMesh";
+import { useQuality } from "@/game/graphics";
 import { BODIES, bodyModel, bodyRecolours } from "@/game/custom/bodies";
 import type { Look } from "@/game/custom/customCharacter";
 
@@ -60,6 +64,7 @@ function PreviewModel({ look, stance, fist, demo, onStep }: {
         o.frustumCulled = false;
       }
     });
+    toToonMaterials(object); // (as in the fight)
     // Clip hip heights converted to this body's skeleton, as in the fight (PlayerModel).
     const charHeight = skeletonHeight(clone(model));
     const scaleOf = (g: THREE.Group) => {
@@ -80,6 +85,9 @@ function PreviewModel({ look, stance, fist, demo, onStep }: {
     const scale = h > 0 ? HEIGHT / h : 1;
     return { object, scale, offsetY: -box.min.y * scale, clip, hands, standingHipsY };
   }, [model, idle, pose]);
+
+  const quality = useQuality();
+  useMemo(() => showBodiesAt(object, quality), [object, quality]); // (as in the fight)
 
   // The look changes without rebuilding the model.
   useEffect(() => {
@@ -113,6 +121,7 @@ function PreviewModel({ look, stance, fist, demo, onStep }: {
   return (
     <group position={[0, offsetY, 0]} scale={scale}>
       <primitive object={object} />
+      <FighterOutlines key={quality} model={object} scale={scale} quality={quality} />
       {demo && demo.moves.length > 0 && (
         <Suspense fallback={null}>
           <ComboPlayer key={demo.seq} model={model} mixer={mixer} stance={stanceAction} demo={demo} standingHipsY={standingHipsY} current={demoMove} onStep={onStep} />

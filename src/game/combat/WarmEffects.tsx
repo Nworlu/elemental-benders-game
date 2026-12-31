@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
 /** Far below everything: drawn, but nothing of it can be seen. */
@@ -45,9 +45,11 @@ export function WarmEffects({ children }: { children: ReactNode }) {
 
 /**
  * A speck, hidden like the effects and drawn after all of them: it notes that the picture has
- * really been drawn. (The first frames of an arena draw nothing, while the glow is being set up.)
+ * really been drawn. (The first frames of an arena draw nothing, while the glow is being set up;
+ * and the picture in the floor, drawn before it from another camera, does not count.)
  */
 function DrawnLast({ drawnRef }: { drawnRef: RefObject<boolean> }) {
+  const view = useThree((s) => s.camera);
   const speck = useMemo(() => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshBasicMaterial({ transparent: true }));
     m.visible = false;
@@ -55,13 +57,19 @@ function DrawnLast({ drawnRef }: { drawnRef: RefObject<boolean> }) {
     m.renderOrder = 1e6;
     return m;
   }, []);
-  return <primitive object={speck} onAfterRender={() => { drawnRef.current = true; }} />;
+  return <primitive object={speck} onAfterRender={(_gl: unknown, _scene: unknown, camera: THREE.Camera) => { if (camera === view) drawnRef.current = true; }} />;
 }
 
 /** (After the effects themselves, so it has the last word on what each frame shows.) */
 function WarmOnce({ group, drawnRef }: { group: RefObject<THREE.Group | null>; drawnRef: RefObject<boolean> }) {
   const hidden = useRef<Set<THREE.Object3D>>(new Set());
   const done = useRef(false);
+  // Once each time the arena is mounted: React's development mode mounts it twice, and what was
+  // made ready for the first is thrown away with it.
+  useEffect(() => {
+    done.current = false;
+    drawnRef.current = false;
+  }, [drawnRef]);
   useFrame(() => {
     if (done.current || !group.current) return;
     if (drawnRef.current) {

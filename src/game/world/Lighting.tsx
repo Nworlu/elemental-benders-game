@@ -1,10 +1,14 @@
 "use client";
 
 import { Environment, Lightformer } from "@react-three/drei";
-import { Bloom, EffectComposer, HueSaturation, N8AO, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { useThree } from "@react-three/fiber";
+import { Bloom, EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
+import { useEffect, useMemo } from "react";
 import type { ArenaDef } from "./arenas";
-import { useQuality } from "../graphics";
+import { shake } from "../combat/events";
+import { useMotionBlur, useQuality } from "../graphics";
+import { MotionBlurPass } from "./motionBlur";
 
 /**
  * Light that bounces around the arena (image-based lighting), made in the scene
@@ -31,22 +35,32 @@ export function ArenaEnvironment({ def }: { def: ArenaDef }) {
 
 /**
  * The finishing pass on high quality: ambient occlusion (shade where things
- * meet), bloom (fire, ice and lightning glow), a filmic tone curve, smooth
- * edges and a light vignette.
+ * meet), motion blur (streaks on what moves fast), bloom (fire, ice and lightning glow), a light vignette, a filmic tone
+ * curve (deep darks and strong colour, as in animation) and smooth edges, which
+ * the ink lines round the fighters need.
  */
 export function PostEffects() {
   const quality = useQuality();
+  const blur = useMotionBlur();
   if (quality === "low") return null;
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>
       {/* Full resolution. Half resolution upsamples a second copy of the frame, and on a jump or a sprint that copy separates from the real one. */}
-      <N8AO halfRes={false} aoRadius={1.4} intensity={2.2} distanceFalloff={1.2} />
+      <N8AO halfRes={false} aoRadius={1.4} intensity={1.5} distanceFalloff={1.2} />
+      {/* (before the glow, so that a streak of fire glows along its length) */}
+      {blur ? <MotionBlur /> : <></>}
       {/* (few levels: a glow close round the fire, not a pale veil over the whole picture) */}
-      <Bloom mipmapBlur levels={5} radius={0.7} luminanceThreshold={1.0} luminanceSmoothing={0.2} intensity={0.6} />
-      <ToneMapping mode={ToneMappingMode.AGX} />
-      {/* (AgX holds bright light gracefully but greys colour a little: give some back) */}
-      <HueSaturation saturation={0.16} />
+      <Bloom mipmapBlur levels={5} radius={0.7} luminanceThreshold={1.0} luminanceSmoothing={0.2} intensity={0.8} />
       <Vignette offset={0.32} darkness={0.42} />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+      <SMAA />
     </EffectComposer>
   );
+}
+
+function MotionBlur() {
+  const camera = useThree((s) => s.camera);
+  const pass = useMemo(() => new MotionBlurPass(camera, () => shake.trauma), [camera]);
+  useEffect(() => () => pass.dispose(), [pass]);
+  return <primitive object={pass} dispose={null} />;
 }

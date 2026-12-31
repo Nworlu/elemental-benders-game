@@ -7,6 +7,7 @@
 //
 // Whoever has asked their system for less motion gets none of it.
 
+import { lessMotion } from "../motion";
 import { useSyncExternalStore } from "react";
 import { playNow, setClockRate } from "../clock";
 import { allFighters } from "../fighters/fighter";
@@ -28,21 +29,27 @@ export type Shot = "caster" | "fall" | "winner";
 
 export const ULTIMATE = { ms: 820, rate: 0.07 };
 export const KO = {
+  /** The last blow freezes the whole fight this long, all but stopped, before the fall begins. */
+  freezeMs: 170,
+  freezeRate: 0.02,
+  /** Then slow motion: how fast it goes, */
   rate: 0.2,
-  /** Slow until then... */
+  /** slow until this long after the freeze... */
   slowMs: 750,
   /** ...and back to full speed by then. */
   fullMs: 1250,
   /** The cut to the winner, once the body is on the floor. */
-  winnerMs: 2400,
+  winnerMs: 2570,
 };
 
 /** How fast the fight goes, `t` ms into a moment. */
 export function rateIn(kind: Moment["kind"], t: number, fell = true): number {
   if (kind === "ultimate") return t < ULTIMATE.ms ? ULTIMATE.rate : 1;
-  if (!fell || t >= KO.fullMs) return 1;
-  if (t <= KO.slowMs) return KO.rate;
-  const k = (t - KO.slowMs) / (KO.fullMs - KO.slowMs);
+  const slow = t - KO.freezeMs; // (ms into the slow motion)
+  if (!fell || slow >= KO.fullMs) return 1;
+  if (slow < 0) return KO.freezeRate;
+  if (slow <= KO.slowMs) return KO.rate;
+  const k = (slow - KO.slowMs) / (KO.fullMs - KO.slowMs);
   return KO.rate + (1 - KO.rate) * k * k;
 }
 
@@ -70,8 +77,6 @@ export const getMoment = () => moment;
 export function useMoment(): Moment | null {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, getMoment, () => null);
 }
-
-const lessMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /** Every frame, before the camera: begin and end the moments, and set the pace of the fight. */
 export function tickMoment(): Moment | null {

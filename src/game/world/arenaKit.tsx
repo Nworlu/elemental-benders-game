@@ -10,6 +10,9 @@ import { CuboidCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { clearStone } from "../combat/nearFade";
 import { useGameFrame } from "../useGameFrame";
+import { OCCLUSION, OCCLUSION_GLSL, noOcclusion } from "./occlusionMap";
+import { MIRROR_GLSL, noMirror } from "./planarReflection";
+import type { Shine } from "./planarReflection";
 
 /** Noise and cell helpers for pattern functions. */
 export const GLSL_LIB = /* glsl */ `
@@ -30,6 +33,11 @@ export const GLSL_LIB = /* glsl */ `
     }
     edge = d2 - d1; id = aHash(best);
   }
+  /** How the slopes of rolling noise lean, for ripples: about 1 at the steepest. */
+  vec2 aSlope(vec2 p) {
+    float here = aNoise(p);
+    return vec2(aNoise(p + vec2(0.1, 0.0)) - here, aNoise(p + vec2(0.0, 0.1)) - here) * 7.0;
+  }
 `;
 
 type Uniforms = Record<string, { value: unknown }>;
@@ -37,10 +45,17 @@ type Uniforms = Record<string, { value: unknown }>;
 /**
  * A MeshStandardMaterial (so it is lit and takes shadows) whose colour comes
  * from GLSL: `pattern` must define `vec3 patternColor(vec2 p)` and may define
- * `vec3 patternGlow(vec2 p)` for light it gives off. `p` is the mesh's local
+ * `vec3 patternGlow(vec2 p)` for light it gives off, and
+ * `float patternRoughness(vec2 p)`, a roughness map drawn from noise like the
+ * rest (0 a mirror, 1 chalk) which takes the place of `roughness`, and
+ * `float patternOcclusion(vec2 p)`, how much of the light from all round
+ * reaches it (0 none, 1 all: less down in a joint). `ground` is for what the
+ * fight stands on: see GroundOcclusion. `mirror` is for a floor that reflects
+ * the arena where it is smooth enough: see ArenaReflections; it may define
+ * `vec2 patternTilt(vec2 p)`, how far ripples lean it. `p` is the mesh's local
  * x/y (a ground plane laid flat: metres across the floor). uTime is provided.
  */
-export function patternMaterial(pattern: string, opts: { uniforms?: Uniforms; roughness?: number; metalness?: number; glow?: boolean; transparent?: boolean; opacity?: number } = {}): THREE.MeshStandardMaterial {
+export function patternMaterial(pattern: string, opts: { uniforms?: Uniforms; roughness?: number; metalness?: number; glow?: boolean; ground?: boolean; mirror?: Shine; transparent?: boolean; opacity?: number } = {}): THREE.MeshStandardMaterial {
   const uniforms: Uniforms = { uTime: { value: 0 }, ...opts.uniforms };
   const m = new THREE.MeshStandardMaterial({
     roughness: opts.roughness ?? 0.9,
@@ -49,14 +64,52 @@ export function patternMaterial(pattern: string, opts: { uniforms?: Uniforms; ro
     opacity: opts.opacity ?? 1,
   });
   const decl = Object.keys(uniforms).map((k) => `uniform ${typeof uniforms[k].value === "number" ? "float" : "vec3"} ${k};`).join("\n");
+  const draws = (name: string) => new RegExp(`\\bfloat ${name}\\(`).test(pattern);
+  const occlusion = opts.ground ? noOcclusion() : null;
+  const mirror = opts.mirror ? noMirror(opts.mirror) : null;
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, occlusion, mirror);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vPatternPos;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPatternPos = position.xy;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\nvarying vec2 vPatternPos;\n${decl}\n${GLSL_LIB}\n${pattern}`)
       .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vec4( patternColor(vPatternPos), opacity );");
+    if (draws("patternRoughness")) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        "#include <roughnessmap_fragment>\nroughnessFactor = clamp(patternRoughness(vPatternPos), 0.0, 1.0);",
+      );
+    }
+    if (occlusion) {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vGroundAt;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGroundAt = (modelMatrix * vec4(position, 1.0)).xz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>\nvarying vec2 vGroundAt;\n${OCCLUSION_GLSL}`)
+        .replace("#include <aomap_fragment>", `
+          float open = groundOcclusion(vGroundAt);
+          reflectedLight.directDiffuse *= mix(1.0, open, ${OCCLUSION.onSun.toFixed(2)}); reflectedLight.directSpecular *= open;
+          ${draws("patternOcclusion") ? "open *= patternOcclusion(vPatternPos);" : ""}
+          reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open;`);
+    }
+    if (mirror) {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vMirrorAt;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvMirrorAt = (modelMatrix * vec4(position, 1.0)).xyz;");
+      // The reflection takes the place of the sky's colours in the surface; the sun's glint stays on top.
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>\nvarying vec3 vMirrorAt;\n${MIRROR_GLSL}`)
+        .replace("#include <opaque_fragment>", `
+          vec3 eye = normalize(cameraPosition - vMirrorAt);
+          float share = mirrorShare(eye, roughnessFactor);
+          if (share > 0.004) {
+            vec2 tilt = ${/\bvec2 patternTilt\(/.test(pattern) ? "patternTilt(vPatternPos) * vec2(1.0, -1.0)" : "vec2(0.0)"};
+            vec3 glint = reflectedLight.directSpecular;
+            outgoingLight = mix(outgoingLight - glint, mirrorSeen(vMirrorAt, eye, tilt, roughnessFactor), share) + glint;
+          }
+          #include <opaque_fragment>`);
+    }
     if (opts.glow) {
       shader.fragmentShader = shader.fragmentShader.replace(
         "vec3 totalEmissiveRadiance = emissive;",
@@ -65,8 +118,10 @@ export function patternMaterial(pattern: string, opts: { uniforms?: Uniforms; ro
     }
   };
   // Every pattern material compiles its own program.
-  m.customProgramCacheKey = () => pattern;
+  m.customProgramCacheKey = () => `${occlusion ? "ground|" : ""}${mirror ? "mirror|" : ""}${pattern}`;
   m.userData.uniforms = uniforms;
+  if (occlusion) m.userData.occlusion = occlusion;
+  if (mirror) m.userData.mirror = mirror;
   return m;
 }
 
@@ -105,6 +160,7 @@ export function SkyDome({ top, horizon, bottom, sun }: { top: string; horizon: s
         float d = 1.0 - dot(normalize(vDir), uSunDir);
         col += uSunColor * (smoothstep(uSunSize, uSunSize * 0.6, d) + 0.35 * exp(-d * 18.0)) * step(0.0001, uSunSize);
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   }), [top, horizon, bottom, sun]);
@@ -212,7 +268,8 @@ function tickDrift(m: THREE.ShaderMaterial, t: number) {
   m.uniforms.uTime.value = t;
 }
 
-export type Placement = { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; rx?: number; rz?: number };
+/** Where a copy goes. It is turned by `ry` and then tilted by `rx`/`rz`; with `tiltFirst`, tilted and then turned (leaves round a stem). */
+export type Placement = { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; rx?: number; rz?: number; tiltFirst?: boolean };
 
 /** One instanced mesh for many copies of a geometry. */
 export function instanced(geometry: THREE.BufferGeometry, material: THREE.Material, items: readonly Placement[], shadows = true): THREE.InstancedMesh {
@@ -222,13 +279,18 @@ export function instanced(geometry: THREE.BufferGeometry, material: THREE.Materi
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
   items.forEach((b, i) => {
-    q.setFromEuler(e.set(b.rx ?? 0, b.ry, b.rz ?? 0));
+    q.setFromEuler(e.set(b.rx ?? 0, b.ry, b.rz ?? 0, b.tiltFirst ? "YXZ" : "XYZ"));
     m.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(b.sx, b.sy, b.sz));
     mesh.setMatrixAt(i, m);
   });
   mesh.castShadow = shadows;
   mesh.receiveShadow = shadows;
   return mesh;
+}
+
+/** The same for things that come in several `shapes`, dealt out in turn, so that no two side by side are alike. */
+export function instancedMix(shapes: readonly THREE.BufferGeometry[], material: THREE.Material, items: readonly Placement[], shadows = true): THREE.InstancedMesh[] {
+  return shapes.map((g, k) => instanced(g, material, items.filter((_, i) => i % shapes.length === k), shadows)).filter((m) => m.count > 0);
 }
 
 /** A repeatable random sequence (so an arena looks the same every time). */
