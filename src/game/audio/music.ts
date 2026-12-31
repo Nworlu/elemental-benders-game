@@ -6,7 +6,8 @@
 // it keeps its shape. Switching theme cross-fades. Notes are scheduled a little
 // ahead on the audio clock, so timing stays steady even when frames are slow.
 
-import { audio, synth, whenAudioReady } from "./audio";
+import { audio, whenAudioReady } from "./audio";
+import { synth } from "./synth";
 
 export type Theme = "menu" | "fight";
 
@@ -48,11 +49,11 @@ function start(theme: Theme): Playing | null {
   const gain = b.ctx.createGain();
   gain.gain.setValueAtTime(0.0001, t);
   gain.gain.exponentialRampToValueAtTime(1, t + 2);
-  gain.connect(b.music);
+  gain.connect(b.score);
   // (and some of it to the hall, for space)
   const send = b.ctx.createGain();
   send.gain.value = theme === "menu" ? 0.8 : 0.35;
-  gain.connect(send).connect(b.reverb);
+  gain.connect(send).connect(b.hall);
 
   // The drone under everything: D and A, low, breathing slowly.
   const drone: OscillatorNode[] = [];

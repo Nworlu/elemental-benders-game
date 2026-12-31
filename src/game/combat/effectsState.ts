@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { clearHitSparks } from "./hitSpark";
 import { clearSlashes, shotPlane } from "./slash";
 import { SMOKE, clearSmoke, smokeBurst, spawnPuff } from "./smoke";
+import { emitCue } from "./cues";
 import { clearTempests, spawnTempest } from "./tempest";
 import { clearTides, spawnTide } from "./tide";
 import type { Tide } from "./tide";
@@ -53,6 +54,7 @@ export function spawnProjectile(
   speed: number, radius: number, lifetimeMs: number, damage: number, homing = false,
   opts: { ice?: boolean; freezeMs?: number; snake?: boolean; owner?: string; dragon?: boolean; blade?: boolean; push?: number; lift?: number; floors?: boolean } = {},
 ): void {
+  emitCue({ kind: "throw", at: now, x, z, size: radius, element: lookElement(), ice: opts.ice });
   const p = projectiles.find((q) => !q.alive);
   if (!p) return;
   p.alive = true; p.x = x; p.y = y; p.z = z;
@@ -322,6 +324,7 @@ export type Splash = { alive: boolean; x: number; y: number; z: number; bornAt: 
 export const splashes: Splash[] = Array.from({ length: SPLASH_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, bornAt: 0, size: 1 }));
 let nextSplash = 0;
 export function spawnSplash(now: number, x: number, y: number, z: number, size: number): void {
+  emitCue({ kind: "splash", at: now, x, z, size, element: lookElement() });
   const s = splashes[nextSplash++ % SPLASH_COUNT];
   s.alive = true; s.x = x; s.y = y; s.z = z; s.bornAt = now; s.size = size;
 }
@@ -333,6 +336,7 @@ export type IceShell = { alive: boolean; x: number; y: number; z: number; r: num
 export const iceShells: IceShell[] = Array.from({ length: ICE_SHELL_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, r: 0.6, bornAt: 0, ms: 1000 }));
 let nextShell = 0;
 export function spawnIceShell(now: number, x: number, y: number, z: number, r: number, ms: number): IceShell {
+  emitCue({ kind: "ice", at: now, x, z, size: r, element: lookElement(), ms });
   // Refreezing the same target just restarts its shell.
   const same = iceShells.find((q) => q.alive && Math.hypot(q.x - x, q.z - z) < 0.3);
   const s = same ?? iceShells[nextShell++ % ICE_SHELL_COUNT];
@@ -351,6 +355,7 @@ export const ICE_WALL = { halfWidth: 1.85, halfHeight: 1.1, halfDepth: 0.35 } as
 export const iceWalls: IceWall[] = Array.from({ length: ICE_WALL_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, yaw: 0, bornAt: 0, ms: 0 }));
 let nextWall = 0;
 export function spawnIceWall(now: number, x: number, y: number, z: number, yaw: number, ms: number): IceWall {
+  emitCue({ kind: "icewall", at: now, x, z, size: ICE_WALL.halfWidth, element: lookElement(), ms });
   const w = iceWalls[nextWall++ % ICE_WALL_COUNT];
   w.alive = true; w.x = x; w.y = y; w.z = z; w.yaw = yaw; w.bornAt = now; w.ms = ms;
   return w;
@@ -414,6 +419,7 @@ export const waves: Wave[] = Array.from({ length: WAVE_COUNT }, () => ({
 }));
 let nextWave = 0;
 export function spawnWave(now: number, x: number, y: number, z: number, dx: number, dz: number, width: number, height: number, damage: number, travelMs = WAVE_TRAVEL_MS, speed = WAVE_SPEED): Wave {
+  emitCue({ kind: "wave", at: now, x, z, size: height, element: lookElement() });
   const w = waves[nextWave++ % WAVE_COUNT];
   w.alive = true; w.x = x; w.y = y; w.z = z; w.dx = dx; w.dz = dz; w.bornAt = now;
   w.width = width; w.height = height; w.damage = damage; w.hit.clear(); w.owner = fxOwner;
@@ -440,6 +446,7 @@ export const geysers: Geyser[] = Array.from({ length: GEYSER_COUNT }, () => ({
 }));
 let nextGeyser = 0;
 export function spawnGeyser(now: number, x: number, groundY: number, z: number, damage: number, o: { height?: number; width?: number; ms?: number; maelstrom?: { holdMs: number; slamDamage: number } } = {}): Geyser {
+  emitCue({ kind: o.maelstrom ? "maelstrom" : "geyser", at: now, x, z, size: o.height ?? 3, element: lookElement() });
   const g = geysers[nextGeyser++ % GEYSER_COUNT];
   g.alive = true; g.x = x; g.y = groundY; g.z = z; g.bornAt = now; g.damage = damage; g.struck = false; g.owner = fxOwner;
   g.height = o.height ?? 3.2; g.width = o.width ?? 1; g.ms = o.ms ?? 900;
@@ -470,6 +477,7 @@ export type Vortex = ReturnType<typeof createVortex>;
 /** The spout of the fighter being updated (each fighter has its own). */
 export let vortex: Vortex = createVortex();
 export function spawnVortex(now: number, damage: number, x: number, groundY: number, z: number): void {
+  emitCue({ kind: "vortex", at: now, x, z, size: VORTEX_RADIUS, element: lookElement() });
   vortex.alive = true; vortex.bornAt = now; vortex.damage = damage; vortex.lastTick = 0;
   vortex.x = x; vortex.z = z; vortex.groundY = groundY; vortex.y = groundY;
 }
@@ -518,6 +526,7 @@ export const stones: Stone[] = Array.from({ length: STONE_COUNT }, () => ({
 let nextStone = 0;
 /** A stone rising from the ground at (x, groundY, z): `h` tall, `r` wide, held for `ms`. */
 export function spawnStone(now: number, kind: StoneKind, x: number, groundY: number, z: number, h: number, r: number, ms: number, tilt = 0, look: "stone" | "ice" | "molten" = "stone"): void {
+  emitCue({ kind: "stone", at: now, x, z, size: h, element: lookElement(), ice: look === "ice" });
   const s = stones[nextStone++ % STONE_COUNT];
   s.alive = true; s.kind = kind; s.x = x; s.y = groundY; s.z = z; s.h = h; s.r = r; s.ms = ms;
   s.tilt = tilt; s.yaw = Math.random() * Math.PI * 2; s.bornAt = now;
@@ -538,6 +547,7 @@ export function dust(now: number, x: number, y: number, z: number, n: number, sp
 
 /** Ice breaking: white shards thrown out. */
 export function shatter(now: number, x: number, y: number, z: number, big: boolean): void {
+  emitCue({ kind: "shatter", at: now, x, z, size: big ? 1 : 0.5, element: lookElement() });
   const n = big ? 26 : 14;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
@@ -552,6 +562,7 @@ export function shatter(now: number, x: number, y: number, z: number, big: boole
  * them.
  */
 export function tideFx(now: number, x: number, y: number, z: number, o: Pick<Tide, "reach" | "height" | "frost" | "freezes">): void {
+  emitCue({ kind: "tide", at: now, x, z, size: o.reach, element: lookElement(), ice: o.freezes });
   spawnTide(now, x, y, z, o);
   const was = borrowLook("water");
   const n = o.freezes ? 34 : 20;
@@ -572,6 +583,7 @@ export function tideFx(now: number, x: number, y: number, z: number, o: Pick<Tid
  * the blast hurts.
  */
 export function tempestFx(now: number, x: number, y: number, z: number, radius: number): void {
+  emitCue({ kind: "tempest", at: now, x, z, size: radius, element: lookElement() });
   spawnTempest(now, x, y, z, radius);
   const was = borrowLook("fire");
   const n = Math.round(radius * 6);
@@ -604,6 +616,7 @@ function spawnAsh(now: number, x: number, y: number, z: number, vx: number, vy: 
 
 /** A column of flame rising from the ground. */
 export function pillarFx(now: number, x: number, y: number, z: number): void {
+  emitCue({ kind: "pillar", at: now, x, z, size: 1, element: lookElement() });
   for (let i = 0; i < 26; i++) {
     const a = Math.random() * Math.PI * 2;
     const r = Math.random() * 0.55;
@@ -619,6 +632,7 @@ export function pillarFx(now: number, x: number, y: number, z: number): void {
 
 /** The finale of a big special: a ring of fire thrown outward, pillars, and sparks. */
 export function explosionFx(now: number, x: number, y: number, z: number, dirX: number, dirZ: number): void {
+  emitCue({ kind: "explosion", at: now, x, z, size: 1, element: lookElement() });
   for (let i = 0; i < 44; i++) {
     const a = (i / 44) * Math.PI * 2 + Math.random() * 0.2;
     const sp = rand(9, 14);
@@ -635,6 +649,7 @@ export function explosionFx(now: number, x: number, y: number, z: number, dirX: 
 
 /** The flight boost: a blast of jets behind him and a ring of fire around him. */
 export function boostFx(now: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+  emitCue({ kind: "boost", at: now, x, z, size: 1, element: lookElement() });
   for (let i = 0; i < 34; i++) {
     const sp = rand(9, 18);
     spawnJet(
@@ -707,6 +722,7 @@ export type Shockwave = { alive: boolean; x: number; y: number; z: number; bornA
 export const shockwaves: Shockwave[] = Array.from({ length: SHOCKWAVE_COUNT }, () => ({ alive: false, x: 0, y: 0, z: 0, bornAt: 0, radius: 2, ms: 400 }));
 let nextShock = 0;
 export function spawnShockwave(now: number, x: number, y: number, z: number, radius: number, ms: number): void {
+  emitCue({ kind: "shockwave", at: now, x, z, size: radius, element: lookElement() });
   const w = shockwaves[nextShock++ % SHOCKWAVE_COUNT];
   w.alive = true; w.x = x; w.y = y; w.z = z; w.bornAt = now; w.radius = radius; w.ms = ms;
 }
@@ -728,6 +744,7 @@ export const tornadoes: Tornado[] = Array.from({ length: TORNADO_COUNT }, () => 
 }));
 let nextTornado = 0;
 export function spawnTornado(now: number, x: number, groundY: number, z: number, dx: number, dz: number, damage: number): void {
+  emitCue({ kind: "tornado", at: now, x, z, size: TORNADO_RADIUS, element: lookElement() });
   const t = tornadoes[nextTornado++ % TORNADO_COUNT];
   t.alive = true; t.x = x; t.z = z; t.groundY = groundY; t.dx = dx; t.dz = dz;
   t.bornAt = now; t.damage = damage; t.owner = fxOwner; t.lastTick = 0;
@@ -735,6 +752,7 @@ export function spawnTornado(now: number, x: number, groundY: number, z: number,
 
 /** A gust: a cone of wind streaming forward from (x, y, z) along (dx, dz). */
 export function gustFx(now: number, x: number, y: number, z: number, dx: number, dz: number, reach: number): void {
+  emitCue({ kind: "gust", at: now, x, z, size: reach, element: lookElement() });
   for (let i = 0; i < 34; i++) {
     const spread = (Math.random() - 0.5) * 0.7;
     const c = Math.cos(spread), s = Math.sin(spread);
@@ -785,6 +803,7 @@ export function spawnTechnique(now: number, kind: TechKind, o: Partial<Omit<Tech
     elem: lookElem(), seed: Math.random(), lastTick: now,
   }, o);
   t.alive = true; t.kind = kind; t.owner = fxOwner; t.bornAt = now; t.struck = [];
+  emitCue({ kind, at: now, x: t.x, z: t.z, size: t.reach, element: ELEMENTS[t.elem] ?? "fire", ms: t.ms });
   return t;
 }
 

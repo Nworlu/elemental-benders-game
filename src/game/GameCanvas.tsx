@@ -915,7 +915,7 @@ export default function GameCanvas() {
       w.__fx = { spawnIceWall, iceWalls, techniques, spawnTechnique };
       w.__account = { get: getAccount, actions: accountActions, fighters: myFighters, deleteFighter };
       w.__progress = { get: getProgress, actions: progressActions };
-      void import("./audio/audio").then((a) => { w.__audio = { get: a.audio, volumes: a.getVolumes }; });
+      void Promise.all([import("./audio/audio"), import("./audio/bank")]).then(([a, k]) => { w.__audio = { get: a.audio, volumes: a.getVolumes, setVolumes: a.setVolumes, voices: a.voicesNow, ready: k.soundsReady, nameOf: k.nameOf }; });
     }
   }, []);
 

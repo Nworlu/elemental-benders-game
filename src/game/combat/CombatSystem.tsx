@@ -20,6 +20,7 @@ import { input } from "../input/input";
 import { playerBody } from "../player/playerBody";
 import { bindFighter, fighterByBody, getFighter, inSpecial, opponentOf } from "../fighters/fighter";
 import { playerState } from "../player/playerState";
+import { emitCue } from "./cues";
 import { GUARD, SPECIAL_HOLD, combat, gainSpecial, moveElapsed, receiveHit, startParry } from "./combatState";
 import { addShake, emitHit } from "./events";
 import { burning, burningFx, geysers, GEYSER_RISE_MS, ICE_WALL, iceWallColliders, iceWalls, spawnBurning, spawnGeyser, spawnIceWall } from "./effectsState";
@@ -383,7 +384,10 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         addShake(0.4);
       }
       if (earthLook && !a.landFx && (a.fx === "quake" || a.fx === "spikes" || a.fx === "pillar")) earthFx(a, now, p.x, p.y, p.z, dir);
-      if (a.fx === "ring") spawnWaterRing(now, a.damage);
+      if (a.fx === "ring") {
+        spawnWaterRing(now, a.damage);
+        emitCue({ kind: "ring", at: now, x: p.x, z: p.z, size: 1, element: "water" });
+      }
       if (a.fx === "gust" || a.fx === "shockwave" || a.fx === "tornado") windFx(a, now, p.x, p.y, p.z, dir);
       if (a.fx === "icewall") {
         // Ice Wall: three pillars of ice rise in a row in front of her (water first, then frozen).
@@ -419,13 +423,15 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
         const big = a.damage >= 12;
         spawnProjectile(now, mx, my, mz, _dir.x, _dir.y, _dir.z, big ? 17 : 22, big ? 0.55 : Math.max(0.26, a.radius * 0.38), big ? 1100 : 850, a.damage * 0.7, big, { freezeMs: a.freezeMs });
       }
+      const flurry = getKit().slots.ultimate?.flurry;
+      const ultimatePart = !!flurry?.some((f) => f.id === a.id);
+      const finale = ultimatePart && flurry![flurry!.length - 1].id === a.id;
+      // (the last blow of an ultimate is heard as one, whatever it is; a blast says so itself)
+      if (finale && a.fx !== "explosion") emitCue({ kind: "release", at: now, x: p.x, z: p.z, size: 6, element: a.element });
       // Ashen Tempest finisher: a fire explosion that hits everything around him.
       if (a.fx === "explosion") {
         // (the ultimate's finisher uses the ultimate's blast; any other move with one, a nova, its own)
         // (and a blast earlier in an ultimate, as in a Detonation, one sized by its own move)
-        const flurry = getKit().slots.ultimate?.flurry;
-        const ultimatePart = !!flurry?.some((f) => f.id === a.id);
-        const finale = ultimatePart && flurry![flurry!.length - 1].id === a.id;
         explosion(now, p.x, p.y, p.z, dir, finale ? undefined : ultimatePart ? { radius: a.radius * 2.6, damage: a.damage } : { radius: 4.5, damage: a.damage });
       }
       // A pillar move throws a column of fire in front of him even on a miss.
@@ -499,6 +505,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     if (a.fx === "quake") {
       const big = a.damage >= 16;
       const n = big ? 12 : 8;
+      emitCue({ kind: "quake", at: now, x: px, z: pz, size: big ? 4.2 : 3.2, element: "earth" });
       for (let i = 0; i < n; i++) {
         const ang = (i / n) * Math.PI * 2 + Math.random() * 0.2;
         const r = (big ? 2.4 : 1.8) + (i % 2) * 0.9;
@@ -640,6 +647,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     }
     if (earthLook) {
       // The ground breaks: rings of stone burst up outward from the impact, one after another.
+      emitCue({ kind: "quake", at: now, x, z, size: radius, element: "earth" });
       for (let ring = 0; ring < 3; ring++) {
         const r = (1.4 + ring * 1.35) * (radius / 4.2);
         const n = 8 + ring * 5;
@@ -686,6 +694,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
     const u = getKit().slots.ultimate;
     const radius = own?.radius ?? u?.explosionRadius ?? 6;
     const baseDamage = own?.damage ?? u?.explosionDamage ?? 40;
+    emitCue(earthLook ? { kind: "quake", at: now, x, z, size: radius, element: "earth" } : { kind: "release", at: now, x, z, size: radius, element: lookElement() });
     for (const t of allTargets()) {
       if (!t.isAlive()) continue;
       const c = t.center();
@@ -872,6 +881,7 @@ export function CombatSystem({ fighterId }: { fighterId: string }) {
   /** Fire built into the ground: a wall of flame thrown across in front, or a ring of it all around. */
   function fireGroundFx(fx: "firewall" | "firering", now: number, p: { x: number; y: number; z: number }, dir: { x: number; z: number }) {
     const feet = p.y - (PLAYER.halfHeight + PLAYER.radius);
+    emitCue({ kind: "flames", at: now, x: p.x + (fx === "firewall" ? dir.x * 2.8 : 0), z: p.z + (fx === "firewall" ? dir.z * 2.8 : 0), size: 2.3, element: "fire" });
     const spots: [number, number][] = fx === "firewall"
       ? [-2, -1, 0, 1, 2].map((k): [number, number] => [p.x + dir.x * 2.8 - dir.z * k * 0.95, p.z + dir.z * 2.8 + dir.x * k * 0.95])
       : Array.from({ length: 9 }, (_, i): [number, number] => [p.x + Math.cos((i / 9) * Math.PI * 2) * 2.3, p.z + Math.sin((i / 9) * Math.PI * 2) * 2.3]);

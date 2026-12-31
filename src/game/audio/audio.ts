@@ -1,14 +1,41 @@
-// The game's sound: everything is synthesized in the browser (Web Audio), so
-// there is nothing to download and nothing licensed. Two channels, sound
-// effects and music, each with its own volume (remembered in this browser), into
-// a master with a gentle limiter. The browser only lets sound start after the
-// player has clicked or pressed a key, so the context is started on the first one.
+// The mixing desk. Every sound goes through here, on its way to one of two sliders:
 //
-// Effects can be placed in the world: their volume falls with distance from the
-// camera, and they pan left or right of it (see setListener, called by the camera).
+//   blows, steps, big moves ─ world ┐
+//   swings, things that go on ─ air ┤ (softened by a hard blow)
+//   the arena itself ─────── scene ┤ (softened by a hard blow)
+//   what the room gives back ─ room ┴─ hold ─ muffle ─┐
+//   drums, gong, menus, a big move gathering ─ front ─┴─ SOUND slider ─┐
+//   music ─ its own hall ─ (softened by a hard blow) ─── MUSIC slider ─┴─ limiter
+//
+// "hold" is silent while the fight is paused; "muffle" closes as the fight goes into
+// slow motion, and everything on the world's side slows down with it. Sounds in the
+// world fall away with distance from the camera and pan left or right of it (see
+// setListener, called by the camera). The sounds themselves are in bank.ts.
+//
+// The browser only lets sound start after the player has clicked or pressed a key, so
+// the desk is set up on the first one.
 
 import { useSyncExternalStore } from "react";
-import type { Element } from "../core/abilities";
+import { takeOf } from "./bank";
+import { RATE } from "./dsp";
+import { RECIPES } from "./recipes";
+import type { SoundName } from "./recipes";
+
+/** How it is all balanced. */
+export const MIX = {
+  /** What a slider at its first setting comes to, over its square (so both begin where they are meant to be heard). */
+  sound: 0.92, music: 2.3,
+  /** No two playings of a sound are alike: up to this much off its pitch (semitones) and its loudness (dB). */
+  vary: { pitch: 0.9, loud: 1.6 },
+  /** The same sound does not start twice within this (s): it would only be louder. */
+  again: 0.024,
+  /** At most this many at once; the oldest gives way. */
+  voices: 44,
+  /** Heard in full from this near (m); half as loud this much further on; dulled past `dull`. */
+  near: 4, half: 10, dull: 11,
+  /** The end of the line: nothing gets past this (dB). A net, not a part of the sound. */
+  limit: { at: -6, ratio: 12, attack: 0.002, release: 0.12 },
+} as const;
 
 export type Volumes = { sfx: number; music: number };
 const KEY = "elemental-benders.volume";
@@ -24,6 +51,13 @@ function clamp01(x: number): number {
   return Math.max(0, Math.min(1, x));
 }
 
+/** A slider (0 to 1) as loudness: squared, so all of its travel can be heard; 0 is silence. */
+export function sliderGain(v: number): number {
+  return clamp01(v) * clamp01(v);
+}
+/** Decibels as a factor. */
+export const dB = (db: number) => Math.pow(10, db / 20);
+
 const listeners = new Set<() => void>();
 export const getVolumes = () => volumes;
 export function setVolumes(v: Partial<Volumes>): void {
@@ -34,8 +68,8 @@ export function setVolumes(v: Partial<Volumes>): void {
     // not remembered
   }
   if (bus) {
-    bus.sfx.gain.setTargetAtTime(volumes.sfx, bus.ctx.currentTime, 0.05);
-    bus.music.gain.setTargetAtTime(volumes.music, bus.ctx.currentTime, 0.05);
+    bus.sfx.gain.setTargetAtTime(sliderGain(volumes.sfx) * MIX.sound, bus.ctx.currentTime, 0.05);
+    bus.music.gain.setTargetAtTime(sliderGain(volumes.music) * MIX.music, bus.ctx.currentTime, 0.05);
   }
   for (const l of listeners) l();
 }
@@ -52,13 +86,28 @@ export function useVolumes(): Volumes {
   );
 }
 
-// --- the context and its buses ----------------------------------------------------------
+// --- the desk --------------------------------------------------------------------------
 
-type Bus = { ctx: AudioContext; master: GainNode; sfx: GainNode; music: GainNode; reverb: ConvolverNode; noise: AudioBuffer };
+/** Where a sound goes in: see the plan at the top. */
+export type Via = "world" | "air" | "scene" | "front";
+export type Bus = {
+  ctx: AudioContext;
+  /** The two sliders. */
+  sfx: GainNode; music: GainNode;
+  /** The ways in. */
+  world: GainNode; air: GainNode; scene: GainNode; front: GainNode;
+  /** Into the echo of the arena, and into the music's own hall. */
+  room: ConvolverNode; echo: GainNode; hall: ConvolverNode;
+  /** The music, before its slider: what a hard blow softens. */
+  score: GainNode;
+  hold: GainNode; muffle: BiquadFilterNode;
+  /** Two seconds of noise, for what is still made as it plays (synth.ts). */
+  noise: AudioBuffer;
+};
 let bus: Bus | null = null;
 const readyFns: (() => void)[] = [];
 
-/** The audio graph, once the browser allows sound (null before). */
+/** The desk, once the browser allows sound (null before). */
 export function audio(): Bus | null {
   return bus;
 }
@@ -69,34 +118,55 @@ export function whenAudioReady(fn: () => void): void {
   else readyFns.push(fn);
 }
 
+function setUp(ctx: AudioContext): Bus {
+  const gain = (to: AudioNode, value = 1) => {
+    const g = ctx.createGain();
+    g.gain.value = value;
+    g.connect(to);
+    return g;
+  };
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = MIX.limit.at;
+  limiter.knee.value = 2;
+  limiter.ratio.value = MIX.limit.ratio;
+  limiter.attack.value = MIX.limit.attack;
+  limiter.release.value = MIX.limit.release;
+  // (the browser's compressor turns itself up by 0.6 of what it would take off the loudest sound: undone here)
+  limiter.connect(gain(ctx.destination, dB(0.6 * MIX.limit.at * (1 - 1 / MIX.limit.ratio))));
+
+  const sfx = gain(limiter, sliderGain(volumes.sfx) * MIX.sound);
+  const music = gain(limiter, sliderGain(volumes.music) * MIX.music);
+  const muffle = ctx.createBiquadFilter();
+  muffle.type = "lowpass";
+  muffle.frequency.value = PACE.open;
+  muffle.Q.value = 0.5;
+  muffle.connect(sfx);
+  const hold = gain(muffle);
+  const room = ctx.createConvolver();
+  room.normalize = false;
+  const echo = gain(hold, 0);
+  room.connect(echo);
+  // The music's hall: its echo goes to the music's own slider.
+  const score = gain(music);
+  const hall = ctx.createConvolver();
+  hall.buffer = hallEcho(ctx, 2.6, 2.2);
+  hall.connect(gain(score, 0.35));
+  return { ctx, sfx, music, world: gain(hold), air: gain(hold), scene: gain(hold), front: gain(sfx), room, echo, hall, score, hold, muffle, noise: noiseBuffer(ctx) };
+}
+
 /** Start sound on the player's first click or key (call once, in the browser). */
 export function unlockAudioOnGesture(): () => void {
   const start = () => {
     if (!bus) {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
-      const ctx = new Ctx();
-      const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -10;
-      limiter.ratio.value = 6;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.2;
-      const master = ctx.createGain();
-      master.gain.value = 0.9;
-      master.connect(limiter).connect(ctx.destination);
-      const sfx = ctx.createGain();
-      sfx.gain.value = volumes.sfx;
-      sfx.connect(master);
-      const music = ctx.createGain();
-      music.gain.value = volumes.music;
-      music.connect(master);
-      // A hall's echo, made from decaying noise (for the music, and a touch on the big effects).
-      const reverb = ctx.createConvolver();
-      reverb.buffer = impulse(ctx, 2.6, 2.2);
-      const wet = ctx.createGain();
-      wet.gain.value = 0.35;
-      reverb.connect(wet).connect(master);
-      bus = { ctx, master, sfx, music, reverb, noise: noiseBuffer(ctx) };
+      let ctx: AudioContext;
+      try {
+        ctx = new Ctx({ sampleRate: RATE }); // (what the sounds are made at)
+      } catch {
+        ctx = new Ctx();
+      }
+      bus = setUp(ctx);
       for (const f of readyFns.splice(0)) f();
     }
     if (bus.ctx.state === "suspended") void bus.ctx.resume();
@@ -115,8 +185,7 @@ function noiseBuffer(ctx: AudioContext): AudioBuffer {
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   return b;
 }
-
-function impulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+function hallEcho(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
   const n = Math.floor(ctx.sampleRate * seconds);
   const b = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let c = 0; c < 2; c++) {
@@ -126,9 +195,29 @@ function impulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer
   return b;
 }
 
+/** The echo of the arena being fought in, and how much of it there is. */
+export function setRoom(sound: AudioBuffer, much: number): void {
+  const b = bus;
+  if (!b) return;
+  // (an echo has to be at the desk's own rate, which a few browsers choose for themselves)
+  let fits = sound;
+  if (sound.sampleRate !== b.ctx.sampleRate) {
+    const by = sound.sampleRate / b.ctx.sampleRate;
+    fits = b.ctx.createBuffer(sound.numberOfChannels, Math.floor(sound.length / by), b.ctx.sampleRate);
+    for (let c = 0; c < sound.numberOfChannels; c++) {
+      const from = sound.getChannelData(c), to = fits.getChannelData(c);
+      for (let i = 0; i < to.length; i++) to[i] = (from[Math.floor(i * by)] ?? 0) * by;
+    }
+  }
+  b.room.buffer = fits;
+  b.echo.gain.setTargetAtTime(much, b.ctx.currentTime, 0.05);
+}
+
 // --- where the ears are --------------------------------------------------------------------
 
-const ear = { x: 0, z: 0, rightX: 1, rightZ: 0 };
+export type Where = { x: number; z: number } | null | undefined;
+type Ear = { x: number; z: number; rightX: number; rightZ: number };
+const ear: Ear = { x: 0, z: 0, rightX: 1, rightZ: 0 };
 /** The camera's place and facing (the camera calls this every frame). */
 export function setListener(x: number, z: number, yaw: number): void {
   ear.x = x;
@@ -138,322 +227,216 @@ export function setListener(x: number, z: number, yaw: number): void {
   ear.rightZ = -Math.sin(yaw);
 }
 
-export type Where = { x: number; z: number } | null | undefined;
-
-/** A gain and a pan for a sound at `at` (none: at the ears), into the effects bus. */
-function placed(b: Bus, at: Where, gain = 1): AudioNode {
-  const g = b.ctx.createGain();
-  const p = b.ctx.createStereoPanner();
-  let vol = gain;
-  if (at) {
-    const dx = at.x - ear.x, dz = at.z - ear.z;
-    const d = Math.hypot(dx, dz);
-    vol *= 1 / (1 + Math.max(0, d - 4) / 10);
-    p.pan.value = d > 0.5 ? Math.max(-0.8, Math.min(0.8, (dx * ear.rightX + dz * ear.rightZ) / d)) : 0;
-  }
-  g.gain.value = vol;
-  g.connect(p).connect(b.sfx);
-  return g;
+/** A sound at `at` as heard from `e`: how loud, how far left (-1) or right (1), and what is left of its high notes (Hz; none lost: 0). */
+export function heardFrom(e: Ear, at: Where): { gain: number; pan: number; dull: number } {
+  if (!at) return { gain: 1, pan: 0, dull: 0 };
+  const dx = at.x - e.x, dz = at.z - e.z;
+  const d = Math.hypot(dx, dz);
+  return {
+    gain: 1 / (1 + Math.max(0, d - MIX.near) / MIX.half),
+    pan: d > 0.5 ? Math.max(-0.8, Math.min(0.8, (dx * e.rightX + dz * e.rightZ) / d)) : 0,
+    dull: d > MIX.dull ? Math.max(2200, 16000 * (MIX.dull / d) ** 2) : 0,
+  };
 }
 
-// --- building blocks -------------------------------------------------------------------------
+// --- playing ---------------------------------------------------------------------------------
 
-/** A burst of filtered noise: `type` filter around `freq` (swept to `to`), shaped by attack and decay. */
-function noise(b: Bus, out: AudioNode, t: number, o: { type: BiquadFilterType; freq: number; to?: number; q?: number; gain: number; attack?: number; decay: number }): void {
+type Voice = { src: AudioBufferSourceNode; gain: GainNode; /** (a sound with two sides of its own has none) */ pan?: StereoPannerNode; via: Via; speed: number };
+const voices = new Set<Voice>();
+const lastStart = new Map<SoundName, number>();
+
+export type Playing = {
+  at?: Where;
+  /** How loud (1: as it is made) and how high (1: as it is made). */
+  gain?: number; pitch?: number;
+  /** In so many seconds. */
+  delay?: number;
+  via?: Via;
+  /** How much of it the room gives back (none said: as the sound itself says). */
+  echo?: number;
+};
+
+/** Play one of the fight's sounds (see recipes.ts), if it is ready. */
+export function play(name: SoundName, o: Playing = {}): void {
+  const b = bus;
+  if (!b || b.ctx.state !== "running") return;
+  const t = b.ctx.currentTime + Math.max(0, o.delay ?? 0);
+  if (Math.abs(t - (lastStart.get(name) ?? -1)) < MIX.again) return;
+  const sound = takeOf(name);
+  if (!sound) return;
+  lastStart.set(name, t);
+  const off = () => Math.random() * 2 - 1;
+  playBuffer(sound, {
+    ...o,
+    gain: (o.gain ?? 1) * dB(off() * MIX.vary.loud),
+    pitch: (o.pitch ?? 1) * Math.pow(2, (off() * MIX.vary.pitch) / 12),
+    echo: o.echo ?? RECIPES[name].echo ?? 0,
+  });
+}
+
+/** Play a sound as it is. */
+export function playBuffer(sound: AudioBuffer, o: Playing & { loop?: boolean } = {}): Voice | null {
+  const b = bus;
+  if (!b) return null;
+  if (voices.size >= MIX.voices) for (const v of voices) if (!v.src.loop) { stopVoice(v, 0.03); break; }
+  const via = o.via ?? "world";
+  const heard = heardFrom(ear, o.at);
   const src = b.ctx.createBufferSource();
-  src.buffer = b.noise;
-  const f = b.ctx.createBiquadFilter();
-  f.type = o.type;
-  f.frequency.setValueAtTime(o.freq, t);
-  if (o.to) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t + o.decay);
-  f.Q.value = o.q ?? 1;
-  const g = b.ctx.createGain();
-  const a = o.attack ?? 0.004;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(o.gain, t + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + a + o.decay);
-  src.connect(f).connect(g).connect(out);
-  src.start(t, Math.random() * 1.5);
-  src.stop(t + a + o.decay + 0.05);
+  src.buffer = sound;
+  src.loop = o.loop ?? false;
+  const v: Voice = { src, gain: b.ctx.createGain(), via, speed: o.pitch ?? 1 };
+  src.playbackRate.value = speedOf(v);
+  v.gain.gain.value = (o.gain ?? 1) * heard.gain;
+  let from: AudioNode = src;
+  if (heard.dull) {
+    const f = b.ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = heard.dull;
+    f.Q.value = 0.5;
+    from = from.connect(f);
+  }
+  from.connect(v.gain);
+  if (sound.numberOfChannels === 1) {
+    const p = b.ctx.createStereoPanner();
+    p.pan.value = heard.pan;
+    v.pan = p;
+    v.gain.connect(p).connect(b[via]);
+  } else v.gain.connect(b[via]);
+  if (o.echo) {
+    const send = b.ctx.createGain();
+    // (from further off, more of what is heard is the room)
+    send.gain.value = o.echo / Math.sqrt(heard.gain);
+    v.gain.connect(send).connect(b.room);
+  }
+  voices.add(v);
+  src.onended = () => { voices.delete(v); v.gain.disconnect(); };
+  src.start(b.ctx.currentTime + Math.max(0, o.delay ?? 0));
+  return v;
 }
 
-/** A tone gliding from `freq` to `to`, shaped by attack and decay. */
-function tone(b: Bus, out: AudioNode, t: number, o: { type?: OscillatorType; freq: number; to?: number; gain: number; attack?: number; decay: number }): void {
-  const osc = b.ctx.createOscillator();
-  osc.type = o.type ?? "sine";
-  osc.frequency.setValueAtTime(o.freq, t);
-  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t + o.decay);
-  const g = b.ctx.createGain();
-  const a = o.attack ?? 0.003;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(o.gain, t + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + a + o.decay);
-  osc.connect(g).connect(out);
-  osc.start(t);
-  osc.stop(t + a + o.decay + 0.05);
-}
-
-/** Each element's colour in sound, laid over a blow or a throw. */
-function elementLayer(b: Bus, out: AudioNode, t: number, el: Element, k: number): void {
-  if (el === "fire") {
-    noise(b, out, t, { type: "bandpass", freq: 2400, to: 900, q: 0.8, gain: 0.35 * k, decay: 0.28 });
-    for (let i = 0; i < 4; i++) noise(b, out, t + 0.02 + Math.random() * 0.15, { type: "highpass", freq: 3000, gain: 0.25 * k, decay: 0.012 }); // crackles
-  } else if (el === "water") {
-    noise(b, out, t, { type: "bandpass", freq: 1400, to: 350, q: 1.4, gain: 0.4 * k, decay: 0.3 });
-    tone(b, out, t + 0.01, { freq: 420, to: 900, gain: 0.08 * k, decay: 0.12 }); // a bloop
-  } else if (el === "earth") {
-    noise(b, out, t, { type: "lowpass", freq: 500, to: 120, gain: 0.55 * k, decay: 0.35 });
-    tone(b, out, t, { freq: 70, to: 40, gain: 0.3 * k, decay: 0.3 });
-  } else {
-    noise(b, out, t, { type: "bandpass", freq: 2200, to: 500, q: 0.9, gain: 0.4 * k, attack: 0.02, decay: 0.3 });
+function stopVoice(v: Voice, over: number): void {
+  const b = bus;
+  if (!b) return;
+  voices.delete(v);
+  const t = b.ctx.currentTime;
+  v.gain.gain.cancelScheduledValues(t);
+  v.gain.gain.setTargetAtTime(0, t, over / 3);
+  v.src.playbackRate.value ||= 0.5; // (one held still by a pause would never end)
+  try {
+    v.src.stop(t + over);
+  } catch {
+    // it had ended
   }
 }
 
-// --- the effects -------------------------------------------------------------------------------
+// --- what goes on for a while ---------------------------------------------------------------------
 
-/** A blow landing: a body thump and a crack, harder for a heavy hit, in the striker's element. */
-export function sfxHit(el: Element, heavy: boolean, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, heavy ? 1.4 : 1.05);
-  tone(b, out, t, { freq: heavy ? 150 : 210, to: heavy ? 42 : 70, gain: heavy ? 0.9 : 0.6, decay: heavy ? 0.22 : 0.12 });
-  noise(b, out, t, { type: "lowpass", freq: heavy ? 2600 : 3800, to: 400, gain: heavy ? 0.7 : 0.5, decay: heavy ? 0.12 : 0.06 });
-  elementLayer(b, out, t + 0.005, el, heavy ? 0.9 : 0.55);
-}
-
-/** A blow on a guard: a dull knock and a short ring. */
-export function sfxBlock(at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, 1.1);
-  tone(b, out, t, { type: "triangle", freq: 620, to: 540, gain: 0.25, decay: 0.15 });
-  tone(b, out, t, { freq: 110, to: 70, gain: 0.5, decay: 0.1 });
-  noise(b, out, t, { type: "bandpass", freq: 1800, q: 2, gain: 0.35, decay: 0.05 });
-}
-
-/** A parry: a bright ring that hangs in the air. */
-export function sfxParry(at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, 0.9);
-  for (const [f, g] of [[1760, 0.3], [2640, 0.18], [3950, 0.1]] as const) tone(b, out, t, { freq: f, gain: g, decay: 0.7 });
-  noise(b, out, t, { type: "highpass", freq: 4000, gain: 0.3, decay: 0.05 });
-  const send = b.ctx.createGain();
-  send.gain.value = 0.4;
-  out.connect(send).connect(b.reverb);
-}
-
-/** A strike thrown (a swing through the air), bigger for a heavy one. */
-export function sfxSwing(el: Element, heavy: boolean, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, heavy ? 0.55 : 0.4);
-  noise(b, out, t, { type: "bandpass", freq: heavy ? 500 : 700, to: heavy ? 1600 : 2200, q: 1.2, gain: 0.5, attack: 0.04, decay: heavy ? 0.2 : 0.13 });
-  if (heavy) elementLayer(b, out, t + 0.05, el, 0.3);
-}
-
-/** Something thrown: a shot, a blast. */
-export function sfxShot(el: Element, big: boolean, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, big ? 0.8 : 0.5);
-  elementLayer(b, out, t, el, big ? 1 : 0.6);
-  noise(b, out, t, { type: "bandpass", freq: 900, to: 300, q: 0.8, gain: 0.35, attack: 0.01, decay: big ? 0.3 : 0.16 });
-}
-
-/** A special technique: a swell of the element, then a hit of weight. */
-export function sfxSpecial(el: Element, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, 0.9);
-  noise(b, out, t, { type: "bandpass", freq: 300, to: 2400, q: 0.7, gain: 0.5, attack: 0.25, decay: 0.35 });
-  elementLayer(b, out, t + 0.3, el, 1);
-  tone(b, out, t + 0.3, { freq: 90, to: 40, gain: 0.6, decay: 0.4 });
-}
-
-/** An ultimate: a long rising charge, a boom, and the room ringing with it. */
-export function sfxUltimate(el: Element, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, 1);
-  tone(b, out, t, { type: "sawtooth", freq: 110, to: 660, gain: 0.12, attack: 0.6, decay: 0.3 });
-  noise(b, out, t, { type: "bandpass", freq: 200, to: 3000, q: 0.6, gain: 0.45, attack: 0.7, decay: 0.25 });
-  tone(b, out, t + 0.85, { freq: 70, to: 30, gain: 1, decay: 0.9 });
-  noise(b, out, t + 0.85, { type: "lowpass", freq: 1800, to: 200, gain: 0.8, decay: 0.8 });
-  elementLayer(b, out, t + 0.85, el, 1.2);
-  const send = b.ctx.createGain();
-  send.gain.value = 0.5;
-  out.connect(send).connect(b.reverb);
-}
-
+type Sustained = { voice: Voice; fresh: boolean };
+const going = new Map<string, Sustained>();
 /**
- * A technique let loose: lightning cracks and rolls, lava rumbles up out of
- * the ground, a whip snaps, water surges into arms, a sphere of wind howls.
+ * Keep a sound going, this frame, for whatever `key` names: a fire held in the hands, a
+ * shield up. Say so every frame; the first frame nobody does, it dies away (tend()).
  */
-export function sfxTechnique(kind: "bolt" | "whip" | "tentacles" | "lava" | "sphere", el: Element, at?: Where): void {
+export function sustain(key: string, name: SoundName, at: Where, level: number, pitch = 1): void {
   const b = bus;
-  if (!b) return;
+  if (!b || b.ctx.state !== "running" || level <= 0) return;
   const t = b.ctx.currentTime;
-  const out = placed(b, at, 1);
-  if (kind === "bolt") {
-    // The crack (a sharp tear of bright noise, stuttering), then thunder rolling low.
-    for (let i = 0; i < 5; i++) noise(b, out, t + i * 0.025 + Math.random() * 0.01, { type: "highpass", freq: 2500 + Math.random() * 2500, gain: 0.7 - i * 0.1, decay: 0.03 });
-    noise(b, out, t, { type: "bandpass", freq: 5200, to: 1800, q: 0.6, gain: 0.5, decay: 0.18 });
-    noise(b, out, t + 0.05, { type: "lowpass", freq: 400, to: 60, gain: 0.8, attack: 0.04, decay: 1.1 });
-    tone(b, out, t + 0.05, { freq: 55, to: 32, gain: 0.5, decay: 0.9 });
-  } else if (kind === "whip") {
-    noise(b, out, t, { type: "bandpass", freq: 600, to: 2800, q: 1.2, gain: 0.4, attack: 0.08, decay: 0.12 });
-    noise(b, out, t + 0.2, { type: "highpass", freq: 3500, gain: 0.8, decay: 0.035 }); // the snap at the tip
-    elementLayer(b, out, t + 0.05, el, 0.6);
-  } else if (kind === "tentacles") {
-    noise(b, out, t, { type: "bandpass", freq: 250, to: 1400, q: 0.9, gain: 0.6, attack: 0.15, decay: 0.5 });
-    elementLayer(b, out, t + 0.1, el, 1);
-    tone(b, out, t + 0.1, { freq: 160, to: 320, gain: 0.15, decay: 0.4 });
-  } else if (kind === "lava") {
-    noise(b, out, t, { type: "lowpass", freq: 300, to: 90, gain: 0.7, attack: 0.25, decay: 0.5 }); // the ground groaning
-    noise(b, out, t + 0.42, { type: "lowpass", freq: 1800, to: 150, gain: 1, decay: 0.7 }); // breaking through
-    tone(b, out, t + 0.42, { freq: 60, to: 28, gain: 0.9, decay: 0.9 });
-    for (let i = 0; i < 6; i++) noise(b, out, t + 0.5 + Math.random() * 0.6, { type: "bandpass", freq: 900 + Math.random() * 600, q: 3, gain: 0.25, decay: 0.05 }); // bubbling
-  } else {
-    noise(b, out, t, { type: "bandpass", freq: 400, to: 1600, q: 1.5, gain: 0.55, attack: 0.2, decay: 1.2 }); // a howl
-    tone(b, out, t, { type: "triangle", freq: 220, to: 330, gain: 0.08, attack: 0.2, decay: 1 });
+  const heard = heardFrom(ear, at);
+  let s = going.get(key);
+  if (!s) {
+    const sound = takeOf(name);
+    const voice = sound && playBuffer(sound, { via: "air", loop: true, gain: 0, at });
+    if (!voice) return;
+    voice.gain.gain.setValueAtTime(0, t);
+    s = { voice, fresh: true };
+    going.set(key, s);
   }
-  const send = b.ctx.createGain();
-  send.gain.value = 0.35;
-  out.connect(send).connect(b.reverb);
-}
-
-/** Leaving the ground, and coming down on it. */
-export function sfxJump(at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, 0.35);
-  noise(b, out, t, { type: "bandpass", freq: 600, to: 1500, q: 0.8, gain: 0.4, attack: 0.02, decay: 0.12 });
-}
-export function sfxLand(hard: boolean, at?: Where): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, at, hard ? 0.7 : 0.35);
-  tone(b, out, t, { freq: 90, to: 45, gain: 0.6, decay: hard ? 0.18 : 0.08 });
-  noise(b, out, t, { type: "lowpass", freq: 900, to: 200, gain: 0.4, decay: hard ? 0.15 : 0.06 });
-}
-
-/** A taiko drum, for "Round 1" and "Fight!" (twice, close together, for the start). */
-export function sfxDrum(double = false): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, null, 1);
-  for (const dt of double ? [0, 0.16] : [0]) {
-    tone(b, out, t + dt, { freq: 120, to: 48, gain: 1, decay: 0.45 });
-    noise(b, out, t + dt, { type: "lowpass", freq: 700, to: 150, gain: 0.6, decay: 0.25 });
-    noise(b, out, t + dt, { type: "bandpass", freq: 2500, q: 1.5, gain: 0.2, decay: 0.02 }); // the stick
+  s.fresh = true;
+  s.voice.gain.gain.setTargetAtTime(level * heard.gain, t, 0.05);
+  s.voice.pan?.pan.setTargetAtTime(heard.pan, t, 0.05);
+  if (Math.abs(pitch - s.voice.speed) > 0.01) {
+    s.voice.speed = pitch;
+    s.voice.src.playbackRate.setTargetAtTime(speedOf(s.voice), t, 0.05);
   }
-  const send = b.ctx.createGain();
-  send.gain.value = 0.35;
-  out.connect(send).connect(b.reverb);
 }
-
-/** A gong, for a knockout. */
-export function sfxGong(): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, null, 0.9);
-  // (inharmonic partials, as a struck metal disc has)
-  for (const [f, g, d] of [[98, 0.5, 3.2], [196 * 1.38, 0.25, 2.4], [98 * 5.4, 0.14, 1.6], [98 * 8.9, 0.07, 1.0]] as const) {
-    tone(b, out, t, { freq: f, to: f * 0.985, gain: g, attack: 0.01, decay: d });
+/** Once a frame, after everything that goes on has said so: let the rest die away. */
+export function tend(): void {
+  for (const [key, s] of going) {
+    if (!s.fresh) { stopVoice(s.voice, 0.3); going.delete(key); }
+    s.fresh = false;
   }
-  noise(b, out, t, { type: "bandpass", freq: 600, q: 1, gain: 0.3, decay: 0.1 });
-  const send = b.ctx.createGain();
-  send.gain.value = 0.6;
-  out.connect(send).connect(b.reverb);
 }
 
-/** A rising or falling run of plucked notes: a win, a loss, a level gained. */
-export function sfxSting(kind: "win" | "lose" | "level"): void {
+// --- slow motion, hard blows, the pause -------------------------------------------------------------
+
+/** Slow motion: how far shut the muffle is, and how much slower sounds go, when the fight all but stops. */
+export const PACE = { open: 20000, shut: 520, slowest: 0.5, after: 0.055 } as const;
+/** What is heard of the world when the fight goes this fast (1: real time). */
+export function paceOf(rate: number): { cut: number; speed: number } {
+  const k = Math.sqrt(clamp01(rate));
+  return { cut: PACE.shut * Math.pow(PACE.open / PACE.shut, k), speed: PACE.slowest + (1 - PACE.slowest) * k };
+}
+let paceNow = 1;
+let held = false;
+function speedOf(v: Voice): number {
+  return v.via === "front" ? v.speed : held ? 0 : v.speed * paceOf(paceNow).speed;
+}
+
+/** How fast the fight goes now (every frame). */
+export function setPace(rate: number): void {
+  const b = bus;
+  if (!b || Math.abs(rate - paceNow) < 0.004) return;
+  const slower = rate < paceNow;
+  paceNow = rate;
+  // (a blow that stops the fight is heard whole before the world closes over it)
+  const t = b.ctx.currentTime + (slower ? PACE.after : 0);
+  const to = paceOf(rate);
+  b.muffle.frequency.cancelScheduledValues(b.ctx.currentTime);
+  b.muffle.frequency.setTargetAtTime(to.cut, t, slower ? 0.03 : 0.08);
+  if (!held) for (const v of voices) if (v.via !== "front") v.src.playbackRate.setTargetAtTime(speedOf(v), t, 0.03);
+}
+
+let dipped = { to: 1, until: 0 };
+/** A hard blow: the music and the arena drop by `db` for `holdMs`, then come back over `backMs`, so that the blow has the room to itself. */
+export function dip(db: number, holdMs: number, backMs: number): void {
   const b = bus;
   if (!b) return;
   const t = b.ctx.currentTime;
-  const out = placed(b, null, 0.8);
-  const notes = kind === "lose" ? [293.7, 261.6, 220, 196] : kind === "win" ? [293.7, 349.2, 392, 440, 587.3] : [440, 523.3, 587.3, 659.3, 880];
-  notes.forEach((f, i) => pluck(b, out, t + i * (kind === "lose" ? 0.22 : 0.11), f, 0.5));
-  const send = b.ctx.createGain();
-  send.gain.value = 0.5;
-  out.connect(send).connect(b.reverb);
-}
-
-/** A menu click. */
-export function sfxClick(): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  const out = placed(b, null, 0.35);
-  tone(b, out, t, { freq: 1500, to: 1100, gain: 0.25, decay: 0.03 });
-  noise(b, out, t, { type: "highpass", freq: 5000, gain: 0.1, decay: 0.01 });
-}
-
-/** The selection moving in a menu (a controller): a soft wooden tick, quieter than a click. */
-export function sfxFocus(): void {
-  const b = bus;
-  if (!b) return;
-  const t = b.ctx.currentTime;
-  tone(b, placed(b, null, 0.16), t, { freq: 760, to: 620, gain: 0.2, decay: 0.025 });
-}
-
-// --- plucked strings (the music uses these too) ---------------------------------------------------
-
-const plucks = new Map<number, AudioBuffer>();
-/**
- * A plucked string at `freq` (Karplus-Strong: a burst of noise fed round a
- * delay the length of one wave, softened each pass), made once per pitch.
- */
-function pluckBuffer(ctx: AudioContext, freq: number): AudioBuffer {
-  const key = Math.round(freq * 10);
-  const cached = plucks.get(key);
-  if (cached) return cached;
-  const sr = ctx.sampleRate;
-  const len = Math.floor(sr * 2.2);
-  const buf = ctx.createBuffer(1, len, sr);
-  const d = buf.getChannelData(0);
-  const period = Math.max(2, Math.round(sr / freq));
-  const ring = new Float32Array(period);
-  for (let i = 0; i < period; i++) ring[i] = Math.random() * 2 - 1;
-  let idx = 0;
-  const damp = 0.996;
-  for (let i = 0; i < len; i++) {
-    const next = (idx + 1) % period;
-    const v = damp * 0.5 * (ring[idx] + ring[next]);
-    d[i] = ring[idx];
-    ring[idx] = v;
-    idx = next;
+  // (a lighter blow never brings the music back early from a harder one)
+  const to = t < dipped.until ? Math.min(dipped.to, dB(-db)) : dB(-db);
+  const until = Math.max(t < dipped.until ? dipped.until : 0, t + holdMs / 1000);
+  dipped = { to, until };
+  for (const [node, much] of [[b.score, 1], [b.scene, 1], [b.air, 0.5]] as const) {
+    node.gain.cancelScheduledValues(t);
+    node.gain.setTargetAtTime(Math.pow(to, much), t, 0.008);
+    node.gain.setTargetAtTime(1, until, backMs / 3000);
   }
-  plucks.set(key, buf);
-  return buf;
 }
 
-/** Play a plucked note at time `t`. */
-export function pluck(b: Bus, out: AudioNode, t: number, freq: number, gain: number): void {
-  const src = b.ctx.createBufferSource();
-  src.buffer = pluckBuffer(b.ctx, freq);
-  const f = b.ctx.createBiquadFilter();
-  f.type = "lowpass";
-  f.frequency.value = Math.min(6000, freq * 6);
-  const g = b.ctx.createGain();
-  g.gain.value = gain;
-  src.connect(f).connect(g).connect(out);
-  src.start(t);
-  src.stop(t + 2.2);
+/** The fight is paused, or goes on: the world stops where it was, mid-sound, and carries on from there. */
+export function holdWorld(on: boolean): void {
+  const b = bus;
+  if (!b || on === held) return;
+  held = on;
+  const t = b.ctx.currentTime;
+  b.hold.gain.cancelScheduledValues(t);
+  b.hold.gain.setTargetAtTime(on ? 0 : 1, t, on ? 0.012 : 0.03);
+  for (const v of voices) {
+    if (v.via === "front") continue;
+    v.src.playbackRate.cancelScheduledValues(t);
+    v.src.playbackRate.setValueAtTime(speedOf(v), on ? t + 0.05 : t);
+  }
 }
 
-/** For the music: the building blocks, on its own bus. */
-export const synth = { noise, tone, pluck };
+/** The fight is over and left: stop all of its sounds. */
+export function clearWorld(): void {
+  for (const v of [...voices]) if (v.via !== "front") stopVoice(v, 0.4);
+  going.clear();
+  holdWorld(false);
+  setPace(1);
+}
+
+/** How many sounds are playing (for tests and the curious). */
+export function voicesNow(): number {
+  return voices.size;
+}

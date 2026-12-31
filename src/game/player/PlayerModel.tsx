@@ -68,6 +68,7 @@ import {
   trimC32LoopClip,
 } from "../debug/c32Compare";
 import { moveFeelBlendSeconds } from "../debug/moveFeel";
+import { emitFootfall, followFoot, footInAir, newFoot } from "./footfall";
 import { playerState } from "./playerState";
 import { addRim, easeRim, rimStrength } from "./rimGlow";
 import { createStrikeSlash, followStrike } from "./strikeSlash";
@@ -658,6 +659,8 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
   /** Previous post-mixer limb position (for swept-sphere contact checks). */
   /** The dash under way: which it is, and when it last left dust. */
   const dashDust = useRef({ seq: -1, at: 0 });
+  /** Its feet, and whether each is off the ground. */
+  const feet = useRef([["mixamorigLeftFoot", newFoot()], ["mixamorigRightFoot", newFoot()]] as const);
   /** The path of the strike under way, and the slash it cuts. */
   const strike = useRef<ReturnType<typeof createStrikeSlash>>(null);
   const limbPrev = useRef<{ bone: string; x: number; y: number; z: number; seq: number } | null>(null);
@@ -1309,6 +1312,19 @@ export function PlayerModel({ fighterId, kit }: { fighterId: string; kit: Kit })
       combat.muzzleY = _world.y;
       combat.muzzleZ = _world.z;
     }
+
+    // Each foot, as it comes down (heard: see footfall.ts). In the air there is nothing to come down on.
+    const stage = object.parent?.parent;
+    if (stage && s.grounded) {
+      const ground = stage.getWorldPosition(_hand2).y - CAPSULE_HEIGHT / 2;
+      for (const [name, foot] of feet.current) {
+        const bone = bones.get(name);
+        if (!bone) continue;
+        bone.getWorldPosition(_world);
+        const hard = followFoot(foot, _world.y - ground, gameNow(), delta);
+        if (hard > 0 && !combat.down) emitFootfall({ id: fighterId, x: _world.x, z: _world.z, hard });
+      }
+    } else for (const [, foot] of feet.current) footInAir(foot, gameNow());
 
     // Ember Jet: fire streams backward from his hands and feet.
     if (ability?.kind === "dash" && gameNow() < combat.dashUntil) {

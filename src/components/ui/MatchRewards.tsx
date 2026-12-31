@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useProgress } from "@/game/progress/progressStore";
-import { sfxSting } from "@/game/audio/audio";
+import { sfxSting } from "@/game/audio/synth";
 import { useAccount } from "@/game/account/account";
 import { matchActions } from "@/game/match/matchStore";
 import type { LevelInfo } from "@/game/progress/progress";

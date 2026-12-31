@@ -127,7 +127,7 @@ export default function ArenaCanvas({ match }: { match: MatchState }) {
         <ThirdPersonCamera />
         <LockOnMarker />
         <MatchDirector />
-        <AudioDirector />
+        <AudioDirector arena={def.id} />
         {match.online && <NetSync />}
       </Physics>
       <WarmEffects>

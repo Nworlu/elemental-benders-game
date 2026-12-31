@@ -13,7 +13,7 @@
 // field opens the on-screen keyboard (padType.ts).
 // components/ui/PadChrome.tsx draws the selection and the prompt bar.
 
-import { sfxFocus } from "../audio/audio";
+import { sfxFocus } from "../audio/synth";
 import { nextBox } from "./padMap";
 import type { Dir } from "./padMap";
 import { openTyping } from "./padType";
